@@ -45,10 +45,6 @@ from dinnerbell.services.assistant.conversation import (
     FAILED,
     MAX_MODEL_CALLS,
     MESSAGE_SECONDS,
-    NEAR_CAP,
-    NEAR_CAP_CHANNEL,
-    NEAR_CAP_DM,
-    NEAR_CAP_WEB,
     OUT_OF_TIME,
     REFUSED,
     TOO_LONG_ANSWER,
@@ -66,7 +62,7 @@ from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import Forbidden, NotFound
 from dinnerbell.services.preferences import set_my_preference
 from dinnerbell.web.routes.assistant_page import SEND_TIMEOUT_MS
-from tests.support.calls import House, fresh_roster, furnish, make_house
+from tests.support.calls import House, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_model import FakeModel, answer, failure, stopped, tool_call, usage
 
@@ -74,6 +70,8 @@ pytestmark = pytest.mark.anyio
 
 KEY = "sk-ant-test-not-a-real-key"
 LOOKUP = "look_up_catalog_items"
+PAUSED = AT_CAP.format(day="November 1")
+"""The paused reply (#391) in October, in the household's time zone."""
 
 
 @pytest.fixture
@@ -188,21 +186,22 @@ class TestAssistantOn:
         assert [r["model"] for r in model.requests] == [DEFAULT_MODEL, "claude-opus-5-5", "claude-haiku-5-5"]
         assert DEFAULT_MODEL == "claude-sonnet-5-5"
 
-    async def test_at_the_cap_is_measured_with_the_households_model(
+    async def test_a_call_starts_below_the_cap_whatever_the_households_model_reserves(
         self, house: House, helper: Assistant, model: FakeModel
     ) -> None:
-        """#389: with Opus saved and what's left between Sonnet's smallest private message and
-        Opus's, nothing fits until next month: the reply is AT_CAP, not NEAR_CAP, because
-        ``_over_cap`` measures the smallest message with the household's model."""
+        """#389, #391: with Opus saved, whose smallest private message reserves far more than
+        Sonnet's, a micro-dollar left still starts the message: only spending, not the call's own
+        reservation, decides. Once spending reaches the cap, nothing calls the model."""
         await switch(house, helper, model="claude-opus-5-5")
         async with house.sessionmaker() as db:
             members = await MemberRepository(db).list(house.household.id)
-        sonnet = conversation.least_private_call_micros(DEFAULT_MODEL, members)
-        opus = conversation.least_private_call_micros("claude-opus-5-5", members)
-        assert sonnet < opus < 5_000_000
-        await _spend(house, 5_000_000 - (sonnet + opus) // 2)
-        assert await ask(house, helper, "Sam", "Hello") == Reply(AT_CAP)
-        assert model.requests == []
+        assert conversation.least_private_call_micros("claude-opus-5-5", members) > 1_000_000
+        await _spend(house, 5_000_000 - 1)
+        assert await ask(house, helper, "Sam", "Hello") == Reply("OK")
+        assert [r["model"] for r in model.requests] == ["claude-opus-5-5"]
+        await _spend(house, 1 - cost_micros(usage()))  # exactly the cap spent
+        assert await ask(house, helper, "Sam", "Hello again") == Reply(PAUSED)
+        assert len(model.requests) == 1
 
     async def test_a_guest_or_a_former_member_gets_no_reply_and_nothing_is_kept(
         self, house: House, helper: Assistant, model: FakeModel
@@ -284,33 +283,27 @@ class TestAssistantOn:
         haiku = build_request("claude-haiku-5-5", (), request["messages"], keeps_history=True, roster=())
         assert "fallbacks" not in haiku and "betas" not in haiku and "tools" not in haiku
 
-    async def test_the_cap_refuses_at_the_reservation(self, house: House, helper: Assistant, model: FakeModel) -> None:
-        await switch(house, helper, cap_dollars=1)
-        # Fill the month to within a fresh request's reservation of the cap.
-        request = build_request(
-            "claude-sonnet-5-5",
-            tools.tools_for(True),
-            conversation._messages((), _turn("Hello")),
-            keeps_history=True,
-            roster=await fresh_roster(house, "Sam"),
-        )
-        need = reservation_micros("claude-sonnet-5-5", payload_bytes=request_bytes(request), max_tokens=6_000)
-        await _spend(house, 1_000_000 - need + 1)
-        # The smallest message would still fit, so it's too near the cap, not at it (#362).
-        assert await ask(house, helper, "Sam", "Hello") == Reply(NEAR_CAP)
-        assert model.requests == []
-        assert len(await usage_rows(house)) == 1  # nothing reserved
-        await _spend(house, -1)  # one micro-dollar less spent, and it fits exactly
-        assert (await ask(house, helper, "Sam", "Hello")) == Reply("OK")
-        assert len(model.requests) == 1
-
-    async def test_too_near_the_cap_says_how_to_ask_with_less_and_at_it_says_next_month(
+    async def test_a_call_starts_while_spending_is_below_the_cap(
         self, house: House, helper: Assistant, model: FakeModel
     ) -> None:
-        """#362: a request that won't fit in what's left, while the smallest message would, isn't
-        the cap reached. With earlier messages, the member hears to start a new conversation, in
-        the words of where they asked; once what's left can't cover the smallest private message,
-        it's unavailable until next month. Neither refused message is kept."""
+        """#391: a micro-dollar under the cap, the message runs, though its reservation is far
+        more than what's left; its call settles at its cost. At the cap, the next message gets
+        the paused reply, with no call and nothing reserved."""
+        await switch(house, helper, cap_dollars=1)
+        await _spend(house, 1_000_000 - 1)
+        assert await ask(house, helper, "Sam", "Hello") == Reply("OK")
+        rows = await usage_rows(house)
+        assert len(model.requests) == 1 and [r.state for r in rows] == ["settled", "settled"]
+        assert rows[1].cost_micros == cost_micros(usage())
+        assert await ask(house, helper, "Sam", "Hello") == Reply(PAUSED)
+        assert len(model.requests) == 1 and len(await usage_rows(house)) == 2  # nothing reserved
+
+    async def test_at_the_cap_every_conversation_is_paused_and_nothing_is_kept(
+        self, house: House, helper: Assistant, model: FakeModel
+    ) -> None:
+        """#391: once spending reaches the cap, the web page, a DM, and a channel thread, with
+        earlier messages or without, all get the same paused reply, which names the first of next
+        month and no amount. No refused message is kept."""
         await switch(house, helper, cap_dollars=1)
         dm = slack_key("D0SAM", "1730000000.000900")
         thread = slack_key("C0HOUSE", "1730000000.000960")
@@ -319,45 +312,17 @@ class TestAssistantOn:
         await ask(house, helper, "Sam", "Hello", key=dm)
         await ask(house, helper, "Sam", "Hello", key=thread, private=False)
         async with house.sessionmaker() as db:
-            members = await MemberRepository(db).list(house.household.id)
             spent = await AssistantRepository(db).month_total(house.household.id, "2026-10")
-        least = conversation.least_private_call_micros(DEFAULT_MODEL, members)
-        channel = conversation.least_call_micros(DEFAULT_MODEL, private=False, members=members)
-        await _spend(house, 1_000_000 - spent - least)  # exactly the smallest private message left
+        await _spend(house, 1_000_000 - spent)
         kept = [len(c.transcript) for c in await conversations(house)]
-        assert await ask(house, helper, "Sam", "Something cheaper") == Reply(NEAR_CAP_WEB)
-        assert await ask(house, helper, "Sam", "Something cheaper", key=dm) == Reply(NEAR_CAP_DM)
-        await _spend(house, least - channel)  # exactly a channel thread's smallest message left
-        assert await ask(house, helper, "Sam", "Something cheaper") == Reply(AT_CAP)
-        assert await ask(house, helper, "Sam", "Something cheaper", key=dm) == Reply(AT_CAP)
-        in_thread = await ask(house, helper, "Sam", "Something cheaper", key=thread, private=False)
-        assert in_thread == Reply(NEAR_CAP_CHANNEL)
-        assert "Start over" in NEAR_CAP_WEB and "Start over" not in NEAR_CAP_DM + NEAR_CAP_CHANNEL
-        assert "new message, not in this thread" in NEAR_CAP_DM
-        assert "Mention Dinnerbell in a new message" in NEAR_CAP_CHANNEL
-        assert "name the call if it's about one" in NEAR_CAP_CHANNEL
-        texts = (NEAR_CAP, NEAR_CAP_WEB, NEAR_CAP_DM, NEAR_CAP_CHANNEL, AT_CAP)
-        assert all("$" not in text and "limit" not in text for text in texts)
-        await _spend(house, 1)  # a micro-dollar short of a channel thread's smallest message too
-        assert await ask(house, helper, "Sam", "Something cheaper", key=thread, private=False) == Reply(AT_CAP)
+        assert await ask(house, helper, "Sam", "Something cheaper") == Reply(PAUSED)
+        assert await ask(house, helper, "Sam", "Something cheaper", key=dm) == Reply(PAUSED)
+        assert await ask(house, helper, "Sam", "Something cheaper", key=thread, private=False) == Reply(PAUSED)
+        fresh = slack_key("C0HOUSE", "1730000000.000990")
+        assert await ask(house, helper, "Kim", "Hello", key=fresh, private=False) == Reply(PAUSED)
+        assert PAUSED == "The assistant is paused until November 1, or until an admin raises the cap."
         assert len(model.requests) == 3
         assert [len(c.transcript) for c in await conversations(house)] == kept == [2, 2, 2]
-
-    async def test_a_channel_thread_is_at_the_cap_only_below_its_own_smallest_message(
-        self, house: House, helper: Assistant, model: FakeModel
-    ) -> None:
-        """A channel thread offers fewer tools, so its smallest message sets aside less: with room
-        for that but not a private one, a channel thread hears it's too near the cap, not at it."""
-        await switch(house, helper, cap_dollars=1)
-        async with house.sessionmaker() as db:
-            members = await MemberRepository(db).list(house.household.id)
-        channel = conversation.least_call_micros(DEFAULT_MODEL, private=False, members=members)
-        assert channel < conversation.least_private_call_micros(DEFAULT_MODEL, members)
-        await _spend(house, 1_000_000 - channel)
-        thread = slack_key("C0HOUSE", "1730000000.000950")
-        assert await ask(house, helper, "Sam", "Hello", key=thread, private=False) == Reply(NEAR_CAP)
-        assert await ask(house, helper, "Sam", "Hello") == Reply(AT_CAP)
-        assert model.requests == []
 
     async def test_each_call_settles_to_what_it_cost_cache_tokens_included(
         self, house: House, helper: Assistant, model: FakeModel
@@ -427,7 +392,7 @@ class TestAssistantOn:
         await switch(house, helper, cap_dollars=1)
         house.clock.now = datetime(2026, 11, 1, 4, 30, tzinfo=UTC)  # 23:30 on October 31 in Chicago
         await _spend(house, 1_000_000, month="2026-10")
-        assert await ask(house, helper, "Sam", "Hello") == Reply(AT_CAP)
+        assert await ask(house, helper, "Sam", "Hello") == Reply(PAUSED)
         house.clock.now = datetime(2026, 11, 1, 5, 30, tzinfo=UTC)  # 00:30 on November 1
         assert await ask(house, helper, "Sam", "Hello") == Reply("OK")
         assert [r.month for r in await usage_rows(house)] == ["2026-10", "2026-11"]
@@ -731,17 +696,13 @@ class TestAssistantOn:
         assert await ask(house, helper, "Sam", "Hello") == Reply(OUT_OF_TIME)
         assert model.requests == [] and await usage_rows(house) == []
 
-    async def test_two_messages_at_once_with_room_for_one_reservation(self, house: House, helper: Assistant) -> None:
+    async def test_two_messages_at_once_with_a_micro_dollar_left_start_only_one_call(
+        self, house: House, helper: Assistant
+    ) -> None:
+        """#391: the first message's running reservation counts, so the second sees the cap
+        reached and is paused, without a call."""
         await switch(house, helper, cap_dollars=1)
-        request = build_request(
-            "claude-sonnet-5-5",
-            tools.tools_for(True),
-            conversation._messages((), _turn("Hello")),
-            keeps_history=True,
-            roster=await fresh_roster(house, "Sam"),
-        )
-        need = reservation_micros("claude-sonnet-5-5", payload_bytes=request_bytes(request), max_tokens=6_000)
-        await _spend(house, 1_000_000 - need - need // 2)  # room for one reservation, not two
+        await _spend(house, 1_000_000 - 1)
         release = asyncio.Event()
 
         class Waits(FakeModel):
@@ -758,7 +719,7 @@ class TestAssistantOn:
                 release.set()
 
         replies = await asyncio.wait_for(asyncio.gather(go("Sam"), go("Alex")), 10)
-        assert sorted(r.text for r in replies if r is not None) == sorted([AT_CAP, "OK"])
+        assert sorted(r.text for r in replies if r is not None) == sorted([PAUSED, "OK"])
         assert len(held.client.requests) == 1  # type: ignore[attr-defined]
 
     async def test_two_members_at_once_in_one_thread_both_keep_their_exchange(

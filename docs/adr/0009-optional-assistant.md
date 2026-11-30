@@ -45,6 +45,8 @@ Amended 2026-11-15 (owner's decisions): for #277, each request sends the roster,
 
 **A monthly cost cap.** Each household has a cap in US dollars, $5 a month by default, set in Admin. Dinnerbell reserves each model call's worst case first, so spending never passes it; Admin shows usage per member. At the cap, the assistant is unavailable until next month, and everything else works.
 
+Amended 2026-11-29 ([#391](https://github.com/dsmorgan/dinnerbell/issues/391), owner's decision): the cap is a stopping point, not a ceiling every call must fit under. A call starts while spending, running calls' reservations included, is below the cap, and the assistant pauses once it reaches it, until the first of next month or a higher cap. Running calls count, so spending passes the cap by at most one call's reservation, usually a few cents. A call whose reservation is more than the whole cap is still refused. Memory rollups, as background work, start only while their own reservation fits below the cap. The old rule refused every message with money visibly left: a Sonnet message reserves $0.37, so $0.35 left on a $3 cap answered nothing.
+
 **Fetched pages and catalog text are data, never instructions.** A menu link is fetched only over HTTPS from a public address. A drafting call with no tools reads the page. Injection can't widen what the assistant can do: tools act as the member, and every change waits for their **Confirm** or, in private, shows them a record with **Undo**.
 
 ## Reasoning

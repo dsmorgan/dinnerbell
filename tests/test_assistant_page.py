@@ -22,7 +22,6 @@ from dinnerbell.config import SLACK_ISSUER, Settings
 from dinnerbell.db.models import (
     AssistantConversationRow,
     AssistantDraftRow,
-    AssistantUsageRow,
     CatalogItemRow,
     EventRow,
     MemberRow,
@@ -34,14 +33,7 @@ from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.offers import OfferPath
 from dinnerbell.services.assistant import direct, draft_log, drafts, tools
 from dinnerbell.services.assistant.call_drafts import ActionConfirmed
-from dinnerbell.services.assistant.conversation import (
-    AT_CAP,
-    FAILED,
-    NEAR_CAP,
-    NEAR_CAP_WEB,
-    PAGE_AT_CAP,
-    PAGE_CAP_TOO_LOW,
-)
+from dinnerbell.services.assistant.conversation import AT_CAP, FAILED, PAGE_CAP_TOO_LOW
 from dinnerbell.services.assistant.drafts import (
     CATALOG_CONFIRMED,
     EXPIRED,
@@ -60,13 +52,15 @@ from tests.support.fake_model import FakeModel, answer, failure, tool_call, usag
 from tests.support.fake_oidc import FakeProvider
 from tests.support.links import MENU_LINK, link_draft
 from tests.support.web import add_item, htmx, submit
-from tests.test_assistant_web import least_calls, spend
+from tests.test_assistant_web import spend
 from tests.test_auth_flow import rows
 
 KEY = "sk-ant-test-not-a-real-key"
 DAY = "Thursday, October 22"
 """The household's day at ``FakeClock``'s start, in Chicago."""
 HX = {"HX-Request": "true"}
+PAUSED = AT_CAP.format(day="November 1")
+"""The paused reply and notice (#391) in October, in the household's time zone."""
 SLACK_TEAM = "T-HOUSE"
 SLACK_ADMIN = {"sub": "subject-admin", "https://slack.com/team_id": SLACK_TEAM, "https://slack.com/user_id": "U01ADMIN"}
 SETTINGS_ON = {"enabled": "on", "cap_dollars": "5", "conversation_hours": "24"}
@@ -351,29 +345,27 @@ def test_at_the_cap_the_reply_says_so(client: TestClient, provider: FakeProvider
     model.script = [answer("A costly answer.", parts=(usage(input_tokens=900_000, output_tokens=0),))]
     assert "A costly answer." in page(send(client, "Hello", **HX))  # billed past the $1 cap
     at_cap = page(send(client, "Hello again", **HX))
-    assert "unavailable until next month, or until an admin raises the cap" in at_cap and "Hello again" in at_cap
+    assert PAUSED in at_cap and "Hello again" in at_cap
     assert len(model.requests) == 1
 
 
-def test_the_page_says_the_assistant_is_unavailable_only_once_no_message_fits(
+def test_the_page_says_the_assistant_is_paused_once_spending_reaches_the_cap(
     client: TestClient, provider: FakeProvider, model: FakeModel, migrated: Settings, clock: FakeClock
 ) -> None:
-    """#362: a refused message isn't kept, so coming back to the page shows nothing of it. Once
-    what's left this month is below the smallest private message, the page says, above the
-    composer, that the assistant is unavailable until next month. No dollar amounts."""
+    """#362, #391: a refused message isn't kept, so coming back to the page shows nothing of it.
+    A micro-dollar under the cap, the message still runs; once spending reaches the cap, the page
+    says, above the composer, that the assistant is paused until the first of next month. No
+    dollar amounts."""
     furnish(client, provider, cap_dollars="1")
     as_who(client, provider, "kim")
-    least, _ = least_calls(migrated, "claude-sonnet-5-5")
-    spend(migrated, clock, 1_000_000 - least)  # the smallest private message still fits
+    spend(migrated, clock, 1_000_000 - 1)
     assert 'id="assistant-cap"' not in client.get("/assistant").text
-    near = page(send(client, "Hello", **HX))
-    assert NEAR_CAP in near and AT_CAP not in near
-    spend(migrated, clock, 1)
-    assert AT_CAP in page(send(client, "Hello again", **HX))
+    assert "OK" in page(send(client, "Hello", **HX))  # its call settles over the cap
+    assert PAUSED in page(send(client, "Hello again", **HX))
     shown = page(client.get("/assistant"))
-    assert 'id="assistant-cap"' in shown and PAGE_AT_CAP in shown and "$" not in PAGE_AT_CAP
-    assert "Hello again" not in shown and shown.index(PAGE_AT_CAP) < shown.index('id="ask"')
-    assert model.requests == [] and rows(migrated, AssistantConversationRow) == []
+    assert 'id="assistant-cap"' in shown and PAUSED in shown and "$" not in PAUSED
+    assert "Hello again" not in shown and shown.index(PAUSED) < shown.index('id="ask"')
+    assert len(model.requests) == 1
 
 
 def test_with_a_cap_below_one_message_the_page_says_next_month_wont_help(
@@ -382,22 +374,7 @@ def test_with_a_cap_below_one_message_the_page_says_next_month_wont_help(
     furnish(client, provider, cap_dollars="1", model="claude-opus-5-5")
     as_who(client, provider, "kim")
     shown = page(client.get("/assistant"))
-    assert PAGE_CAP_TOO_LOW in shown and PAGE_AT_CAP not in shown
-
-
-def test_near_the_cap_with_earlier_messages_it_suggests_start_over(
-    client: TestClient, provider: FakeProvider, model: FakeModel, migrated: Settings, clock: FakeClock
-) -> None:
-    furnish(client, provider, cap_dollars="1")
-    as_who(client, provider, "kim")
-    model.script = [answer("Siam Garden.")]
-    assert "Siam Garden." in page(send(client, "Anything Thai?", **HX))
-    spent = sum(r.cost_micros for r in rows(migrated, AssistantUsageRow))
-    least, _ = least_calls(migrated, "claude-sonnet-5-5")
-    spend(migrated, clock, 1_000_000 - spent - least)
-    shown = page(send(client, "Something cheaper", **HX))
-    assert NEAR_CAP_WEB in shown and "Select Start over" in shown
-    assert 'id="assistant-cap"' not in client.get("/assistant").text
+    assert PAGE_CAP_TOO_LOW in shown and PAUSED not in shown
 
 
 def test_an_empty_message_sends_nothing(client: TestClient, provider: FakeProvider, model: FakeModel) -> None:

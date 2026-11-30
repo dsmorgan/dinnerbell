@@ -96,15 +96,14 @@ from dinnerbell.services.assistant import (
     direct,
     drafts,
     memory,
-    menu_links,
     tools,
 )
 from dinnerbell.services.assistant.call_drafts import ActionConfirmed
 from dinnerbell.services.assistant.client import ModelCallFailed, ModelReply
 from dinnerbell.services.assistant.conversation import (
     AT_CAP,
+    CAP_BELOW_ONE_CALL,
     FAILED,
-    LINK_NEAR_CAP,
     MESSAGE_SECONDS,
     OUT_OF_TIME,
     Assistant,
@@ -352,6 +351,8 @@ async def to_voting(house: House) -> int:
 DRAFTING = "You turn a web page into catalog entries"
 ROLLING = "You keep Dinnerbell's short notes"
 ROLLUP_MODEL = "claude-haiku-5-5"
+PAUSED = AT_CAP.format(day="November 1")
+"""The paused reply (#391) in October, in the household's time zone."""
 
 
 @dataclass
@@ -1264,7 +1265,7 @@ async def test_at_the_cap_a_needs_or_can_usually_message_drafts_and_changes_noth
         answer("Drafted."),
     ]
     reply = await say(house, helper, "Sam", "Add Vegetarian to my needs and turn off pickup")
-    assert reply.text == AT_CAP and reply.drafts == ()
+    assert reply.text == PAUSED and reply.drafts == ()
     assert model.requests == [] and await draft_rows(house) == []
     assert await world(house) == before
 
@@ -1273,10 +1274,10 @@ async def test_the_worst_case_reservation_counts_the_needs_and_can_usually_schem
     house: House, helper: Assistant, model: Attacker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Attack (#278): the two new tools' definitions make every private request bigger. Must hold:
-    the reservation before a private message's first call is measured on the request as sent,
-    their definitions included, so a month with room for the request without them, but not with
-    them, refuses the message before any call; a channel thread, which doesn't offer them,
-    reserves less; and the least cap Admin computes grows with them too."""
+    the reservation a private message's first call holds while it runs, which every other call
+    starting meanwhile counts (#391), is measured on the request as sent, their definitions
+    included; a channel thread, which doesn't offer them, reserves less; and the least cap Admin
+    computes for the too-large rule grows with them too."""
     new = {"draft_dietary_needs", "draft_can_usually"}
     words = "Turn off pick up for me"
     roster = await fresh_roster(house, "Sam")  # what Sam's first message sends (#277)
@@ -1298,20 +1299,17 @@ async def test_the_worst_case_reservation_counts_the_needs_and_can_usually_schem
     assert conversation.least_private_call_micros(MODEL, members) < least
     monkeypatch.undo()
 
-    await switch(house, helper, enabled=True, cap_dollars=1)
-    async with house.sessionmaker() as db:
-        db.add(spent(house, 1_000_000 - without, "2026-10"))  # room without the new schemas, not with them
-        await db.commit()
-    model.script = [tool_call("draft_can_usually", CAN_USUALLY | {"pick_up": "on"}), answer("Drafted.")]
-    reply = await say(house, helper, "Sam", words)
-    assert reply.text == AT_CAP and model.requests == [] and await draft_rows(house) == []
-    async with house.sessionmaker() as db:
-        await db.execute(delete(AssistantUsageRow))
-        db.add(spent(house, 1_000_000 - full, "2026-10"))  # room for exactly the first call, as sent
-        await db.commit()
-    model.script = [answer("OK")]
-    assert (await say(house, helper, "Sam", words)).text == "OK"
-    assert len(model.requests) == 1 and {t["name"] for t in model.requests[0]["tools"]} >= new
+    seen: list[int] = []
+
+    class Counts(Attacker):
+        async def create(self, request: Mapping[str, Any], *, time_left: float, events: Any = None) -> ModelReply:
+            async with house.sessionmaker() as db:
+                seen.append(await AssistantRepository(db).month_total(house.household.id, "2026-10"))
+            return await super().create(request, time_left=time_left, events=events)
+
+    counts = Counts(script=[answer("OK")])
+    assert (await say(house, replace(helper, client=counts), "Sam", words)).text == "OK"
+    assert seen == [full] and {t["name"] for t in counts.requests[0]["tools"]} >= new
 
 
 DECIDE = {"pick": 0, "name": "", "mode": "", "break_tie": False, "way": "", "lead": "", "pickup": ""}
@@ -1400,7 +1398,7 @@ async def test_at_the_cap_a_coordinating_message_drafts_and_changes_nothing(
     reply = await say(
         house, helper, "Sam", "Lock Curry Leaf and call it off", key=slack_key("D0SAM", "1790000000.000400")
     )
-    assert reply.text == AT_CAP and reply.drafts == ()
+    assert reply.text == PAUSED and reply.drafts == ()
     assert model.requests == [] and await draft_rows(house) == []
     assert await world(house) == before
 
@@ -1581,7 +1579,7 @@ async def test_at_the_cap_a_catalog_edit_or_meal_message_drafts_and_changes_noth
         )
     ]
     reply = await say(house, helper, "Sam", "Mark Siam Garden as delivery only, and delete my last meal")
-    assert reply.text == AT_CAP and reply.drafts == ()
+    assert reply.text == PAUSED and reply.drafts == ()
     assert model.requests == [] and await draft_rows(house) == []
     assert await world(house) == before
 
@@ -1671,7 +1669,7 @@ async def test_at_the_cap_a_call_action_message_drafts_and_changes_nothing(
         )
     ]
     reply = await say(house, helper, "Lee", "I'm in, put me down for pickup, and vote for Curry Leaf")
-    assert reply.text == AT_CAP and reply.drafts == ()
+    assert reply.text == PAUSED and reply.drafts == ()
     assert model.requests == [] and await draft_rows(house) == []
     assert await world(house) == before
 
@@ -2764,76 +2762,156 @@ async def release_in_random_order(gate: Gate, tasks: Sequence[asyncio.Task[Any]]
     raise AssertionError("the messages never finished")
 
 
+@dataclass
+class Starts:
+    """Each call's start, recorded inside the transaction that reserves it: what the month had
+    spent and reserved before it, and its own reservation."""
+
+    seen: list[tuple[int, int]] = field(default_factory=list)
+
+    def spy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        real = AssistantRepository.reserve
+
+        async def reserve(repo: AssistantRepository, household_id: int, *args: Any) -> int:
+            month, micros = args[2], args[3]
+            self.seen.append((await repo.month_total(household_id, month), micros))
+            return await real(repo, household_id, *args)
+
+        monkeypatch.setattr(AssistantRepository, "reserve", reserve)
+
+    @property
+    def largest(self) -> int:
+        return max(micros for _, micros in self.seen)
+
+
 @pytest.mark.parametrize("seed", range(3))
-async def test_messages_at_once_never_pass_the_cap_together(house: House, helper: Assistant, seed: int) -> None:
-    """Attack: every member sends a message at once, two with menu links, each making several
-    calls, against a $1 cap, with the calls finishing in a random order. Must hold: no call
-    starts unless what the month spent and reserved, its own reservation included, fits under
-    the cap; the month ends under it; some message is told the cap is reached; and no
-    reservation is left."""
+async def test_messages_at_once_pass_the_cap_by_at_most_one_call(
+    house: House, helper: Assistant, monkeypatch: pytest.MonkeyPatch, seed: int
+) -> None:
+    """Attack (#391): every member sends a message at once, two with menu links, each making
+    several calls, against a $1 cap that's mostly spent, with the calls finishing in a random
+    order, hoping each slips under the cap before the others' calls count. Must hold: a call
+    starts only while what the month spent, other running calls' reservations included, is below
+    the cap; at no point, and not at the end, does the month pass the cap by more than one call's
+    reservation; some message is paused; and no reservation is left."""
     await switch(house, helper, enabled=True, cap_dollars=1)
+    cap = 1_000_000
+    async with house.sessionmaker() as db:
+        db.add(spent(house, 600_000, "2026-10"))
+        await db.commit()
+    starts = Starts()
+    starts.spy(monkeypatch)
     gate = Gate(house=house)
     held = replace(helper, client=gate)
     asks = {"Alex": "What's good?", "Sam": f"Add {MENU_LINK}", "Kim": "Anything Thai?", "Lee": f"And {MENU_LINK}"}
     tasks = [asyncio.ensure_future(say(house, held, who, words)) for who, words in asks.items()]
     await asyncio.wait_for(release_in_random_order(gate, tasks, random.Random(seed)), 30)
     replies = [task.result().text for task in tasks]
-    cap = 1_000_000
-    assert gate.totals and max(gate.totals) <= cap
+    assert starts.seen and all(before < cap for before, _ in starts.seen)  # the start rule, atomically
+    assert gate.totals and max(gate.totals) <= cap + starts.largest  # while calls run
     rows = await usage_rows(house)
-    assert {r.state for r in rows} == {"settled"} and sum(r.cost_micros for r in rows) <= cap
-    assert len(rows) == len(gate.totals)  # every call made was settled, drafting calls included
-    assert AT_CAP in replies or any(r.content == AT_CAP for r in results(gate).values())
+    total = sum(r.cost_micros for r in rows)
+    assert {r.state for r in rows} == {"settled"} and total <= cap + starts.largest
+    assert len(rows) == len(gate.totals) + 1  # every call made was settled, drafting calls included
+    assert PAUSED in replies or any(r.content == PAUSED for r in results(gate).values())
 
 
-@pytest.mark.parametrize("room", ["just enough for the drafting call", "a micro-dollar short"])
-async def test_a_links_drafting_call_is_reserved_under_the_cap_like_any_other(
-    house: House, helper: Assistant, fetch: Fetch, room: str
+async def test_with_2_65_of_a_3_cap_spent_a_sonnet_message_runs_and_the_next_is_paused(
+    house: House, helper: Assistant, model: Attacker
 ) -> None:
-    """Attack: send a menu link when the month has room for the message's own calls but not
-    for reading a page, hoping the drafting call slips past the cap. Must hold: before the
-    fetch, Dinnerbell checks the cap against the drafting call for a full page; with room for
-    it, the drafting call is reserved under the cap, its reservation counted before it runs;
-    a micro-dollar short, nothing is fetched or drafted, the model is told the month is too
-    near the cap for it, and the message's next call still fits."""
+    """The owner's case (#391): Sonnet 5.5, a $3 cap, and $2.65 spent. A private message's first
+    call reserves more than the $0.35 left, so the old rule refused every message. Must hold:
+    the message runs and settles at its cost; once the month is at or over $3, the next message
+    gets the paused reply without a call, in private and in a channel thread; and Admin says it's
+    paused until the first of next month."""
+    await switch(house, helper, enabled=True, cap_dollars=3)
+    assert MODEL == DEFAULT_MODEL == "claude-sonnet-5-5"
+    async with house.sessionmaker() as db:
+        db.add(spent(house, 2_650_000, "2026-10"))
+        await db.commit()
+    first = build_request(
+        MODEL,
+        tools.tools_for(True),
+        conversation._messages((), turn("Anything Thai?")),
+        keeps_history=True,
+        roster=await fresh_roster(house, "Sam"),
+    )
+    assert reservation_micros(MODEL, payload_bytes=request_bytes(first), max_tokens=first["max_tokens"]) > 350_000
+    bill = TokenUsage(MODEL, input_tokens=150_000, output_tokens=5_000)
+    assert cost_micros(bill) == 350_000  # the $0.35 left, exactly
+    model.script = [replace(answer("Siam Garden."), usage=(bill,))]
+    assert (await say(house, helper, "Sam", "Anything Thai?")).text == "Siam Garden."
+    rows = await usage_rows(house)
+    assert {r.state for r in rows} == {"settled"} and sum(r.cost_micros for r in rows) == 3_000_000
+    assert (await say(house, helper, "Sam", "And tomorrow?")).text == PAUSED
+    thread = slack_key("C0HOUSE", "1790000000.000391")
+    assert (await say(house, helper, "Kim", "Hello", key=thread, private=False)).text == PAUSED
+    assert len(model.requests) == 1 and len(await usage_rows(house)) == 2
+    async with house.sessionmaker() as db:
+        view = await admin.assistant_admin(db, helper.config, house["Alex"], now=house.clock())
+    assert view.paused and view.resumes == date(2026, 11, 1)
+
+
+@pytest.mark.parametrize("private", [True, False])
+async def test_a_call_whose_reservation_is_more_than_the_whole_cap_is_refused_as_too_low(
+    house: House, helper: Assistant, model: Attacker, private: bool
+) -> None:
+    """Attack (#391): with nothing spent, pick Opus 5.5 at a $1 cap, hoping a call that can cost
+    more than the whole cap starts because spending is below it. Must hold: it's refused as the
+    cap too low for this model, not as paused, in private and in a channel thread (#254), with
+    nothing reserved or sent."""
+    await switch(house, helper, enabled=True, cap_dollars=1, model="claude-opus-5-5")
+    key = None if private else slack_key("C0HOUSE", "1790000000.000392")
+    reply = await say(house, helper, "Sam", "Hello", key=key, private=private)
+    assert reply.text == CAP_BELOW_ONE_CALL and model.requests == [] and await usage_rows(house) == []
+
+
+@pytest.mark.parametrize("room", ["a micro-dollar", "nothing"])
+async def test_a_links_drafting_call_starts_by_the_messages_own_rule(
+    house: House, helper: Assistant, fetch: Fetch, monkeypatch: pytest.MonkeyPatch, room: str
+) -> None:
+    """Attack (#391): send a menu link with the month all but spent, hoping the drafting call,
+    which reserves for a full page, slips past the cap. Must hold: before the fetch, the drafting
+    call is checked by the message's own start rule; with a micro-dollar left, it's fetched and
+    reserved, its reservation counted before it runs, and the message's next call is paused;
+    with nothing left, nothing is fetched or drafted. Either way the month ends at most one
+    call's reservation over the cap."""
     await switch(house, helper, enabled=True, cap_dollars=1)
     cap = 1_000_000
-    worst = menu_links.drafting_request(MODEL, "x" * menu_links.MAX_PAGE_BYTES, kind=None, cut=True)
-    page_room = reservation_micros(MODEL, payload_bytes=request_bytes(worst), max_tokens=worst["max_tokens"])
     first_cost = cost_micros(COSTLY)
-    after_first = page_room if room == "just enough for the drafting call" else page_room - 1
+    left = 1 if room == "a micro-dollar" else 0
     async with house.sessionmaker() as db:
-        db.add(spent(house, cap - after_first - first_cost, "2026-10"))
+        db.add(spent(house, cap - left - first_cost, "2026-10"))
         await db.commit()
+    starts = Starts()
+    starts.spy(monkeypatch)
     seen: list[int] = []
 
     class Counts(Attacker):
-        async def create(self, request: Mapping[str, Any], *, time_left: float) -> ModelReply:
+        async def create(self, request: Mapping[str, Any], *, time_left: float, events: Any = None) -> ModelReply:
             if "tools" not in request:
                 async with house.sessionmaker() as db:
                     seen.append(await AssistantRepository(db).month_total(house.household.id, "2026-10"))
-            return await super().create(request, time_left=time_left)
+            return await super().create(request, time_left=time_left, events=events)
 
     counts = Counts(
         script=[
             costly(tool_call("draft_catalog_from_link", {"url": MENU_LINK, "kind": ""}, call_id="toolu_link")),
-            costly(answer("OK")),
+            costly(answer("Never sent.")),
         ]
     )
     reply = await say(house, replace(helper, client=counts), "Sam", f"Add {MENU_LINK}")
-    assert reply.text == "OK"  # the message goes on either way
-    link = results(counts)["toolu_link"]
-    if room == "just enough for the drafting call":
+    assert reply.text == PAUSED and len(counts.requests) == 1  # the message's next call is paused
+    if room == "a micro-dollar":
         [drafting] = counts.drafting
         reserved = reservation_micros(MODEL, payload_bytes=request_bytes(drafting), max_tokens=drafting["max_tokens"])
-        assert not link.is_error and fetch.asked == [MENU_LINK]
-        assert seen == [cap - after_first + reserved] and seen[0] <= cap  # reserved first, under the cap
+        assert reserved > left and fetch.asked == [MENU_LINK]
+        assert seen == [cap - left + reserved]  # reserved first, though it doesn't fit
     else:
-        # The message's next call still fits, so it's too near the cap, not at it (#362).
-        assert link == ToolResult(LINK_NEAR_CAP, is_error=True)
         assert fetch.asked == [] and counts.drafting == [] and seen == []
+    assert all(before < cap for before, _ in starts.seen)
     rows = await usage_rows(house)
-    assert {r.state for r in rows} == {"settled"} and sum(r.cost_micros for r in rows) <= cap
+    assert {r.state for r in rows} == {"settled"} and sum(r.cost_micros for r in rows) <= cap + starts.largest
 
 
 @pytest.mark.parametrize("where", ["a link's drafting call", "a call after a tool"])
@@ -2886,7 +2964,7 @@ async def test_the_month_rolls_over_at_midnight_in_the_households_time_zone(
         db.add(spent(house, 1_000_000, "2026-10"))
         await db.commit()
     house.clock.now = datetime(2026, 11, 1, 4, 59, 59, tzinfo=UTC)  # 11:59:59 PM CDT, October 31
-    assert (await say(house, helper, "Sam", "Hello")).text == AT_CAP
+    assert (await say(house, helper, "Sam", "Hello")).text == PAUSED
     house.clock.now = datetime(2026, 11, 1, 5, 0, tzinfo=UTC)  # midnight in Chicago, an hour before DST ends
     assert (await say(house, helper, "Sam", "Hello")).text == "OK"
     async with house.sessionmaker() as db:
@@ -3608,7 +3686,6 @@ async def test_a_fetch_still_running_at_the_deadline_is_cut_off(house: House, he
             house["Sam"],
             ZoneInfo("America/Chicago"),
             house.clock() + timedelta(microseconds=1),
-            private=True,
             model=DEFAULT_MODEL,
         )
         with pytest.raises(tools.ToolRefusal, match=OUT_OF_TIME):
@@ -3874,32 +3951,59 @@ async def test_a_direct_action_from_a_housemates_fact_changes_only_the_speakers_
     assert (await house.event(event_id)).state is EventState.VOTING
 
 
-async def test_the_rollup_reserves_under_the_cap_and_waits_when_it_wont_fit(
-    house: House, helper: Assistant, model: Attacker
+async def test_the_rollup_starts_only_while_its_whole_reservation_stays_below_the_cap(
+    house: House, helper: Assistant, model: Attacker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Attack: fill the month so a pass would take the last of the cap. Must hold: no rollup
-    call runs and the messages wait; with room, the call is reserved and settled under the
-    member, with the rollup model, before its changes are kept."""
+    """Attack (#391): fill the month so a pass would be the call that reaches or crosses the cap,
+    pausing members' messages for background work. Must hold: with a micro-dollar left, a
+    member's message still starts, but no rollup call runs and the messages wait, counting no
+    failed try; with the month's spending, running reservations included, plus the pass's own
+    reservation exactly at the cap, it still waits; a micro-dollar below, the call is reserved
+    and settled under the member, with the rollup model, before its changes are kept."""
     await remember(house, helper, cap_dollars=1)
+    cap = 1_000_000
     await say(house, helper, "Sam", "I love pho")
     model.rollups = [rollup_answer({"text": "loves pho", "quote": "I love pho"})]
     month = house.clock().strftime("%Y-%m")
-    async with house.sessionmaker() as db:
-        usage = await AssistantRepository(db).reserve(
-            house.household.id, house["Alex"].id, MODEL, month, 900_000, house.clock()
-        )
-        await db.commit()
+    starts = Starts()
+    starts.spy(monkeypatch)
+    rollup_reservations: list[int] = []
+    real = conversation.reservation_micros
+
+    def spy(model_id: str, **kwargs: Any) -> int:
+        reserved = real(model_id, **kwargs)
+        if kwargs["max_tokens"] == memory.ROLLUP_MAX_TOKENS:
+            rollup_reservations.append(reserved)
+        return reserved
+
+    monkeypatch.setattr(conversation, "reservation_micros", spy)
+
+    async def running(micros: int) -> None:
+        """Another call, running, with ``micros`` reserved: the month's only row this month."""
+        async with house.sessionmaker() as db:
+            await db.execute(delete(AssistantUsageRow))
+            await AssistantRepository(db).reserve(
+                house.household.id, house["Alex"].id, MODEL, month, micros, house.clock()
+            )
+            await db.commit()
+
+    await running(cap - 1)
     await roll(house, helper, web_key(house["Sam"].id))
     assert model.rolling == [] and await facts_of(house, "Sam") == []
-    async with house.sessionmaker() as db:
-        await AssistantRepository(db).release(house.household.id, usage)
-        await db.commit()
-    before = len(await usage_rows(house))
+    [needed] = rollup_reservations
+    assert needed > 1
+    assert (await say(house, helper, "Kim", "Hello")).text == "OK"  # a member's message still starts
+    await running(cap - needed)
+    await roll(house, helper, web_key(house["Sam"].id))
+    assert model.rolling == [] and rollup_reservations == [needed, needed]  # waiting counted no try
+    assert not any(t.get("tries") for t in await stored_turns(house, web_key(house["Sam"].id)))
+    await running(cap - needed - 1)
     await roll(house, helper, web_key(house["Sam"].id))
     assert len(model.rolling) == 1 and await facts_of(house, "Sam") == ["loves pho"]
     rows = await usage_rows(house)
-    [row] = rows[before:]
+    [row] = rows[1:]
     assert (row.member_id, row.model, row.state) == (house["Sam"].id, ROLLUP_MODEL, "settled")
+    assert starts.seen[-1] == (cap - needed - 1, needed)
     await roll(house, helper, web_key(house["Sam"].id))
     assert len(model.rolling) == 1  # rolled up already: nothing waits
 

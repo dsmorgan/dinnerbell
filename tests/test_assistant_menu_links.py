@@ -22,13 +22,13 @@ from sqlalchemy import select
 
 from dinnerbell.config import Settings
 from dinnerbell.db.models import AssistantDraftRow, AssistantUsageRow, ProposalRow
-from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.assistant import (
     DEFAULT_MODEL,
     AssistantSettings,
     Pseudonyms,
     TokenUsage,
     cost_micros,
+    reservation_micros,
     slack_key,
     web_key,
 )
@@ -41,13 +41,11 @@ from dinnerbell.services.assistant.client import ModelReply
 from dinnerbell.services.assistant.conversation import (
     AT_CAP,
     FAILED,
-    LINK_NEAR_CAP,
     TURNED_OFF,
     Assistant,
     Reply,
     converse,
-    least_call_micros,
-    least_private_call_micros,
+    request_bytes,
 )
 from dinnerbell.services.assistant.drafts import IMPORT_LINK_LIFETIME, LINK_NOT_IMPORTABLE, CatalogReady
 from dinnerbell.services.assistant.menu_links import (
@@ -77,6 +75,7 @@ from tests.support.fake_model import FakeModel, answer, failure, stopped, tool_c
 pytestmark = pytest.mark.anyio
 
 LINK = "https://menu.example.com/basil-house/secret-menu-path?table=7"
+PAUSED = AT_CAP.format(day="November 1")
 PATH = "secret-menu-path"
 PAGE = "Basil House. Thai kitchen. Open for lunch and dinner. Pad thai, green curry. Pickup or delivery."
 CONFIGURED = AssistantConfig(key_set=True)
@@ -569,7 +568,7 @@ async def test_at_the_cap_it_refuses_before_fetching(
 
     spends = SpendsFirst(script=[tool_call("draft_catalog_from_link", link())])
     reply = await ask(house, replace(helper, client=spends))
-    assert reply == Reply(AT_CAP)  # the next main call is refused too
+    assert reply == Reply(PAUSED)  # the next main call is refused too
     assert fetch.asked == [] and len(spends.requests) == 1
 
 
@@ -579,7 +578,7 @@ async def test_at_the_cap_after_the_fetch_it_refuses_before_calling(
     fetch.before = lambda: spend_to_cap(house)
     model.script = [tool_call("draft_catalog_from_link", link())]
     reply = await ask(house, helper)
-    assert reply == Reply(AT_CAP)
+    assert reply == Reply(PAUSED)
     assert fetch.asked == [LINK] and len(model.requests) == 1
     assert [r.state for r in await rows(house, AssistantUsageRow)] == ["settled", "settled"]  # nothing reserved
 
@@ -776,20 +775,19 @@ async def test_links_that_fail_to_fetch_count_toward_the_limit_too(
     assert fetch.asked == urls[:MAX_LINK_FETCHES] and len(model.requests) == 2
 
 
-async def test_before_the_fetch_the_cap_is_checked_for_a_full_page(
-    house: House, helper: Assistant, fetch: FakeFetch
+@pytest.mark.parametrize("thread", [None, slack_key("C0HOUSE", "1790000000.000300")])
+async def test_a_link_starts_below_the_cap_whatever_a_full_page_reserves(
+    house: House, helper: Assistant, fetch: FakeFetch, thread: str | None
 ) -> None:
-    def reserved(text: str) -> int:
-        from dinnerbell.domain.assistant import reservation_micros
-        from dinnerbell.services.assistant.conversation import request_bytes
-
-        request = drafting_request(DEFAULT_MODEL, text, kind=ItemKind.RESTAURANT, cut=True)
-        return reservation_micros(DEFAULT_MODEL, payload_bytes=request_bytes(request), max_tokens=8_000)
-
+    """#391: the drafting call follows the message's own start rule, in private and in a channel
+    thread. With a micro-dollar left after the first call settles, far less than a full page's
+    drafting call reserves, the link is still checked, fetched, and drafted; the month then ends
+    at most that one reservation over the cap, and the message's next call is paused."""
     first = cost_micros(usage())
-    # After the first call settles, an empty page's drafting call would fit, but a full page's wouldn't.
-    room = 5_000_000 - first - reserved("x" * MAX_PAGE_BYTES) + 1
-    assert room + first + reserved("") <= 5_000_000
+    worst = drafting_request(DEFAULT_MODEL, "x" * MAX_PAGE_BYTES, kind=None, cut=True)
+    full = reservation_micros(DEFAULT_MODEL, payload_bytes=request_bytes(worst), max_tokens=worst["max_tokens"])
+    room = 5_000_000 - first - 1
+    assert full > 1
 
     class SpendsFirst(FakeModel):
         async def create(self, request: Any, *, time_left: float) -> Any:
@@ -797,44 +795,13 @@ async def test_before_the_fetch_the_cap_is_checked_for_a_full_page(
                 await spend_to_cap(house, room)
             return await super().create(request, time_left=time_left)
 
-    spends = SpendsFirst(script=[tool_call("draft_catalog_from_link", link()), answer("At the cap.")])
-    reply = await ask(house, replace(helper, client=spends))
-    assert reply == Reply("At the cap.")
-    assert results(spends.requests[-1])[0]["content"] == LINK_NEAR_CAP  # a smaller request still fits (#362)
-    assert fetch.asked == []
-
-
-@pytest.mark.parametrize("when", ["before the fetch", "after the fetch"])
-async def test_in_a_channel_thread_a_link_near_the_cap_is_measured_against_a_channel_message(
-    house: House, helper: Assistant, fetch: FakeFetch, when: str
-) -> None:
-    """#362: with room left for a channel thread's smallest message but not a private one's, a
-    link that won't fit in a channel thread is too near the cap, not at it, whether the check
-    before the fetch or the drafting call itself refuses it."""
-    async with house.sessionmaker() as db:
-        members = await MemberRepository(db).list(house.household.id)
-    channel = least_call_micros(DEFAULT_MODEL, private=False, members=members)
-    private = least_private_call_micros(DEFAULT_MODEL, members)
-    assert channel < private
-    left = private - 1  # room for the message's next call in the thread, but not a private message
-    spend = functools.partial(spend_to_cap, house, 5_000_000 - left - cost_micros(usage()))
-    fetch.pages[LINK] = page("x" * MAX_PAGE_BYTES)  # its drafting call sets aside more than is left
-
-    class SpendsFirst(FakeModel):
-        async def create(self, request: Any, *, time_left: float) -> Any:
-            if not self.requests and when == "before the fetch":
-                await spend()
-            return await super().create(request, time_left=time_left)
-
-    if when == "after the fetch":
-        fetch.before = spend
-    spends = SpendsFirst(script=[tool_call("draft_catalog_from_link", link()), answer("Too near the cap.")])
-    thread = slack_key("C0HOUSE", "1790000000.000300")
+    spends = SpendsFirst(script=[tool_call("draft_catalog_from_link", link())])
     reply = await ask(house, replace(helper, client=spends), thread=thread)
-    assert reply == Reply("Too near the cap.")
-    assert results(spends.requests[-1])[0]["content"] == LINK_NEAR_CAP
-    assert fetch.asked == ([] if when == "before the fetch" else [LINK])
-    assert sum(r.cost_micros for r in await rows(house, AssistantUsageRow)) == 5_000_000 - left + cost_micros(usage())
+    assert reply == Reply(PAUSED)  # the drafting call crossed the cap, so the message's next call is paused
+    assert fetch.asked == [LINK] and len(spends.requests) == 2 and "tools" not in spends.requests[1]
+    usage_rows = await rows(house, AssistantUsageRow)
+    assert {r.state for r in usage_rows} == {"settled"}
+    assert 5_000_000 <= sum(r.cost_micros for r in usage_rows) <= 5_000_000 + full
 
 
 async def test_a_cap_below_one_drafting_call_says_so_instead_of_next_month(

@@ -809,7 +809,7 @@ async def test_at_the_cap_an_own_data_message_drafts_and_changes_nothing(
         reply = await converse(
             db, helper, kim, web_key(kim.id), private=True, text="Veto Siam Garden, I'm away tomorrow"
         )
-    assert reply is not None and reply.text == AT_CAP and reply.drafts == ()
+    assert reply is not None and reply.text == AT_CAP.format(day="November 1") and reply.drafts == ()
     assert model.requests == []
     async with house.sessionmaker() as db:
         assert await db.get(AssistantDraftRow, 1) is None
@@ -855,7 +855,7 @@ async def test_a_cap_below_one_private_call_says_so_truthfully_and_spends_nothin
     async with house.sessionmaker() as db:
         reply = await converse(db, helper, kim, web_key(kim.id), private=True, text="Veto mushrooms")
         usage = list(await db.scalars(select(AssistantUsageRow)))
-    assert reply is not None and reply.text == CAP_BELOW_ONE_CALL and reply.text != AT_CAP
+    assert reply is not None and reply.text == CAP_BELOW_ONE_CALL and "paused" not in reply.text
     assert model.requests == [] and usage == []
     async with house.sessionmaker() as db:
         view = await admin.assistant_admin(db, CONFIGURED, house["Alex"], now=house.clock())

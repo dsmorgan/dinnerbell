@@ -131,7 +131,8 @@ class LinkCalls(Protocol):
     async def check_room(self, request: Mapping[str, Any]) -> None:
         """Count one more link toward ``MAX_LINK_FETCHES``, and raise ``ToolRefusal`` unless the
         message may read it: the links it read already, the member's waiting drafts, the switch,
-        and the cap with ``request``, the worst case, reserved. Reserves nothing."""
+        and whether a call reserving ``request``, the worst case, may start under the cap. Reserves
+        nothing."""
         ...
 
     async def call(self, request: Mapping[str, Any]) -> ModelReply:

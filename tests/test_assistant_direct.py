@@ -463,7 +463,7 @@ async def test_undo_works_at_the_cap_and_at_conversation_hours_zero_and_not_whil
     helper = Assistant(CONFIGURED, model, house.clock)
     async with house.sessionmaker() as db:
         reply = await converse(db, helper, house["Sam"], web_key(house["Sam"].id), private=True, text="Hi")
-    assert reply is not None and reply.text == AT_CAP
+    assert reply is not None and reply.text == AT_CAP.format(day="November 1")
     done = await undo(house, "Sam", record.id)
     assert done.text == "Undone. Your level for Siam Garden is 0 now." and model.requests == []
     assert await level(house, "Sam", "Siam Garden") == Stance()
