@@ -24,7 +24,7 @@ from dinnerbell.config import Settings
 from dinnerbell.db.models import AuditRow, EventRow
 from dinnerbell.domain.events import EventState
 from dinnerbell.domain.meals import Slot
-from dinnerbell.services import calls
+from dinnerbell.services import calls, outbox
 from dinnerbell.services.bootstrap import bootstrap
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.household import current_household
@@ -59,9 +59,20 @@ def admin(client: TestClient, provider: FakeProvider) -> TestClient:
     return client
 
 
+@pytest.fixture
+def held_outbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app's drainer delivers nothing, so what a test counts as not yet sent stays unsent
+    however long the test takes (#387). Request it before ``admin``, so it holds from the start."""
+
+    async def hold(*args: object) -> outbox.DrainResult:
+        return outbox.DrainResult()
+
+    monkeypatch.setattr(outbox, "drain", hold)
+
+
 @pytest.mark.parametrize("settings_overrides", [{"instance_label": LABEL}])
 def test_an_admin_discards_a_call_on_the_web_and_starts_a_fresh_one(
-    admin: TestClient, provider: FakeProvider, migrated: Settings
+    held_outbox: None, admin: TestClient, provider: FakeProvider, migrated: Settings
 ) -> None:
     event_id = start(admin)
     assert submit(admin, f"/events/{event_id}/respond", {"status": "in"}).status_code == 303
