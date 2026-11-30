@@ -729,7 +729,8 @@ class TestAssistantOn:
         """#391: a reservation older than any call can run, as a killed process leaves, would hold
         the cap as a running call for good. The purge settles it at its reservation, since the call
         may have billed: the cost stays counted, and the busy reply turns into the paused one.
-        Younger reservations stay, and a second run settles nothing."""
+        A reservation 6 minutes old stays; at 7 minutes it's settled, and a second run settles
+        nothing."""
         await switch(house, helper, cap_dollars=1)
         await _spend(house, 700_000)
         async with house.sessionmaker() as db:
@@ -738,17 +739,18 @@ class TestAssistantOn:
             )
             await db.commit()
         assert await ask(house, helper, "Sam", "Hello") == Reply(BUSY)
-        house.clock.advance(retention.STALE_RESERVATION - timedelta(seconds=1))
+        # Longer than any call's deadline, so a live call is never settled under it.
+        assert timedelta(seconds=max(MESSAGE_SECONDS, memory.ROLLUP_SECONDS)) < retention.STALE_RESERVATION
+        house.clock.advance(timedelta(minutes=6))  # literal times, so the test moves with no constant
         assert await retention.settle_stale_reservations(house.sessionmaker, house.clock()) == 0
         assert await ask(house, helper, "Sam", "Hello") == Reply(BUSY)
-        house.clock.advance(timedelta(seconds=1))
+        house.clock.advance(timedelta(minutes=1))  # 7 minutes old
         assert await retention.settle_stale_reservations(house.sessionmaker, house.clock()) == 1
         assert await retention.settle_stale_reservations(house.sessionmaker, house.clock()) == 0
         row = next(r for r in await usage_rows(house) if r.id == orphan)
         assert (row.state, row.cost_micros, row.member_id) == ("settled", 400_000, house["Kim"].id)
         assert await ask(house, helper, "Sam", "Hello") == Reply(PAUSED)
         assert model.requests == []
-        assert timedelta(seconds=max(MESSAGE_SECONDS, memory.ROLLUP_SECONDS)) < retention.STALE_RESERVATION
 
     async def test_two_members_at_once_in_one_thread_both_keep_their_exchange(
         self, house: House, helper: Assistant
