@@ -57,7 +57,8 @@ class AssistantRepository:
     # Usage -------------------------------------------------------------------------------------
 
     async def month_total(self, household_id: int, month: str) -> int:
-        """Micro-dollars the month has spent or reserved."""
+        """Micro-dollars the month has spent or reserved: settled calls, plus running calls'
+        reservations. A call starts only while this is below the cap (#391)."""
         total = await self._session.scalar(
             select(func.coalesce(func.sum(AssistantUsageRow.cost_micros), 0)).where(
                 AssistantUsageRow.household_id == household_id, AssistantUsageRow.month == month
@@ -65,12 +66,29 @@ class AssistantRepository:
         )
         return int(total or 0)
 
+    async def month_settled(self, household_id: int, month: str) -> int:
+        """Micro-dollars the month's settled calls cost, without running calls' reservations: what
+        says whether the assistant is paused until next month, or only busy (#391)."""
+        total = await self._session.scalar(
+            select(func.coalesce(func.sum(AssistantUsageRow.cost_micros), 0)).where(
+                AssistantUsageRow.household_id == household_id,
+                AssistantUsageRow.month == month,
+                AssistantUsageRow.state == SETTLED,
+            )
+        )
+        return int(total or 0)
+
     async def by_member(self, household_id: int, month: str) -> list[tuple[int | None, int]]:
-        """The month's micro-dollars by member ID (None for a member since deleted), most first."""
+        """The month's settled micro-dollars by member ID (None for a member since deleted), most
+        first."""
         total = func.sum(AssistantUsageRow.cost_micros)
         rows = await self._session.execute(
             select(AssistantUsageRow.member_id, total)
-            .where(AssistantUsageRow.household_id == household_id, AssistantUsageRow.month == month)
+            .where(
+                AssistantUsageRow.household_id == household_id,
+                AssistantUsageRow.month == month,
+                AssistantUsageRow.state == SETTLED,
+            )
             .group_by(AssistantUsageRow.member_id)
             .order_by(total.desc(), AssistantUsageRow.member_id)
         )
@@ -113,6 +131,35 @@ class AssistantRepository:
             )
             .execution_options(synchronize_session=False)
         )
+
+    async def any_stale_reservations(self, household_id: int, reserved_before: datetime) -> bool:
+        """Whether ``settle_stale`` with the same arguments would settle anything."""
+        found = await self._session.scalar(
+            select(AssistantUsageRow.id)
+            .where(
+                AssistantUsageRow.household_id == household_id,
+                AssistantUsageRow.state == RESERVED,
+                AssistantUsageRow.created_at <= reserved_before,
+            )
+            .limit(1)
+        )
+        return found is not None
+
+    async def settle_stale(self, household_id: int, reserved_before: datetime, now: datetime) -> int:
+        """Settle every reservation made at or before ``reserved_before`` that's still reserved, at
+        its reservation: a call whose process died may have billed, so its worst case stays spent.
+        Returns how many."""
+        result = await self._session.execute(
+            update(AssistantUsageRow)
+            .where(
+                AssistantUsageRow.household_id == household_id,
+                AssistantUsageRow.state == RESERVED,
+                AssistantUsageRow.created_at <= reserved_before,
+            )
+            .values(state=SETTLED, updated_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
 
     async def release(self, household_id: int, usage_id: int) -> None:
         """Delete a reservation for a call the API refused before running it."""

@@ -466,6 +466,16 @@ async def test_purge_conversations_job(
     await runner.purge_conversations(job_context)
     assert "assistant draft purge failed" in caplog.text
 
+    monkeypatch.setattr(runner.retention, "settle_stale_reservations", removed)
+    await runner.purge_conversations(job_context)
+    assert "stale assistant reservations settled" in caplog.text  # #391
+    monkeypatch.setattr(runner.retention, "settle_stale_reservations", broken)
+    monkeypatch.setattr(runner.retention, "purge_idle_conversations", removed)
+    caplog.clear()
+    await runner.purge_conversations(job_context)
+    assert "assistant stale reservation settle failed" in caplog.text
+    assert "idle assistant conversations removed" in caplog.text  # a failed settle doesn't stop the purge
+
 
 def _fire_times(trigger: Any, start: datetime, end: datetime) -> list[datetime]:
     """The trigger's fire times from ``start`` to ``end``, as the scheduler computes them: each

@@ -331,7 +331,7 @@ def month_key(now: datetime, zone: tzinfo) -> str:
     return f"{now.astimezone(zone):%Y-%m}"
 
 
-def next_month(now: datetime, zone: tzinfo) -> date:
+def first_of_next_month(now: datetime, zone: tzinfo) -> date:
     """The first day of the month after ``now``'s, in the household's time zone: when a paused
     assistant starts again (#391)."""
     local = now.astimezone(zone)
@@ -339,8 +339,8 @@ def next_month(now: datetime, zone: tzinfo) -> date:
 
 
 def day_text(day: date) -> str:
-    """A day as a member reads it, such as ``December 1``."""
-    return f"{day:%B} {day.day}"
+    """A day as a member reads it, such as ``December 1``: English names, whatever the locale."""
+    return f"{MONTH_NAMES[day.month - 1]} {day.day}"
 
 
 def format_dollars(micros: int) -> str:

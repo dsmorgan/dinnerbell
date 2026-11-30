@@ -24,8 +24,8 @@ from dinnerbell.domain.assistant import (
     AssistantSettings,
     assistant_settings,
     check_assistant_settings,
+    first_of_next_month,
     month_key,
-    next_month,
     settings_to_json,
 )
 from dinnerbell.domain.members import Member
@@ -64,7 +64,7 @@ class AssistantAdmin:
     month: str
     """The calendar month in the household's time zone, such as ``2026-11``."""
     spent_micros: int
-    """Spent and reserved this month: what counts toward the cap."""
+    """What this month's settled calls cost, without running calls' reservations (#391)."""
     by_member: tuple[MemberUsage, ...]
     resumes: date
     """The first of next month in the household's time zone, when a paused assistant starts again."""
@@ -85,8 +85,9 @@ class AssistantAdmin:
 
     @property
     def paused(self) -> bool:
-        """Whether the month's spending, running calls' reservations included, has reached the
-        cap, so no call starts until next month or a higher cap (#391)."""
+        """Whether the month's settled spending has reached the cap, so no call starts until next
+        month or a higher cap (#391). Running calls' reservations don't count: they hold the
+        cap only until they settle."""
         return self.spent_micros >= self.settings.cap_micros
 
 
@@ -111,12 +112,12 @@ async def assistant_admin(db: AsyncSession, config: AssistantConfig, actor: Memb
     return AssistantAdmin(
         settings=settings,
         month=month,
-        spent_micros=await repo.month_total(household.id, month),
+        spent_micros=await repo.month_settled(household.id, month),
         by_member=tuple(
             MemberUsage(names.get(member_id, FORMER_MEMBER) if member_id is not None else FORMER_MEMBER, micros)
             for member_id, micros in await repo.by_member(household.id, month)
         ),
-        resumes=next_month(now, zone),
+        resumes=first_of_next_month(now, zone),
         least_call_micros=least_private_call_micros(settings.model, members, memory=settings.remembers),
         memory=tuple(
             MemberFacts(member_id, names.get(member_id, FORMER_MEMBER), count)

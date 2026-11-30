@@ -77,8 +77,8 @@ def _values(settings: AssistantSettings) -> dict[str, Any]:
 
 
 def _dollars_down(micros: int) -> str:
-    """Micro-dollars as dollars to the cent, rounded down: spending shows as the whole cap only
-    once it has reached it, when the assistant pauses (#391)."""
+    """Micro-dollars as dollars to the cent, rounded down, for the total and each member alike:
+    spending shows as the whole cap only once it has reached it, when the assistant pauses (#391)."""
     cents = micros // 10_000
     return f"${cents // 100}.{cents % 100:02d}"
 
@@ -102,7 +102,7 @@ async def _page(
         "month": view.month,
         "spent": _dollars_down(view.spent_micros),
         "cap": format_dollars(view.settings.cap_micros),
-        "by_member": [(usage.name, format_dollars(usage.micros)) for usage in view.by_member],
+        "by_member": [(usage.name, _dollars_down(usage.micros)) for usage in view.by_member],
         "cap_below_one_call": view.cap_below_one_call,
         "paused": view.paused,
         "resumes": day_text(view.resumes),
