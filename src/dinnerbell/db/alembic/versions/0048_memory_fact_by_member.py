@@ -4,7 +4,7 @@
 
 A member can now edit a fact's text, kind, and expiry on the Assistant page. An edited fact is
 marked ``by_member``, so a later rollup never replaces it with its own wording or drops it past
-the 20-fact limit; it can still remove it when the member says it's no longer true. Every fact
+the 20-fact limit; it can still remove it, citing a message of the member's that mentions it. Every fact
 that exists already came from a rollup, so the column starts false.
 
 SQLite adds the column in place, so nothing is rebuilt. A downgrade drops it in batch mode; the
