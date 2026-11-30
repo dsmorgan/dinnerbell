@@ -107,7 +107,8 @@ class TestAdminAssistant:
             "asks. Anthropic gets members' display names, and a member's own preferences and dietary needs only "
             "when they ask in private: see"
         ) in shown
-        link = f'<a href="{SENT_DOCS}" rel="noopener noreferrer">what Dinnerbell sends Anthropic</a>.'
+        # A new tab, as the other external links open, so an unsaved edit to the form isn't lost.
+        link = f'<a href="{SENT_DOCS}" rel="noopener noreferrer" target="_blank">what Dinnerbell sends Anthropic</a>.'
         assert link in shown
         assert SENT_DOCS.endswith("docs/configuration.md#what-dinnerbell-sends-anthropic")
 
@@ -298,18 +299,20 @@ def dollars_down(micros: int) -> str:
     return f"${cents // 100}.{cents % 100:02d}"
 
 
+@pytest.mark.parametrize("name", ["DINNERBELL_ASSISTANT_MODEL", "dinnerbell_assistant_model"])
 def test_startup_seeds_the_model_from_the_retired_variable(
-    migrated: Settings, clock: FakeClock, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    migrated: Settings, clock: FakeClock, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     """#389: the first start after the upgrade stores the model DINNERBELL_ASSISTANT_MODEL names,
-    so the household keeps running on it, and the page shows it chosen."""
+    in any case, as Settings read it, so the household keeps running on it, and the page shows
+    it chosen."""
     import httpx
 
     from dinnerbell.app_factory import create_app
     from tests.conftest import BASE_URL, no_push_service
     from tests.support.weather import FakeOpenMeteo
 
-    monkeypatch.setenv("DINNERBELL_ASSISTANT_MODEL", "claude-opus-5-5")
+    monkeypatch.setenv(name, "claude-opus-5-5")
     settings = migrated.model_copy(update={"anthropic_api_key": SecretStr("sk-ant-test-not-a-real-key")})
     app = create_app(
         settings,

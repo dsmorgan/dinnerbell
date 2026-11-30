@@ -336,6 +336,21 @@ async def test_a_top_level_dm_starts_a_private_conversation_answered_in_its_thre
     assert len(await conversations(house)) == 2
 
 
+async def test_a_dm_answers_with_the_households_model_from_the_next_message(
+    house: House, model: FakeModel, helper: Assistant, slack: Slack
+) -> None:
+    """#389: Slack goes through ``converse``, so a DM reads Admin's **Model** for each message:
+    a change applies to the next one in the same thread, with no restart."""
+    await switch_on(house, helper)
+    model.script = [answer("Siam Garden is Thai."), answer("It does pickup.")]
+    root = next_ts()
+    await slack.dm("Sam", "What Thai places do we have?", ts=root)
+    await switch_on(house, helper, model="claude-haiku-5-5")
+    await slack.dm("Sam", "Does it do pickup?", thread_ts=root)
+    assert [r["model"] for r in model.requests] == ["claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert [p["text"] for p in posts(slack)] == ["Siam Garden is Thai.", "It does pickup."]
+
+
 async def test_a_top_level_mention_starts_a_shared_conversation_rooted_at_it(
     house: House, model: FakeModel, helper: Assistant, slack: Slack
 ) -> None:

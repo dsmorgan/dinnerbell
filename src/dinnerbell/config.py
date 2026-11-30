@@ -470,19 +470,28 @@ def unknown_setting_names(environ: Mapping[str, str] | None = None) -> list[str]
     return sorted(name for name in source if name.upper().startswith(ENV_PREFIX) and name.upper() not in known)
 
 
+def _retired_value(name: str, environ: Mapping[str, str] | None) -> str | None:
+    """The trimmed value of the retired setting ``name`` in ``environ`` (default: the process
+    environment), whatever the case of the variable's name, as ``Settings`` matched it; None when
+    it's unset or empty."""
+    source = os.environ if environ is None else environ
+    for key, value in source.items():
+        if key.upper() == name and value.strip():
+            return value.strip()
+    return None
+
+
 def retired_setting_names(environ: Mapping[str, str] | None = None) -> list[str]:
     """The settings in ``RETIRED_SETTINGS`` that ``environ`` (default: the process environment)
-    still sets, sorted. ``Settings`` ignores them; the CLI warns once logging is set up."""
-    source = os.environ if environ is None else environ
-    return sorted(name for name in RETIRED_SETTINGS if source.get(name, "").strip())
+    still sets, in any case, sorted. ``Settings`` ignores them; the CLI warns once logging is set up."""
+    return sorted(name for name in RETIRED_SETTINGS if _retired_value(name, environ) is not None)
 
 
 def retired_assistant_model(environ: Mapping[str, str] | None = None) -> str | None:
-    """What ``DINNERBELL_ASSISTANT_MODEL`` in ``environ`` (default: the process environment)
-    names, trimmed, or None when it's unset or empty. Only the first start after the upgrade
-    reads it, to keep the household on the model it ran (#389)."""
-    source = os.environ if environ is None else environ
-    return source.get(RETIRED_ASSISTANT_MODEL, "").strip() or None
+    """What ``DINNERBELL_ASSISTANT_MODEL`` in ``environ`` (default: the process environment),
+    in any case, names, trimmed, or None when it's unset or empty. Only the first start after
+    the upgrade reads it, to keep the household on the model it ran (#389)."""
+    return _retired_value(RETIRED_ASSISTANT_MODEL, environ)
 
 
 def load_settings(secrets_dir: Path | None = None, warnings: list[str] | None = None) -> Settings:

@@ -672,6 +672,29 @@ def test_the_retired_model_variable_never_stops_startup(monkeypatch: pytest.Monk
     assert retired_setting_names() == (["DINNERBELL_ASSISTANT_MODEL"] if named else [])
 
 
+def test_the_retired_model_variable_counts_in_any_case(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Settings reads variable names in any case, and so did DINNERBELL_ASSISTANT_MODEL: a
+    lowercase one still seeds the household's model and still gets the warning (#389)."""
+    from dinnerbell import main as main_module
+    from dinnerbell.config import retired_assistant_model, retired_setting_names, unknown_setting_names
+
+    lower = {"dinnerbell_assistant_model": " claude-haiku-5-5 "}
+    assert retired_assistant_model(lower) == "claude-haiku-5-5"
+    assert retired_setting_names(lower) == ["DINNERBELL_ASSISTANT_MODEL"]
+    assert retired_setting_names({"Dinnerbell_Assistant_Model": "claude-opus-5-5"}) == ["DINNERBELL_ASSISTANT_MODEL"]
+    assert retired_assistant_model({"dinnerbell_assistant_model": " "}) is None
+    assert unknown_setting_names(lower) == []
+    set_env(monkeypatch, dinnerbell_assistant_model="claude-haiku-5-5")
+    monkeypatch.setattr(main_module, "_command", lambda args, settings: 0)
+    monkeypatch.setattr(main_module, "configure_logging", lambda *args: None)  # keep caplog's handler
+    with caplog.at_level("WARNING", logger="dinnerbell.config"):
+        assert main_module.main(["migrate"]) == 0
+    [message] = [r.getMessage() for r in caplog.records if "ASSISTANT_MODEL" in r.getMessage()]
+    assert message.startswith("Dinnerbell ignores DINNERBELL_ASSISTANT_MODEL")
+
+
 def test_serve_warns_that_it_ignores_the_model_variable(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
