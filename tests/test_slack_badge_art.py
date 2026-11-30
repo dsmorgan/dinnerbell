@@ -230,12 +230,31 @@ async def test_a_cached_file_still_shows_when_an_upload_before_it_fails(house: H
     assert await badges.file_ids(house.household.id, [CHEF, SCOUT]) == {SCOUT: "F1"}
 
 
-async def test_a_cached_file_still_shows_when_an_upload_before_it_runs_out_of_time(house: House) -> None:
+async def test_a_cached_file_still_shows_when_an_upload_before_it_runs_out_of_time(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each call's deadline runs out only when the test says, never on the wall clock, so a busy
+    # machine can't end Scout's upload early (#387).
+    real_timeout = asyncio.timeout
+    deadlines: list[asyncio.Timeout] = []
+
+    def held(delay: float | None) -> asyncio.Timeout:
+        deadlines.append(real_timeout(None))
+        return deadlines[-1]
+
+    monkeypatch.setattr(asyncio, "timeout", held)  # what BadgeFiles enters; nothing else here does
     uploads = Uploads()
-    badges = files(house, uploads, timeout=0.05)
-    await badges.file_ids(house.household.id, [SCOUT])
+    badges = files(house, uploads)
+    assert await badges.file_ids(house.household.id, [SCOUT]) == {SCOUT: "F1"}
     uploads.gate = asyncio.Event()  # never set: Chef's upload hangs
-    assert await badges.file_ids(house.household.id, [CHEF, SCOUT]) == {SCOUT: "F1"}
+    uploads.started.clear()
+    asking = asyncio.create_task(badges.file_ids(house.household.id, [CHEF, SCOUT]))
+    async with real_timeout(10):  # a test that fails gives up instead of hanging
+        await uploads.started.wait()
+        deadlines[-1].reschedule(asyncio.get_running_loop().time())  # Chef's upload runs out of time now
+        assert await asking == {SCOUT: "F1"}
+    assert len(deadlines) == 2 and deadlines[-1].expired()
+    assert [c[0] for c in uploads.calls] == ["scout-first.png", "chef-gold.png"]
 
 
 async def test_an_upload_that_landed_before_a_failed_one_is_kept_and_fresh(house: House) -> None:
