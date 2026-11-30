@@ -188,6 +188,22 @@ class TestAssistantOn:
         assert [r["model"] for r in model.requests] == [DEFAULT_MODEL, "claude-opus-5-5", "claude-haiku-5-5"]
         assert DEFAULT_MODEL == "claude-sonnet-5-5"
 
+    async def test_at_the_cap_is_measured_with_the_households_model(
+        self, house: House, helper: Assistant, model: FakeModel
+    ) -> None:
+        """#389: with Opus saved and what's left between Sonnet's smallest private message and
+        Opus's, nothing fits until next month: the reply is AT_CAP, not NEAR_CAP, because
+        ``_over_cap`` measures the smallest message with the household's model."""
+        await switch(house, helper, model="claude-opus-5-5")
+        async with house.sessionmaker() as db:
+            members = await MemberRepository(db).list(house.household.id)
+        sonnet = conversation.least_private_call_micros(DEFAULT_MODEL, members)
+        opus = conversation.least_private_call_micros("claude-opus-5-5", members)
+        assert sonnet < opus < 5_000_000
+        await _spend(house, 5_000_000 - (sonnet + opus) // 2)
+        assert await ask(house, helper, "Sam", "Hello") == Reply(AT_CAP)
+        assert model.requests == []
+
     async def test_a_guest_or_a_former_member_gets_no_reply_and_nothing_is_kept(
         self, house: House, helper: Assistant, model: FakeModel
     ) -> None:
