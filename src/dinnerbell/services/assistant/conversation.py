@@ -2,10 +2,11 @@
 """``converse``: answer one member's message (spec 6.14).
 
 Each message runs a bounded loop of model calls and tool calls. Before every model call,
-Dinnerbell reserves the most that call can cost, in a transaction that refuses it if the
-month's spending plus reservations would pass the household's cap; after the call, it settles
-the reservation to what the API reported, cache tokens included. Nothing waits on the model
-while holding the write lock.
+Dinnerbell reserves the most that call can cost, in a transaction that refuses it unless the
+month's spending, running calls' reservations included, is below the household's cap (#391);
+after the call, it settles the reservation to what the API reported, cache tokens included.
+Since running calls count, only one call at a time can cross the cap, so the month ends at
+most one call's reservation over it. Nothing waits on the model while holding the write lock.
 
 A message has ``MESSAGE_SECONDS`` in all, under the web page's wait for a reply, so a member who
 gives up and sends it again isn't charged for an answer still running. Each model call, each
@@ -54,14 +55,15 @@ from dinnerbell.domain.assistant import (
     assistant_settings,
     attempts_covered,
     check_key,
+    day_text,
     known_model,
     month_key,
+    next_month,
     only_to_member,
     recent_turns,
     reservation_micros,
     total_cost_micros,
     turns_for,
-    web_key,
 )
 from dinnerbell.domain.assistant_drafts import MAX_OPEN_DRAFTS
 from dinnerbell.domain.assistant_memory import Fact, cut_waiting, full_block, memory_block
@@ -94,52 +96,18 @@ MESSAGE_SECONDS = 100.0
 """The most one message runs, its model calls, tools, and menu links together: under the
 120 seconds the web page waits (``web.routes.assistant_page.SEND_TIMEOUT_MS``)."""
 
-AT_CAP = (
-    "The assistant is unavailable until next month, or until an admin raises the cap. Everything else in "
-    "Dinnerbell works as usual."
-)
-"""When what's left this month can't cover the smallest message of the conversation's kind."""
+AT_CAP = "The assistant is paused until {day}, or until an admin raises the cap."
+"""Once the month's spending, running calls' reservations included, reaches the cap (#391), with
+``{day}`` the first of next month in the household's time zone (``at_cap``)."""
 CAP_BELOW_ONE_CALL = (
     "The assistant's monthly cap is too low for this model to answer a request this size, so waiting until next "
     "month won't help. Ask an admin to raise it on Admin > Assistant. Everything else in Dinnerbell works as usual."
 )
 """When one call's reservation is more than the household's whole cap, as with a $1 cap and a
 model whose worst case is more: ``AT_CAP`` would be false, since nothing was spent."""
-NEAR_CAP = (
-    "This month's assistant spending is too close to the cap for this request. Ask for less at once, or ask an "
-    "admin to raise the cap."
-)
-"""When this request's reservation won't fit in what's left this month, but the smallest message's
-would (#362): ``AT_CAP`` would be false, since a smaller request may still be answered. For a
-conversation with earlier messages, ``converse`` says instead how to start a new one."""
-NEAR_CAP_WEB = (
-    "This month's assistant spending is too close to the cap for this request. Select Start over and ask again, "
-    "or ask an admin to raise the cap."
-)
-"""``NEAR_CAP`` on the Assistant page, for a conversation with earlier messages."""
-NEAR_CAP_DM = (
-    "This month's assistant spending is too close to the cap for this request. Ask again in a new message, not "
-    "in this thread, or ask an admin to raise the cap."
-)
-"""``NEAR_CAP`` in a Slack DM thread with earlier messages: a new top-level message starts a new
-conversation, as **Start over** does on the web."""
-NEAR_CAP_CHANNEL = (
-    "This month's assistant spending is too close to the cap for this request. Mention Dinnerbell in a new "
-    "message, not in this thread, and name the call if it's about one, or ask an admin to raise the cap."
-)
-"""``NEAR_CAP`` in a channel thread with earlier messages: a new channel message reaches
-Dinnerbell only with a mention, and loses the thread's call."""
-LINK_NEAR_CAP = (
-    "This month's assistant spending is too close to the cap to read a menu link. Tell the member an admin can "
-    "raise the cap, or suggest they add the place on the Catalog page."
-)
-"""``NEAR_CAP`` for a menu link's drafting call: a tool result for the model, since the page's
-size isn't the member's to change."""
-PAGE_AT_CAP = "The assistant is unavailable until next month, or until an admin raises the cap."
-"""What the Assistant page shows above the composer when what's left this month can't cover the
-smallest private message (``at_cap_notice``), so a member who comes back sees why."""
 PAGE_CAP_TOO_LOW = "The monthly cap is too low for this model to answer here, even next month. An admin can raise it."
-"""``PAGE_AT_CAP`` when the whole cap can't cover the smallest private message."""
+"""What the Assistant page shows above the composer while the whole cap can't cover the smallest
+private message (``at_cap_notice``)."""
 TURNED_OFF = "The assistant was just turned off."
 FAILED = "The assistant couldn't answer just now. Try again in a minute."
 REFUSED = "I can't help with that one."
@@ -204,12 +172,41 @@ class Reply:
     an ephemeral, and the conversation keeps it as theirs (``domain.assistant.only_to_member``)."""
 
 
-class _Refused(Exception):
-    """The model call didn't run: the cap, or the switch turned off meanwhile."""
+def at_cap(now: datetime, zone: ZoneInfo) -> str:
+    """``AT_CAP`` with the day the assistant starts again: the first of next month in ``zone``."""
+    return AT_CAP.format(day=day_text(next_month(now, zone)))
 
-    def __init__(self, reply: str) -> None:
+
+class _Refused(Exception):
+    """The model call didn't run: the cap, or the switch turned off meanwhile. ``no_room`` marks
+    a call the cap had no room for (#391): paused, too large, or, for a call that must fit, a
+    reservation that wouldn't."""
+
+    def __init__(self, reply: str, *, no_room: bool = False) -> None:
         super().__init__(reply)
         self.reply = reply
+        self.no_room = no_room
+
+
+class NoRoom(Exception):
+    """A call outside a message didn't start: the cap had no room for its whole reservation."""
+
+
+def _start(
+    member: Member, settings: AssistantSettings, spent: int, reserved: int, *, now: datetime, zone: ZoneInfo, fits: bool
+) -> None:
+    """Raise ``_Refused`` unless a call reserving ``reserved`` may start with the month at ``spent``
+    (#391). ``spent`` counts running calls' reservations, so only one call at a time can cross the
+    cap. A call starts while ``spent`` is below the cap: its own reservation needn't fit, unless
+    it's more than the whole cap (``CAP_BELOW_ONE_CALL``). With ``fits``, as for a memory rollup,
+    it starts only while ``spent`` plus ``reserved`` stays below the cap."""
+    if reserved > settings.cap_micros:
+        log.info("assistant cap below one call", extra={"member_id": member.id})
+        raise _Refused(CAP_BELOW_ONE_CALL, no_room=True)
+    if spent + (reserved if fits else 0) >= settings.cap_micros:
+        if spent >= settings.cap_micros:
+            log.info("assistant at its monthly cap", extra={"member_id": member.id})
+        raise _Refused(at_cap(now, zone), no_room=True)
 
 
 def _used_drafts(used: Sequence[Turn]) -> str:
@@ -301,7 +298,7 @@ def least_call_micros(model: str, *, private: bool, members: Sequence[Member], m
     """What the smallest message's first call reserves with ``model``: an empty message, no
     history, the roster of ``members`` (the household's, as they are now), and every tool a
     private conversation, or a channel thread, offers, by ``_call``'s own reservation. A cap below
-    it can't answer any such message (``CAP_BELOW_ONE_CALL``). A conversation's roster is never
+    it can't answer any such message (``CAP_BELOW_ONE_CALL``), even next month. A conversation's roster is never
     shorter: it has the same names, and labels at least as high. With ``memory`` (#367), the
     message carries the largest memory block one can (``full_block``), with the Memory prompt
     and tools."""
@@ -368,10 +365,10 @@ async def _call(
     zone: ZoneInfo,
     request: Mapping[str, Any],
     *,
-    private: bool,
     deadline: datetime,
     earlier_output_tokens: int = 0,
     events: ModelEvents | None = None,
+    fits: bool = False,
 ) -> tuple[ModelReply, bool]:
     """Reserve, call, and settle one request. Returns the reply, and whether it overran: cost
     more than the reservation, or billed a model the table doesn't price. Either way its cost is
@@ -380,7 +377,7 @@ async def _call(
     the call or during it. ``earlier_output_tokens`` is what this message's earlier calls wrote:
     their thinking goes back in this request as signed blocks and bills as input. ``events``
     hears the reply's text as it's written, for Slack; it changes nothing about the call.
-    ``private`` is the conversation's, for which refusal a call over the cap gets (``_over_cap``)."""
+    ``fits`` is for a call that must fit under the cap whole (``_start``)."""
     if _seconds_left(assistant, deadline) <= 0:
         raise _Refused(OUT_OF_TIME)
     household_id = member.household_id
@@ -396,14 +393,10 @@ async def _call(
         settings = assistant_settings(await household_settings(db, household_id))
         if not settings.enabled:
             raise _Refused(TURNED_OFF)
-        if reserved > settings.cap_micros:
-            log.info("assistant cap below one call", extra={"member_id": member.id})
-            raise _Refused(CAP_BELOW_ONE_CALL)
         now = assistant.clock()
         month = month_key(now, zone)
-        spent = await repo.month_total(household_id, month)
-        if spent + reserved > settings.cap_micros:
-            raise _Refused(await _over_cap(db, member, spent, settings, private=private))
+        spent = await repo.month_total(household_id, month)  # running calls' reservations included
+        _start(member, settings, spent, reserved, now=now, zone=zone, fits=fits)
         usage_id = await repo.reserve(household_id, member.id, model, month, reserved, now)
         await db.commit()
 
@@ -487,13 +480,11 @@ def _over_covered(reply: ModelReply, model: str, member: Member) -> bool:
     return True
 
 
-async def _check_room(
-    db: AsyncSession, assistant: Assistant, member: Member, zone: ZoneInfo, reserved: int, *, private: bool
-) -> None:
+async def _check_room(db: AsyncSession, assistant: Assistant, member: Member, zone: ZoneInfo, reserved: int) -> None:
     """Raise ``_Refused`` as ``_call`` would for a menu link's drafting call reserving
     ``reserved``, reserving nothing, or ``ToolRefusal`` when the member has ``MAX_OPEN_DRAFTS``
     waiting already. A reservation over the whole cap gets ``CAP_TOO_LOW``: next month wouldn't
-    help."""
+    help. The call starts by the same rule as a message's own (``_start``)."""
     household_id = member.household_id
     async with write_transaction(db):
         settings = assistant_settings(await household_settings(db, household_id))
@@ -504,31 +495,10 @@ async def _check_room(
             raise ToolRefusal(TOO_MANY_DRAFTS)
         if reserved > settings.cap_micros:
             log.info("assistant cap below a menu link's reservation", extra={"member_id": member.id})
-            raise _Refused(CAP_TOO_LOW)
-        month = month_key(assistant.clock(), zone)
-        spent = await repo.month_total(household_id, month)
-        if spent + reserved > settings.cap_micros:
-            over = await _over_cap(db, member, spent, settings, private=private)
-            raise _Refused(_for_link(over))
-
-
-def _for_link(reply: str) -> str:
-    """A refusal as the tool result a menu link's drafting call gets."""
-    return LINK_NEAR_CAP if reply == NEAR_CAP else reply
-
-
-async def _over_cap(db: AsyncSession, member: Member, spent: int, settings: AssistantSettings, *, private: bool) -> str:
-    """Why a reservation that won't fit under the cap in ``settings`` with ``spent`` is refused:
-    ``AT_CAP`` when what's left can't cover the smallest message of this kind with the household's
-    model (``least_call_micros``), so nothing will fit until next month, and otherwise
-    ``NEAR_CAP``, since a smaller request may (#362)."""
-    members = await MemberRepository(db).list(member.household_id)
-    least = least_call_micros(settings.model, private=private, members=members, memory=settings.remembers)
-    if spent + least > settings.cap_micros:
-        log.info("assistant at its monthly cap", extra={"member_id": member.id})
-        return AT_CAP
-    log.info("assistant too near its monthly cap for this request", extra={"member_id": member.id})
-    return NEAR_CAP
+            raise _Refused(CAP_TOO_LOW, no_room=True)
+        now = assistant.clock()
+        spent = await repo.month_total(household_id, month_key(now, zone))
+        _start(member, settings, spent, reserved, now=now, zone=zone, fits=False)
 
 
 @dataclass
@@ -544,7 +514,6 @@ class _LinkCalls:
     member: Member
     zone: ZoneInfo
     deadline: datetime
-    private: bool
     model: str
     fetched: int = 0
     over: bool = False
@@ -575,9 +544,7 @@ class _LinkCalls:
         if _seconds_left(self.assistant, self.deadline) <= 0:
             raise ToolRefusal(OUT_OF_TIME)
         try:
-            await _check_room(
-                self.db, self.assistant, self.member, self.zone, self._reserved(request), private=self.private
-            )
+            await _check_room(self.db, self.assistant, self.member, self.zone, self._reserved(request))
         except _Refused as refused:
             raise ToolRefusal(refused.reply) from None
         self.fetched += 1  # the fetch comes next, and counts whether it works or not
@@ -586,10 +553,10 @@ class _LinkCalls:
         """The drafting call for the link ``check_room`` let through."""
         try:
             reply, overran = await _call(
-                self.db, self.assistant, self.member, self.zone, request, private=self.private, deadline=self.deadline
+                self.db, self.assistant, self.member, self.zone, request, deadline=self.deadline
             )
         except _Refused as refused:
-            raise ToolRefusal(_for_link(refused.reply)) from None
+            raise ToolRefusal(refused.reply) from None
         self.over = _over_covered(reply, str(request["model"]), self.member) or overran or self.over
         return reply
 
@@ -690,7 +657,7 @@ async def _run_loop(
     tools = tools_for(private, memory=memory)
     written = 0  # output tokens of this message's calls so far
     over = False  # a call billed more attempts than its reservation covered
-    links = _LinkCalls(db, assistant, member, zone, deadline, private=private, model=model)
+    links = _LinkCalls(db, assistant, member, zone, deadline, model=model)
     session.links = links
     for _ in range(MAX_MODEL_CALLS):
         if over or links.over:
@@ -707,7 +674,6 @@ async def _run_loop(
                 member,
                 zone,
                 request,
-                private=private,
                 deadline=deadline,
                 earlier_output_tokens=written,
                 events=events,
@@ -772,13 +738,18 @@ async def call_outside_message(
     seconds: float,
 ) -> ModelReply | None:
     """One model call that isn't part of a member's message, such as a memory rollup (#367):
-    reserved before and settled after under the monthly cap, as ``_call`` does every call, and
-    counted under ``member``. None when it didn't run or didn't finish: the cap, the switch, a
-    failure, ``seconds`` passing, or a reply that cost more than its reservation."""
+    reserved before and settled after, as ``_call`` does every call, and counted under ``member``.
+    It's background work, so it starts only while the month's spending, running calls'
+    reservations included, plus its own reservation stays below the cap (#391): it never pauses
+    members' messages, even while it runs. Raises ``NoRoom`` when the cap had no room for it. None
+    when it didn't run or didn't finish otherwise: the switch, a failure, ``seconds`` passing, or a
+    reply that cost more than its reservation."""
     deadline = assistant.clock() + timedelta(seconds=seconds)
     try:
-        reply, overran = await _call(db, assistant, member, zone, request, private=True, deadline=deadline)
-    except _Refused:
+        reply, overran = await _call(db, assistant, member, zone, request, deadline=deadline, fits=True)
+    except _Refused as refused:
+        if refused.no_room:
+            raise NoRoom from None
         return None
     if overran or _over_covered(reply, str(request["model"]), member):
         return None
@@ -813,8 +784,8 @@ async def converse(
     Returns None, storing and sending nothing, when the assistant doesn't answer this member
     (``available``) or the message is empty. Raises Forbidden for a private conversation that
     isn't the member's. Otherwise the reply is the model's answer with members' names put back,
-    or a short message from Dinnerbell: at the cap, unavailable until next month; too near it
-    for this request, how to ask with less (``NEAR_CAP``); on a refusal,
+    or a short message from Dinnerbell: at the cap, paused until next month (``at_cap``); with a
+    cap below one call, that it's too low (``CAP_BELOW_ONE_CALL``); on a refusal,
     a failure, or ``MESSAGE_SECONDS`` passing, a line saying so. The exchange is kept for
     Admin's Conversation hours, in pseudonym form, unless that's 0 or the model didn't answer.
 
@@ -879,10 +850,6 @@ async def converse(
         memory=memory,
     )
     pseudonyms = session.pseudonyms  # with anyone the tools named
-    if not answered and answer == NEAR_CAP and sent:
-        # Earlier messages went with it, so a new conversation sends less. History of only draft
-        # entries (#363) counts too: they went with it, and a new conversation drops them.
-        answer = NEAR_CAP_WEB if key == web_key(member.id) else NEAR_CAP_DM if private else NEAR_CAP_CHANNEL
     alone = only_to_member(private=private, drafts=len(session.drafts))
     if answered:
         await _keep(
@@ -918,9 +885,9 @@ async def _memory(
 async def at_cap_notice(db: AsyncSession, config: AssistantConfig, member: Member, now: datetime) -> str | None:
     """What the Assistant page says above the composer when no private message can be answered
     this month (#362): ``PAGE_CAP_TOO_LOW`` when the whole cap is below the smallest private
-    message's first call (``least_private_call_micros``), ``PAGE_AT_CAP`` when what's left this
-    month is, and None otherwise. A refused message isn't kept, so this is how a member who comes
-    back learns why. No dollar amounts."""
+    message's first call (``least_private_call_micros``), ``at_cap`` once the month's spending,
+    running calls' reservations included, reaches the cap (#391), and None otherwise. A refused
+    message isn't kept, so this is how a member who comes back learns why. No dollar amounts."""
     household = await HouseholdRepository(db).get(member.household_id)
     if household is None:  # pragma: no cover - members cascade with their household
         raise NotFound("No such household.")
@@ -931,5 +898,6 @@ async def at_cap_notice(db: AsyncSession, config: AssistantConfig, member: Membe
     )
     if least > cap:
         return PAGE_CAP_TOO_LOW
-    spent = await AssistantRepository(db).month_total(household.id, month_key(now, ZoneInfo(household.timezone)))
-    return PAGE_AT_CAP if spent + least > cap else None
+    zone = ZoneInfo(household.timezone)
+    spent = await AssistantRepository(db).month_total(household.id, month_key(now, zone))
+    return at_cap(now, zone) if spent >= cap else None

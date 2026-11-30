@@ -11,8 +11,10 @@ one model call for each member whose messages it takes, with **Admin > Assistant
 model. That call sends the member's facts, what their Preferences hold, and their own messages,
 in a private conversation with the replies around them as context only: never anyone else's
 messages, and never a channel thread's replies, which can echo housemates' words. It's reserved and
-settled under the monthly cap like any call (``conversation.call_outside_message``), under that
-member, and it waits while what's left wouldn't also cover the smallest private message.
+settled like any call (``conversation.call_outside_message``), under that member. It's background
+work, so it starts only while the month's spending, running calls' reservations included, plus
+its own reservation stays below the cap (#391), and otherwise waits: it never pauses a member's
+message, even while it runs.
 
 The call runs outside any transaction. Then, under the write lock, its changes are kept only if
 the switches are still on, the member is still active, and their facts are as the call read
@@ -40,7 +42,7 @@ from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.meals import household_settings
 from dinnerbell.db.memory import MemoryRepository
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
-from dinnerbell.domain.assistant import Conversation, Turn, assistant_settings, month_key, reservation_micros
+from dinnerbell.domain.assistant import Conversation, Turn, assistant_settings
 from dinnerbell.domain.assistant_memory import (
     ROLLUP_PROMPT,
     ROLLUP_SCHEMA,
@@ -58,12 +60,7 @@ from dinnerbell.domain.assistant_memory import (
 )
 from dinnerbell.domain.members import Member
 from dinnerbell.services.assistant import housemates
-from dinnerbell.services.assistant.conversation import (
-    Assistant,
-    call_outside_message,
-    least_private_call_micros,
-    request_bytes,
-)
+from dinnerbell.services.assistant.conversation import Assistant, NoRoom, call_outside_message
 from dinnerbell.services.assistant.runtime import AssistantConfig, available
 from dinnerbell.services.errors import NotFound
 
@@ -164,10 +161,11 @@ async def _one(
     held = json.dumps(await housemates.summary(db, member), ensure_ascii=False)
     part = pass_input(stored.turns, author, mine, facts, held, replies=stored.private)
     request = rollup_request(model, part.text)
-    if not await _room(db, assistant, member, zone, request):
+    try:
+        reply = await call_outside_message(db, assistant, member, zone, request, seconds=seconds)
+    except NoRoom:
         log.debug("assistant memory waits for room under the cap", extra={"member_id": member.id})
         return False
-    reply = await call_outside_message(db, assistant, member, zone, request, seconds=seconds)
     if reply is None or reply.stop_reason not in ("end_turn", "stop_sequence"):
         log.warning("assistant memory rollup failed", extra={"member_id": member.id})
         await _failed(db, household_id, stored.key, mine, member, assistant.clock())
@@ -181,19 +179,6 @@ async def _one(
     else:  # a Remove or another pass meanwhile: the call is paid, so it counts as a try
         await _failed(db, household_id, stored.key, mine, member, assistant.clock())
     return done
-
-
-async def _room(db: AsyncSession, assistant: Assistant, member: Member, zone: ZoneInfo, request: Any) -> bool:
-    """Whether what's left this month covers this call and the smallest private message too, so
-    a pass never takes the last of the cap from a member who's asking."""
-    reserved = reservation_micros(
-        str(request["model"]), payload_bytes=request_bytes(request), max_tokens=int(request["max_tokens"])
-    )
-    settings = assistant_settings(await household_settings(db, member.household_id))
-    members = await MemberRepository(db).list(member.household_id)
-    least = least_private_call_micros(settings.model, members, memory=True)
-    spent = await AssistantRepository(db).month_total(member.household_id, month_key(assistant.clock(), zone))
-    return spent + reserved + least <= settings.cap_micros
 
 
 async def _done(

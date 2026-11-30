@@ -20,6 +20,7 @@ from dinnerbell.domain.assistant import (
     MODELS,
     AssistantSettings,
     InvalidAssistantSettings,
+    day_text,
     format_dollars,
 )
 from dinnerbell.services.assistant import admin as assistant_admin
@@ -76,7 +77,8 @@ def _values(settings: AssistantSettings) -> dict[str, Any]:
 
 
 def _dollars_down(micros: int) -> str:
-    """Micro-dollars as dollars to the cent, rounded down: what's left never shows as more than it is."""
+    """Micro-dollars as dollars to the cent, rounded down: spending shows as the whole cap only
+    once it has reached it, when the assistant pauses (#391)."""
     cents = micros // 10_000
     return f"${cents // 100}.{cents % 100:02d}"
 
@@ -98,16 +100,13 @@ async def _page(
         "model": view.settings.model,  # as saved: the cap math below is for it
         "sent_docs": SENT_DOCS,
         "month": view.month,
-        "spent": format_dollars(view.spent_micros),
-        "cap": f"${view.settings.cap_dollars}",
+        "spent": _dollars_down(view.spent_micros),
+        "cap": format_dollars(view.settings.cap_micros),
         "by_member": [(usage.name, format_dollars(usage.micros)) for usage in view.by_member],
         "cap_below_one_call": view.cap_below_one_call,
-        "cap_below_any_call": view.cap_below_any_call,
-        "left_below_one_call": view.left_below_one_call,
-        "left_below_any_call": view.left_below_any_call,
-        "left": _dollars_down(view.left_micros),
+        "paused": view.paused,
+        "resumes": day_text(view.resumes),
         "least_call": format_dollars(view.least_call_micros),
-        "least_channel_call": format_dollars(view.least_channel_call_micros),
         "least_cap": f"${-(-view.least_call_micros // 1_000_000)}",
         "memory": [(m.member_id, m.name, m.facts) for m in view.memory],
         "facts": view.facts,

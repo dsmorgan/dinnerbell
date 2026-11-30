@@ -4,6 +4,7 @@ change audited, and this month's usage by member."""
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -17,7 +18,6 @@ from dinnerbell.config import Settings
 from dinnerbell.db.models import AssistantUsageRow, AuditRow, HouseholdRow, MemberRow
 from dinnerbell.db.repositories import to_member
 from dinnerbell.domain.assistant import format_dollars, month_key
-from dinnerbell.services.assistant.conversation import least_call_micros, least_private_call_micros
 from dinnerbell.web.routes.assistant import SENT_DOCS
 from tests.conftest import csrf_from, invite, page, sign_in
 from tests.support.clock import FakeClock
@@ -60,12 +60,6 @@ def spend(settings: Settings, clock: FakeClock, micros: int) -> None:
         engine.dispose()
 
 
-def least_calls(settings: Settings, model: str) -> tuple[int, int]:
-    """What the smallest private message, and the smallest channel-thread message, set aside."""
-    members = [to_member(row) for row in rows(settings, MemberRow)]
-    return least_private_call_micros(model, members), least_call_micros(model, private=False, members=members)
-
-
 def test_without_the_key_there_is_no_tab_and_no_page(
     client: TestClient, provider: FakeProvider, settings: Settings
 ) -> None:
@@ -84,11 +78,11 @@ class TestAdminAssistant:
         assert 'href="/admin/assistant"' in client.get("/admin/members").text
         first = page(client.get("/admin/assistant"))
         assert "Turn on the assistant" in first and "claude-sonnet-5-5" in first
-        assert "$0.00 of $5 this month" in first and "Nobody has used the assistant this month." in first
+        assert "$0.00 of $5.00 used." in first and "Nobody has used the assistant this month." in first
         response = save(client, FORM)
         assert response.status_code == 303 and response.headers["location"] == "/admin/assistant?notice=saved"
         shown = page(client.get("/admin/assistant?notice=saved"))
-        assert "Assistant settings saved." in shown and "$0.00 of $12 this month" in shown
+        assert "Assistant settings saved." in shown and "$0.00 of $12.00 used." in shown
         [household] = rows(migrated, HouseholdRow)
         assert household.settings["assistant_enabled"] is True
         assert household.settings["assistant_monthly_cap_dollars"] == 12
@@ -181,32 +175,26 @@ class TestAdminAssistant:
 def test_a_cap_below_one_message_saves_and_says_so(
     client: TestClient, provider: FakeProvider, migrated: Settings
 ) -> None:
-    """#253, #254: with Opus, every message's worst case is more than $1, a channel thread's included.
-    The $1 cap still saves, and the page says it's too low for any message, from the reservation
+    """#253, #254, #391: with Opus, the smallest private message's worst case is more than $1.
+    The $1 cap still saves, and the page's one cap alert says it's too low, from the reservation
     code itself, and the least cap that works."""
-    from dinnerbell.db.models import MemberRow
-    from dinnerbell.db.repositories import to_member
-    from dinnerbell.domain.assistant import format_dollars
-    from dinnerbell.services.assistant.conversation import least_call_micros, least_private_call_micros
+    from dinnerbell.services.assistant.conversation import least_private_call_micros
 
     sign_in(client, provider)
     members = [to_member(row) for row in rows(migrated, MemberRow)]
     least = least_private_call_micros("claude-opus-5-5", members)
-    channel = least_call_micros("claude-opus-5-5", private=False, members=members)
-    assert 1_000_000 < channel < least < 2_000_000  # since #254, a channel thread's too
+    assert 1_000_000 < least < 2_000_000
     assert save(client, FORM | {"model": "claude-opus-5-5"}).status_code == 303
     assert 'id="cap-low"' not in page(client.get("/admin/assistant"))  # $5 by default
     assert save(client, FORM | {"cap_dollars": "1"}).status_code == 303
     [household] = rows(migrated, HouseholdRow)
     assert household.settings["assistant_monthly_cap_dollars"] == 1
     shown = " ".join(page(client.get("/admin/assistant")).split())
-    assert 'id="cap-low"' in shown
+    assert shown.count('class="alert error"') == 1
     assert (
-        f"This cap is too low for any message: with claude-opus-5-5, the smallest sets aside {format_dollars(channel)} "
-        f"in a channel thread and {format_dollars(least)} in private. A cap of $2 covers both, or choose a cheaper "
-        "model."
+        f"The cap is too low for claude-opus-5-5: even a short message can cost up to {format_dollars(least)}. "
+        "Raise the cap to at least $2, or choose a cheaper model."
     ) in shown
-    assert "the Assistant page and direct messages" not in shown
     assert save(client, FORM | {"cap_dollars": "1", "model": "claude-sonnet-5-5"}).status_code == 303
     assert 'id="cap-low"' not in page(client.get("/admin/assistant"))  # a cheaper model fits
     assert save(client, FORM | {"cap_dollars": "1", "model": "claude-opus-5-5"}).status_code == 303
@@ -214,89 +202,47 @@ def test_a_cap_below_one_message_saves_and_says_so(
     assert 'id="cap-low"' not in page(client.get("/admin/assistant"))
 
 
-def test_the_cap_alert_says_which_messages_it_stops() -> None:
-    """A cap between a channel thread's smallest message and a private one's stops only private
-    messages, and the page says so; one below both stops every message."""
+def test_the_assistant_is_paused_once_spending_reaches_the_cap() -> None:
+    """#391: paused means spending, running calls' reservations included, at or over the cap;
+    a cap too low for one message isn't paused, which the cap alert covers."""
     from dinnerbell.domain.assistant import AssistantSettings
     from dinnerbell.services.assistant.admin import AssistantAdmin
 
-    def view(cap: int) -> AssistantAdmin:
+    def view(cap: int, spent: int, least: int = 400_000) -> AssistantAdmin:
         settings = AssistantSettings(enabled=True, cap_dollars=cap)
-        return AssistantAdmin(
-            settings, "2026-10", 0, (), least_call_micros=2_500_000, least_channel_call_micros=1_500_000
-        )
+        return AssistantAdmin(settings, "2026-10", spent, (), date(2026, 11, 1), least_call_micros=least)
 
-    assert (view(2).cap_below_one_call, view(2).cap_below_any_call) == (True, False)
-    assert (view(1).cap_below_one_call, view(1).cap_below_any_call) == (True, True)
-    assert (view(3).cap_below_one_call, view(3).cap_below_any_call) == (False, False)
-
-
-def test_whats_left_below_one_call_says_which_messages_wait() -> None:
-    """#362: with the cap above the smallest message but what's left below it, the usage note
-    says so; it says nothing while the whole cap is below, which the settings alert covers."""
-    from dinnerbell.domain.assistant import AssistantSettings
-    from dinnerbell.services.assistant.admin import AssistantAdmin
-
-    def view(cap: int, spent: int) -> AssistantAdmin:
-        settings = AssistantSettings(enabled=True, cap_dollars=cap)
-        return AssistantAdmin(
-            settings, "2026-10", spent, (), least_call_micros=400_000, least_channel_call_micros=300_000
-        )
-
-    assert (view(2, 1_600_000).left_below_one_call, view(2, 1_600_000).left_below_any_call) == (False, False)
-    assert (view(2, 1_600_001).left_below_one_call, view(2, 1_600_001).left_below_any_call) == (True, False)
-    assert (view(2, 1_700_000).left_below_one_call, view(2, 1_700_000).left_below_any_call) == (True, False)
-    assert (view(2, 1_700_001).left_below_one_call, view(2, 1_700_001).left_below_any_call) == (True, True)
-    assert view(2, 2_500_000).left_micros == 0 and view(2, 2_500_000).left_below_any_call
-    tiny = AssistantSettings(enabled=True, cap_dollars=1)
-    below = AssistantAdmin(tiny, "2026-10", 900_000, (), least_call_micros=1_500_000, least_channel_call_micros=1)
-    assert below.cap_below_one_call and not below.left_below_one_call and not below.left_below_any_call
-    # The whole cap below a channel message too: only the settings alert speaks, never "next month".
-    none = AssistantAdmin(
-        tiny, "2026-10", 900_000, (), least_call_micros=1_500_000, least_channel_call_micros=1_200_000
-    )
-    assert none.cap_below_any_call and not none.left_below_one_call and not none.left_below_any_call
-    # A cap between the two minimums: private messages never fit, and channel threads wait for next month.
-    straddle = AssistantAdmin(
-        tiny, "2026-10", 900_000, (), least_call_micros=1_500_000, least_channel_call_micros=500_000
-    )
-    assert straddle.cap_below_one_call and not straddle.left_below_one_call and straddle.left_below_any_call
+    assert not view(3, 2_999_999).paused and view(3, 3_000_000).paused and view(3, 3_370_000).paused
+    assert not view(3, 0).cap_below_one_call
+    tiny = view(1, 0, least=1_500_000)
+    assert tiny.cap_below_one_call and not tiny.paused
 
 
 @pytest.mark.parametrize("settings_overrides", [{"anthropic_api_key": "sk-ant-test-not-a-real-key"}])
-def test_usage_says_why_members_get_no_answers_with_room_left(
+def test_usage_shows_what_was_used_and_says_when_its_paused(
     client: TestClient, provider: FakeProvider, migrated: Settings, clock: FakeClock
 ) -> None:
-    """#362: "$1.65 of $2" with no answers. Once what's left is below what the smallest private
-    message sets aside, Usage says members wait for next month or a higher cap, and why."""
+    """#391, the owner's case: "$2.65 of $3.00 used", with no alert while there's room. Spending
+    shows rounded down, so it reads as the whole cap only once it's reached, when the page says
+    it's paused until the first of next month in the household's time zone."""
     sign_in(client, provider)
-    assert save(client, FORM | {"cap_dollars": "2"}).status_code == 303
-    private, channel = least_calls(migrated, "claude-sonnet-5-5")
-    spend(migrated, clock, 2_000_000 - private)  # exactly the smallest private message left
-    assert 'id="left-low"' not in page(client.get("/admin/assistant"))
+    assert save(client, FORM | {"cap_dollars": "3"}).status_code == 303
+    spend(migrated, clock, 2_650_000)
+    shown = " ".join(page(client.get("/admin/assistant")).split())
+    assert "$2.65 of $3.00 used." in shown and 'id="paused"' not in shown and 'class="alert error"' not in shown
+    spend(migrated, clock, 349_999)
+    shown = " ".join(page(client.get("/admin/assistant")).split())
+    assert "$2.99 of $3.00 used." in shown and 'id="paused"' not in shown
     spend(migrated, clock, 1)
     shown = " ".join(page(client.get("/admin/assistant")).split())
-    left = private - 1
-    assert (
-        f"The Assistant page and direct messages are paused until next month or a higher cap: {dollars_down(left)} "
-        f"is left, and each message sets aside at least {format_dollars(private)} with claude-sonnet-5-5. "
-        "Short channel-thread messages still fit."
-    ) in shown
-    spend(migrated, clock, left - channel)  # exactly a channel thread's smallest message left
+    assert "$3.00 of $3.00 used." in shown and "Paused until November 1, or raise the cap." in shown
+    spend(migrated, clock, 120_000)  # the last call settled over the cap
     shown = " ".join(page(client.get("/admin/assistant")).split())
-    assert "Short channel-thread messages still fit." in shown and "Paused until" not in shown
-    spend(migrated, clock, 1)  # a micro-dollar short of a channel thread's too
+    assert "$3.12 of $3.00 used." in shown and "Paused until November 1, or raise the cap." in shown
+    clock.now = datetime(2026, 12, 1, 5, 59, tzinfo=UTC)  # 11:59 PM on November 30 in Chicago
+    spend(migrated, clock, 3_000_000)
     shown = " ".join(page(client.get("/admin/assistant")).split())
-    assert (
-        f"Paused until next month or a higher cap: {dollars_down(channel - 1)} is left, and the smallest message "
-        f"sets aside {format_dollars(channel)} with claude-sonnet-5-5."
-    ) in shown
-    assert 'id="cap-low"' not in shown
-
-
-def dollars_down(micros: int) -> str:
-    cents = micros // 10_000
-    return f"${cents // 100}.{cents % 100:02d}"
+    assert "Paused until December 1, or raise the cap." in shown and 'id="cap-low"' not in shown
 
 
 @pytest.mark.parametrize("name", ["DINNERBELL_ASSISTANT_MODEL", "dinnerbell_assistant_model"])

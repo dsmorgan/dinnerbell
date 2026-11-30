@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,10 +25,11 @@ from dinnerbell.domain.assistant import (
     assistant_settings,
     check_assistant_settings,
     month_key,
+    next_month,
     settings_to_json,
 )
 from dinnerbell.domain.members import Member
-from dinnerbell.services.assistant.conversation import least_call_micros, least_private_call_micros
+from dinnerbell.services.assistant.conversation import least_private_call_micros
 from dinnerbell.services.assistant.runtime import AssistantConfig
 from dinnerbell.services.common import audit, require_admin
 from dinnerbell.services.errors import NotFound
@@ -65,13 +66,12 @@ class AssistantAdmin:
     spent_micros: int
     """Spent and reserved this month: what counts toward the cap."""
     by_member: tuple[MemberUsage, ...]
+    resumes: date
+    """The first of next month in the household's time zone, when a paused assistant starts again."""
     least_call_micros: int = 0
     """What the smallest private message's first call reserves with the household's model and
-    roster (``conversation.least_private_call_micros``). A cap below it answers no
-    private message."""
-    least_channel_call_micros: int = 0
-    """The same for a message in a channel thread, which offers fewer tools. A cap below it
-    answers no message at all."""
+    roster (``conversation.least_private_call_micros``). A cap below it answers no private
+    message, even next month."""
     memory: tuple[MemberFacts, ...] = ()
     """How many facts the assistant's memory keeps for each member who has any (#367)."""
 
@@ -84,27 +84,10 @@ class AssistantAdmin:
         return self.least_call_micros > self.settings.cap_micros
 
     @property
-    def cap_below_any_call(self) -> bool:
-        return self.least_channel_call_micros > self.settings.cap_micros
-
-    @property
-    def left_micros(self) -> int:
-        """What's left under the cap this month; never below zero."""
-        return max(0, self.settings.cap_micros - self.spent_micros)
-
-    @property
-    def left_below_one_call(self) -> bool:
-        """Whether what's left can't cover the smallest private message's first call, though the
-        whole cap can, so private messages wait for next month or a higher cap (#362)."""
-        return not self.cap_below_one_call and self.least_call_micros > self.left_micros
-
-    @property
-    def left_below_any_call(self) -> bool:
-        """Whether what's left can't cover a channel thread's smallest message either, though the
-        whole cap can: no message fits until next month or a higher cap."""
-        # Not left_below_one_call: with a cap between the channel and private minimums, private
-        # messages never fit (the settings alert), but channel threads still wait only for next month.
-        return not self.cap_below_any_call and self.least_channel_call_micros > self.left_micros
+    def paused(self) -> bool:
+        """Whether the month's spending, running calls' reservations included, has reached the
+        cap, so no call starts until next month or a higher cap (#391)."""
+        return self.spent_micros >= self.settings.cap_micros
 
 
 def _require(config: AssistantConfig, actor: Member) -> None:
@@ -118,7 +101,8 @@ async def assistant_admin(db: AsyncSession, config: AssistantConfig, actor: Memb
     household = await HouseholdRepository(db).get(actor.household_id)
     if household is None:  # pragma: no cover - members cascade with their household
         raise NotFound("No such household.")
-    month = month_key(now, ZoneInfo(household.timezone))
+    zone = ZoneInfo(household.timezone)
+    month = month_key(now, zone)
     repo = AssistantRepository(db)
     members = await MemberRepository(db).list(household.id)
     names = {m.id: m.display_name for m in members}
@@ -132,10 +116,8 @@ async def assistant_admin(db: AsyncSession, config: AssistantConfig, actor: Memb
             MemberUsage(names.get(member_id, FORMER_MEMBER) if member_id is not None else FORMER_MEMBER, micros)
             for member_id, micros in await repo.by_member(household.id, month)
         ),
+        resumes=next_month(now, zone),
         least_call_micros=least_private_call_micros(settings.model, members, memory=settings.remembers),
-        least_channel_call_micros=least_call_micros(
-            settings.model, private=False, members=members, memory=settings.remembers
-        ),
         memory=tuple(
             MemberFacts(member_id, names.get(member_id, FORMER_MEMBER), count)
             for member_id, count in sorted(counts.items(), key=lambda item: (names.get(item[0], ""), item[0]))
