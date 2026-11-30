@@ -15,11 +15,10 @@ from dinnerbell.domain.members import Member
 
 @dataclass(frozen=True, slots=True)
 class AssistantConfig:
-    """What the operator set: the key (only whether there is one), the model, and the instance's
-    label."""
+    """What the operator set: the key (only whether there is one) and the instance's label. The
+    model is the household's setting (``AssistantSettings.model``, #389), read for each message."""
 
     key_set: bool
-    model: str = assistant.DEFAULT_MODEL
     instance_label: str = ""
     """``DINNERBELL_INSTANCE_LABEL``: on a test instance, an ad-hoc call's draft and Confirm lift
     the restart's too-late rule, as the web and Slack do (#60)."""
@@ -33,7 +32,6 @@ class AssistantConfig:
     def from_settings(cls, settings: Settings) -> AssistantConfig:
         return cls(
             key_set=settings.anthropic_api_key is not None,
-            model=settings.assistant_model,
             instance_label=settings.instance_label,
         )
 

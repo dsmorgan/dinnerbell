@@ -21,7 +21,6 @@ from sqlalchemy.exc import ArgumentError
 
 from dinnerbell import __version__
 from dinnerbell.domain import flags
-from dinnerbell.domain.assistant import DEFAULT_MODEL, MODELS
 from dinnerbell.domain.household import NAME_MAX_LENGTH, is_timezone
 from dinnerbell.domain.members import InvalidMemberInput, normalize_email
 
@@ -92,6 +91,15 @@ NON_SETTING_VARIABLES = frozenset(
         "DINNERBELL_UPDATE_GOLDEN",
     }
 )
+# Settings Dinnerbell no longer reads, each with the warning a start logs while it's still set,
+# in place of the likely-typo warning. Names only, never a value.
+RETIRED_ASSISTANT_MODEL = f"{ENV_PREFIX}ASSISTANT_MODEL"
+RETIRED_SETTINGS = {
+    RETIRED_ASSISTANT_MODEL: (
+        f"Dinnerbell ignores {RETIRED_ASSISTANT_MODEL}: choose the assistant's model on Admin > Assistant. "
+        "Remove the variable from your env file to stop this warning; see docs/configuration.md."
+    ),
+}
 MAX_SECRET_BYTES = 8192
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 BUILD_PATTERN = re.compile(r"[0-9a-f]{7,40}")
@@ -176,7 +184,6 @@ class Settings(BaseSettings):
     features: Annotated[frozenset[str], NoDecode] = frozenset()
     anthropic_api_key: SecretStr | None = None
     """The optional assistant's key (ADR 0009). Without it the assistant stays off."""
-    assistant_model: str = DEFAULT_MODEL
     timezone: str = "America/New_York"
     seed_file: Path | None = None
     log_level: LogLevel = "INFO"
@@ -293,14 +300,6 @@ class Settings(BaseSettings):
             return flags.check(value)
         except flags.UnknownFlag as exc:
             raise ValueError(f"{exc}; src/dinnerbell/domain/flags.py lists the known flags") from None
-
-    @field_validator("assistant_model")
-    @classmethod
-    def _check_assistant_model(cls, value: str) -> str:
-        # The cost cap needs the model's prices, so a model the table doesn't price can't run.
-        if value not in MODELS:
-            raise ValueError(f"must be one of {', '.join(sorted(MODELS))}, the models Dinnerbell has prices for")
-        return value
 
     @field_validator("instance_label")
     @classmethod
@@ -466,9 +465,24 @@ def unknown_setting_names(environ: Mapping[str, str] | None = None) -> list[str]
     neither a setting nor a variable the launch scripts use: likely typos, since ``Settings``
     ignores unknown names. Names only, sorted; never a value."""
     names = set(Settings.model_fields)
-    known = {f"{ENV_PREFIX}{name.upper()}" for name in names} | NON_SETTING_VARIABLES
+    known = {f"{ENV_PREFIX}{name.upper()}" for name in names} | NON_SETTING_VARIABLES | set(RETIRED_SETTINGS)
     source = os.environ if environ is None else environ
     return sorted(name for name in source if name.upper().startswith(ENV_PREFIX) and name.upper() not in known)
+
+
+def retired_setting_names(environ: Mapping[str, str] | None = None) -> list[str]:
+    """The settings in ``RETIRED_SETTINGS`` that ``environ`` (default: the process environment)
+    still sets, sorted. ``Settings`` ignores them; the CLI warns once logging is set up."""
+    source = os.environ if environ is None else environ
+    return sorted(name for name in RETIRED_SETTINGS if source.get(name, "").strip())
+
+
+def retired_assistant_model(environ: Mapping[str, str] | None = None) -> str | None:
+    """What ``DINNERBELL_ASSISTANT_MODEL`` in ``environ`` (default: the process environment)
+    names, trimmed, or None when it's unset or empty. Only the first start after the upgrade
+    reads it, to keep the household on the model it ran (#389)."""
+    source = os.environ if environ is None else environ
+    return source.get(RETIRED_ASSISTANT_MODEL, "").strip() or None
 
 
 def load_settings(secrets_dir: Path | None = None, warnings: list[str] | None = None) -> Settings:

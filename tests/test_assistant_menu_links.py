@@ -23,7 +23,15 @@ from sqlalchemy import select
 from dinnerbell.config import Settings
 from dinnerbell.db.models import AssistantDraftRow, AssistantUsageRow, ProposalRow
 from dinnerbell.db.repositories import MemberRepository
-from dinnerbell.domain.assistant import AssistantSettings, Pseudonyms, TokenUsage, cost_micros, slack_key, web_key
+from dinnerbell.domain.assistant import (
+    DEFAULT_MODEL,
+    AssistantSettings,
+    Pseudonyms,
+    TokenUsage,
+    cost_micros,
+    slack_key,
+    web_key,
+)
 from dinnerbell.domain.assistant_drafts import MAX_LINK_ITEMS, MAX_OPEN_DRAFTS, entry_link, from_link
 from dinnerbell.domain.catalog import ItemKind, Mode
 from dinnerbell.domain.catalog_file import parse_catalog
@@ -775,8 +783,8 @@ async def test_before_the_fetch_the_cap_is_checked_for_a_full_page(
         from dinnerbell.domain.assistant import reservation_micros
         from dinnerbell.services.assistant.conversation import request_bytes
 
-        request = drafting_request(helper.config.model, text, kind=ItemKind.RESTAURANT, cut=True)
-        return reservation_micros(helper.config.model, payload_bytes=request_bytes(request), max_tokens=8_000)
+        request = drafting_request(DEFAULT_MODEL, text, kind=ItemKind.RESTAURANT, cut=True)
+        return reservation_micros(DEFAULT_MODEL, payload_bytes=request_bytes(request), max_tokens=8_000)
 
     first = cost_micros(usage())
     # After the first call settles, an empty page's drafting call would fit, but a full page's wouldn't.
@@ -805,8 +813,8 @@ async def test_in_a_channel_thread_a_link_near_the_cap_is_measured_against_a_cha
     before the fetch or the drafting call itself refuses it."""
     async with house.sessionmaker() as db:
         members = await MemberRepository(db).list(house.household.id)
-    channel = least_call_micros(helper.config.model, private=False, members=members)
-    private = least_private_call_micros(helper.config.model, members)
+    channel = least_call_micros(DEFAULT_MODEL, private=False, members=members)
+    private = least_private_call_micros(DEFAULT_MODEL, members)
     assert channel < private
     left = private - 1  # room for the message's next call in the thread, but not a private message
     spend = functools.partial(spend_to_cap, house, 5_000_000 - left - cost_micros(usage()))
@@ -835,13 +843,16 @@ async def test_a_cap_below_one_drafting_call_says_so_instead_of_next_month(
     # Only the link tool: every tool a conversation offers takes an Opus message's own
     # reservation past the $1 cap (#254), and this test is about the drafting call's.
     monkeypatch.setattr(tools, "TOOLS", (tools.DRAFT_CATALOG_FROM_LINK,))
-    opus = replace(helper, config=replace(helper.config, model="claude-opus-5-5"))
     async with house.sessionmaker() as db:
         await admin.update_assistant(
-            db, opus.config, house["Alex"], AssistantSettings(enabled=True, cap_dollars=1), now=house.clock()
+            db,
+            helper.config,
+            house["Alex"],
+            AssistantSettings(enabled=True, cap_dollars=1, model="claude-opus-5-5"),
+            now=house.clock(),
         )
     model.script = [tool_call("draft_catalog_from_link", link()), answer("The cap is too low.")]
-    reply = await ask(house, opus, thread=slack_key("C0HOUSE", "1790000000.000100"))
+    reply = await ask(house, helper, thread=slack_key("C0HOUSE", "1790000000.000100"))
     assert reply == Reply("The cap is too low.")
     [result] = results(model.requests[-1])
     assert result["is_error"] and result["content"] == CAP_TOO_LOW

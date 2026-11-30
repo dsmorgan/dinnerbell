@@ -22,6 +22,9 @@ CAP_KEY = "assistant_monthly_cap_dollars"
 HOURS_KEY = "assistant_conversation_hours"
 MEMORY_KEY = "assistant_memory"
 ROLLUP_MODEL_KEY = "assistant_rollup_model"
+MODEL_KEY = "assistant_model"
+DEFAULT_MODEL = "claude-sonnet-5-5"
+"""The assistant's model until an admin picks another (#389)."""
 DEFAULT_ROLLUP_MODEL = "claude-haiku-5-5"
 """The memory rollup's model until an admin picks another (#367): a twentieth of Sonnet's prices."""
 
@@ -62,6 +65,9 @@ class AssistantSettings:
     and every request carries every active member's facts. Off by default."""
     rollup_model: str = DEFAULT_ROLLUP_MODEL
     """The model the memory rollup calls: one of ``MODELS``."""
+    model: str = DEFAULT_MODEL
+    """The model that answers members (#389): one of ``MODELS``. Read for each message, so a
+    change applies from the next one."""
 
     @property
     def cap_micros(self) -> int:
@@ -84,13 +90,14 @@ def assistant_settings(settings: Mapping[str, Any]) -> AssistantSettings:
     value reads as its default, and the switch reads as on only when it's exactly ``true``."""
     cap = _whole(settings.get(CAP_KEY), MIN_CAP_DOLLARS, MAX_CAP_DOLLARS)
     hours = _whole(settings.get(HOURS_KEY), MIN_CONVERSATION_HOURS, MAX_CONVERSATION_HOURS)
-    rollup = settings.get(ROLLUP_MODEL_KEY)
+    rollup, model = settings.get(ROLLUP_MODEL_KEY), settings.get(MODEL_KEY)
     return AssistantSettings(
         enabled=settings.get(ENABLED_KEY) is True,
         cap_dollars=DEFAULT_CAP_DOLLARS if cap is None else cap,
         conversation_hours=DEFAULT_CONVERSATION_HOURS if hours is None else hours,
         memory=settings.get(MEMORY_KEY) is True,
         rollup_model=rollup if isinstance(rollup, str) and rollup in MODELS else DEFAULT_ROLLUP_MODEL,
+        model=model if isinstance(model, str) and model in MODELS else DEFAULT_MODEL,
     )
 
 
@@ -101,6 +108,8 @@ def check_assistant_settings(values: AssistantSettings) -> AssistantSettings:
         raise InvalidAssistantSettings(
             f"Conversation hours run {MIN_CONVERSATION_HOURS} to {MAX_CONVERSATION_HOURS} (a week)."
         )
+    if values.model not in MODELS:
+        raise InvalidAssistantSettings("Choose a model from the list.")
     if values.rollup_model not in MODELS:
         raise InvalidAssistantSettings("Choose a rollup model from the list.")
     if values.memory and values.conversation_hours == 0:
@@ -121,6 +130,7 @@ def settings_to_json(values: AssistantSettings) -> dict[str, Any]:
         HOURS_KEY: values.conversation_hours,
         MEMORY_KEY: values.memory,
         ROLLUP_MODEL_KEY: values.rollup_model,
+        MODEL_KEY: values.model,
     }
 
 
@@ -181,9 +191,6 @@ class PriceCard:
         return self.standard if self.long is None else self.standard.most(self.long)
 
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
-
-
 def _card(input_: str, output: str, cache_read: str, cache_write: str, *falls_back_to: str) -> PriceCard:
     prices = Prices(dollars(input_), dollars(output), dollars(cache_read), dollars(cache_write))
     return PriceCard(prices, falls_back_to=falls_back_to)
@@ -203,7 +210,7 @@ MODELS: Mapping[str, PriceCard] = {
         long_over=100_000,
     ),
 }
-"""The models ``DINNERBELL_ASSISTANT_MODEL`` may name."""
+"""The models an admin may choose for the assistant and for the memory rollup."""
 
 FALLBACK_MODELS: Mapping[str, PriceCard] = {
     "claude-sonnet-5": _card("2", "10", "0.20", "2.50"),

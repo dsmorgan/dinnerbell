@@ -22,11 +22,12 @@ from dinnerbell.channels.base import Channel, NullChannel
 from dinnerbell.channels.slack.connection import BoltSocket, SlackConnection, SocketFactory
 from dinnerbell.channels.webpush.sender import WebPushSender, new_client
 from dinnerbell.channels.webpush.vapid import VapidKeys
-from dinnerbell.config import Settings
+from dinnerbell.config import Settings, retired_assistant_model
 from dinnerbell.scheduler.runner import CANCEL_UNWIND_SECONDS, JobContext, build_scheduler, stop_scheduler
 from dinnerbell.services import catalog as catalog_service
 from dinnerbell.services import contributions
 from dinnerbell.services import push as push_service
+from dinnerbell.services.assistant import admin as assistant_admin
 from dinnerbell.services.assistant.anthropic_client import AnthropicModelClient
 from dinnerbell.services.assistant.client import ModelClient
 from dinnerbell.services.assistant.conversation import Assistant
@@ -85,6 +86,8 @@ def create_app(
                     now=clock(),
                 )
                 await catalog_service.seed_from_file(db, household, settings.seed_file, now=clock())
+                # The retired DINNERBELL_ASSISTANT_MODEL, read only to keep a household's model (#389).
+                await assistant_admin.seed_model(db, household.id, retired_assistant_model(), now=clock())
                 await contributions.ensure_backfilled(db, household.id, now=clock())
                 await push_service.check_base_url(db, household.id, settings.base_url)
             http = oidc_http_client(oidc_transport)

@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -17,6 +18,7 @@ from dinnerbell.db.models import AssistantUsageRow, AuditRow, HouseholdRow, Memb
 from dinnerbell.db.repositories import to_member
 from dinnerbell.domain.assistant import format_dollars, month_key
 from dinnerbell.services.assistant.conversation import least_call_micros, least_private_call_micros
+from dinnerbell.web.routes.assistant import SENT_DOCS
 from tests.conftest import csrf_from, invite, page, sign_in
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
@@ -95,17 +97,53 @@ class TestAdminAssistant:
         assert audit.payload["assistant_enabled"] == {"from": False, "to": True}
 
     def test_the_page_says_what_goes_to_anthropic(self, client: TestClient, provider: FakeProvider) -> None:
-        """The page sums up docs/configuration.md's disclosure in a few lines (#352): active members'
-        display names go (#277), no emails or Slack IDs, and a member's own data only when they ask in
-        private (#253), dietary needs named (#278). The docs keep the whole list."""
+        """The page sums up docs/configuration.md's disclosure in two sentences (#389): members'
+        display names go (#277), and a member's own data only when they ask in private (#253),
+        dietary needs named (#278). It links to the docs for the whole list."""
         sign_in(client, provider)
         shown = " ".join(page(client.get("/admin/assistant")).split())
         assert (
-            "acting only as the member asking, never with admin rights. It changes nothing until they confirm. "
-            "Anthropic gets the conversation, what the assistant looks up, and active members' names, never "
-            "emails or Slack IDs. A member's own preferences, ratings, and dietary needs, which can reveal "
-            "health or religion, go only when they ask in private."
+            "The assistant answers members with Anthropic's claude-sonnet-5-5 model, acting only as the member who "
+            "asks. Anthropic gets members' display names, and a member's own preferences and dietary needs only "
+            "when they ask in private: see"
         ) in shown
+        link = f'<a href="{SENT_DOCS}" rel="noopener noreferrer">what Dinnerbell sends Anthropic</a>.'
+        assert link in shown
+        assert SENT_DOCS.endswith("docs/configuration.md#what-dinnerbell-sends-anthropic")
+
+    def test_the_admin_chooses_the_model_and_the_change_is_audited(
+        self, client: TestClient, provider: FakeProvider, migrated: Settings
+    ) -> None:
+        """#389: **Model** lists the priced models, as **Rollup model** does, and saves to the
+        household's settings, audited with the others. The page's cap math follows it."""
+        sign_in(client, provider)
+        shown = client.get("/admin/assistant").text
+        assert '<select name="model" aria-describedby="model-help">' in shown and 'id="model-help"' in shown
+        assert '<option value="claude-sonnet-5-5" selected>' in shown.split('name="rollup_model"')[0]
+        assert save(client, FORM | {"model": "claude-opus-5-5"}).status_code == 303
+        [household] = rows(migrated, HouseholdRow)
+        assert household.settings["assistant_model"] == "claude-opus-5-5"
+        [audit] = [a for a in rows(migrated, AuditRow) if a.action == "household.assistant_updated"]
+        assert audit.payload["assistant_model"] == {"from": "claude-sonnet-5-5", "to": "claude-opus-5-5"}
+        shown = page(client.get("/admin/assistant"))
+        assert "Anthropic's claude-opus-5-5 model" in shown
+        assert save(client, FORM | {"model": "claude-sonnet-5"}).status_code == 400  # not in the price table
+        assert save(client, FORM | {"model": "gpt"}).status_code == 400
+        refused = save(client, FORM | {"model": "claude-fable-5-1"})
+        assert refused.status_code == 400 and "Choose a model from the list." in page(refused)
+        [household] = rows(migrated, HouseholdRow)
+        assert household.settings["assistant_model"] == "claude-opus-5-5"
+
+    def test_a_form_without_the_model_keeps_it(
+        self, client: TestClient, provider: FakeProvider, migrated: Settings
+    ) -> None:
+        """A page loaded before #389 posts no model: saving it keeps the saved one."""
+        sign_in(client, provider)
+        assert save(client, FORM | {"model": "claude-haiku-5-5"}).status_code == 303
+        assert save(client, FORM | {"cap_dollars": "20"}).status_code == 303
+        [household] = rows(migrated, HouseholdRow)
+        assert household.settings["assistant_model"] == "claude-haiku-5-5"
+        assert household.settings["assistant_monthly_cap_dollars"] == 20
 
     @pytest.mark.parametrize(
         ("data", "message"),
@@ -138,10 +176,7 @@ class TestAdminAssistant:
         assert client.post("/admin/assistant", data=FORM).status_code == 403
 
 
-@pytest.mark.parametrize(
-    "settings_overrides",
-    [{"anthropic_api_key": "sk-ant-test-not-a-real-key", "assistant_model": "claude-opus-5-5"}],
-)
+@pytest.mark.parametrize("settings_overrides", [{"anthropic_api_key": "sk-ant-test-not-a-real-key"}])
 def test_a_cap_below_one_message_saves_and_says_so(
     client: TestClient, provider: FakeProvider, migrated: Settings
 ) -> None:
@@ -158,6 +193,7 @@ def test_a_cap_below_one_message_saves_and_says_so(
     least = least_private_call_micros("claude-opus-5-5", members)
     channel = least_call_micros("claude-opus-5-5", private=False, members=members)
     assert 1_000_000 < channel < least < 2_000_000  # since #254, a channel thread's too
+    assert save(client, FORM | {"model": "claude-opus-5-5"}).status_code == 303
     assert 'id="cap-low"' not in page(client.get("/admin/assistant"))  # $5 by default
     assert save(client, FORM | {"cap_dollars": "1"}).status_code == 303
     [household] = rows(migrated, HouseholdRow)
@@ -165,12 +201,14 @@ def test_a_cap_below_one_message_saves_and_says_so(
     shown = " ".join(page(client.get("/admin/assistant")).split())
     assert 'id="cap-low"' in shown
     assert (
-        f"With claude-opus-5-5, one message can cost up to {format_dollars(channel)} in a channel thread and "
-        f"{format_dollars(least)} on the Assistant page or in a direct message, more than the monthly cap, so the "
-        "assistant can't answer any message. A cap of $2 covers the smallest message; long conversations and "
-        "requests that use several tools need more. Or ask the operator for a cheaper model."
+        f"This cap is too low for any message: with claude-opus-5-5, the smallest sets aside {format_dollars(channel)} "
+        f"in a channel thread and {format_dollars(least)} in private. A cap of $2 covers both, or choose a cheaper "
+        "model."
     ) in shown
-    assert "one private message can cost" not in shown
+    assert "the Assistant page and direct messages" not in shown
+    assert save(client, FORM | {"cap_dollars": "1", "model": "claude-sonnet-5-5"}).status_code == 303
+    assert 'id="cap-low"' not in page(client.get("/admin/assistant"))  # a cheaper model fits
+    assert save(client, FORM | {"cap_dollars": "1", "model": "claude-opus-5-5"}).status_code == 303
     assert save(client, FORM | {"cap_dollars": "2"}).status_code == 303
     assert 'id="cap-low"' not in page(client.get("/admin/assistant"))
 
@@ -239,18 +277,18 @@ def test_usage_says_why_members_get_no_answers_with_room_left(
     shown = " ".join(page(client.get("/admin/assistant")).split())
     left = private - 1
     assert (
-        "The Assistant page and direct messages are paused until next month or a higher cap: each message first "
-        f"sets aside about {format_dollars(private)} with claude-sonnet-5-5, and {dollars_down(left)} is left. "
+        f"The Assistant page and direct messages are paused until next month or a higher cap: {dollars_down(left)} "
+        f"is left, and each message sets aside at least {format_dollars(private)} with claude-sonnet-5-5. "
         "Short channel-thread messages still fit."
     ) in shown
     spend(migrated, clock, left - channel)  # exactly a channel thread's smallest message left
     shown = " ".join(page(client.get("/admin/assistant")).split())
-    assert "Short channel-thread messages still fit." in shown and "The assistant is paused" not in shown
+    assert "Short channel-thread messages still fit." in shown and "Paused until" not in shown
     spend(migrated, clock, 1)  # a micro-dollar short of a channel thread's too
     shown = " ".join(page(client.get("/admin/assistant")).split())
     assert (
-        "The assistant is paused until next month or a higher cap: its smallest message sets aside about "
-        f"{format_dollars(channel)} with claude-sonnet-5-5, and {dollars_down(channel - 1)} is left."
+        f"Paused until next month or a higher cap: {dollars_down(channel - 1)} is left, and the smallest message "
+        f"sets aside {format_dollars(channel)} with claude-sonnet-5-5."
     ) in shown
     assert 'id="cap-low"' not in shown
 
@@ -258,3 +296,31 @@ def test_usage_says_why_members_get_no_answers_with_room_left(
 def dollars_down(micros: int) -> str:
     cents = micros // 10_000
     return f"${cents // 100}.{cents % 100:02d}"
+
+
+def test_startup_seeds_the_model_from_the_retired_variable(
+    migrated: Settings, clock: FakeClock, provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#389: the first start after the upgrade stores the model DINNERBELL_ASSISTANT_MODEL names,
+    so the household keeps running on it, and the page shows it chosen."""
+    import httpx
+
+    from dinnerbell.app_factory import create_app
+    from tests.conftest import BASE_URL, no_push_service
+    from tests.support.weather import FakeOpenMeteo
+
+    monkeypatch.setenv("DINNERBELL_ASSISTANT_MODEL", "claude-opus-5-5")
+    settings = migrated.model_copy(update={"anthropic_api_key": SecretStr("sk-ant-test-not-a-real-key")})
+    app = create_app(
+        settings,
+        clock=clock,
+        oidc_transport=httpx.ASGITransport(app=provider.app),
+        push_transport=httpx.MockTransport(no_push_service),
+        weather_transport=httpx.MockTransport(FakeOpenMeteo()),
+    )
+    with TestClient(app, base_url=BASE_URL, headers={"Origin": BASE_URL}, follow_redirects=False) as client:
+        [household] = rows(migrated, HouseholdRow)
+        assert household.settings["assistant_model"] == "claude-opus-5-5"
+        sign_in(client, provider)
+        shown = client.get("/admin/assistant").text
+        assert '<option value="claude-opus-5-5" selected>' in shown.split('name="rollup_model"')[0]

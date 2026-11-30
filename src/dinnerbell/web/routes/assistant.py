@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Admin > Assistant (ADR 0009): the switch, the monthly cap, Conversation hours, Memory and its
-rollup model (#367, ADR 0012), **Clear memory**, and this month's usage. The tab and the page
-exist only while the operator has set ``DINNERBELL_ANTHROPIC_API_KEY``."""
+"""Admin > Assistant (ADR 0009): the switch, the model (#389), the monthly cap, Conversation
+hours, Memory and its rollup model (#367, ADR 0012), **Clear memory**, and this month's usage.
+The tab and the page exist only while the operator has set ``DINNERBELL_ANTHROPIC_API_KEY``."""
 
 from __future__ import annotations
 
@@ -41,6 +41,8 @@ NOTICES = {
 CHOOSE = "Choose whose memory to clear."
 EVERYONE = "all"
 """**Clear memory**'s choice for every member's facts."""
+SENT_DOCS = "https://github.com/dsmorgan/dinnerbell/blob/main/docs/configuration.md#what-dinnerbell-sends-anthropic"
+"""The full list of what goes to Anthropic, which the page links to instead of repeating (#389)."""
 
 
 def _config(context: AppContext) -> AssistantConfig:
@@ -69,6 +71,7 @@ def _values(settings: AssistantSettings) -> dict[str, Any]:
         "conversation_hours": str(settings.conversation_hours),
         "memory": settings.memory,
         "rollup_model": settings.rollup_model,
+        "model": settings.model,
     }
 
 
@@ -92,7 +95,8 @@ async def _page(
     view = await assistant_admin.assistant_admin(db, _config(context), principal.member, now=context.clock())
     page = {
         "values": values or _values(view.settings),
-        "model": context.settings.assistant_model,
+        "model": view.settings.model,  # as saved: the cap math below is for it
+        "sent_docs": SENT_DOCS,
         "month": view.month,
         "spent": format_dollars(view.spent_micros),
         "cap": f"${view.settings.cap_dollars}",
@@ -132,16 +136,18 @@ async def save_assistant(request: Request, principal: AdminCSRFChecked, context:
     form = await request.form()
     enabled, memory = checked(_field(form, "enabled")), checked(_field(form, "memory"))
     cap, hours = _field(form, "cap_dollars") or "", _field(form, "conversation_hours") or ""
-    rollup_model = _field(form, "rollup_model")
-    if rollup_model is None:  # a form from before Memory (#367): keep the model as it is
+    rollup_model, model = _field(form, "rollup_model"), _field(form, "model")
+    if rollup_model is None or model is None:  # a form from before Memory (#367) or #389: keep what's saved
         current = await assistant_admin.assistant_admin(db, config, principal.member, now=context.clock())
-        rollup_model = current.settings.rollup_model
+        rollup_model = current.settings.rollup_model if rollup_model is None else rollup_model
+        model = current.settings.model if model is None else model
     posted: dict[str, Any] = {
         "enabled": enabled,
         "cap_dollars": cap,
         "conversation_hours": hours,
         "memory": memory,
         "rollup_model": rollup_model,
+        "model": model,
     }
     try:
         values = AssistantSettings(
@@ -150,6 +156,7 @@ async def save_assistant(request: Request, principal: AdminCSRFChecked, context:
             conversation_hours=_whole(hours, "Conversation hours"),
             memory=memory,
             rollup_model=rollup_model,
+            model=model,
         )
         await assistant_admin.update_assistant(db, config, principal.member, values, now=context.clock())
     except (InvalidAssistantSettings, BadFormValue) as exc:

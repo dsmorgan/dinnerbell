@@ -19,11 +19,13 @@ from typing import TYPE_CHECKING
 from dinnerbell import __version__, catalog_cli, init_cli
 from dinnerbell.config import (
     LEGACY_WARNINGS,
+    RETIRED_SETTINGS,
     ConfigError,
     Settings,
     is_test_instance,
     load_settings,
     retired_feature_names,
+    retired_setting_names,
     unknown_setting_names,
 )
 from dinnerbell.db.migrate import (
@@ -661,6 +663,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         logging.getLogger("dinnerbell.config").warning(
             "ignoring environment variables that match no setting (a typo?): %s", ", ".join(unknown)
         )
+    for name in retired_setting_names():  # constant messages, never values
+        logging.getLogger("dinnerbell.config").warning(RETIRED_SETTINGS[name])
     if retired := retired_feature_names():
         logging.getLogger("dinnerbell.config").warning(
             "ignoring retired feature flags in DINNERBELL_FEATURES; remove them: %s", ", ".join(retired)

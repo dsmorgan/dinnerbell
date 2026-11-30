@@ -61,6 +61,7 @@ from dinnerbell.db.outbox import UPDATE_KINDS
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain import events as domain_events
 from dinnerbell.domain.assistant import (
+    DEFAULT_MODEL,
     AssistantSettings,
     InvalidAssistantSettings,
     Pseudonyms,
@@ -3608,6 +3609,7 @@ async def test_a_fetch_still_running_at_the_deadline_is_cut_off(house: House, he
             ZoneInfo("America/Chicago"),
             house.clock() + timedelta(microseconds=1),
             private=True,
+            model=DEFAULT_MODEL,
         )
         with pytest.raises(tools.ToolRefusal, match=OUT_OF_TIME):
             await asyncio.wait_for(links.fetch(MENU_LINK), 10)

@@ -8,22 +8,24 @@
 <h1>Assistant</h1>
 {% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}
-<p class="small muted">The assistant answers members' questions with Anthropic's {{ model }} model, acting only as the member asking, never with admin rights. It changes nothing until they confirm. Anthropic gets the conversation, what the assistant looks up, and active members' names, never emails or Slack IDs. A member's own preferences, ratings, and dietary needs, which can reveal health or religion, go only when they ask in private{% if values['memory'] %}, and, with Memory on, every member's remembered tastes go with every request, and housemates' Preferences go in private when someone asks{% endif %}.</p>
+<p class="small muted">The assistant answers members with Anthropic's {{ model }} model, acting only as the member who asks. Anthropic gets members' display names, and a member's own preferences and dietary needs only when they ask in private: see <a href="{{ sent_docs }}" rel="noopener noreferrer">what Dinnerbell sends Anthropic</a>.</p>
 <form method="post" action="/admin/assistant" class="stack">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <fieldset class="card">
     <legend><h2>Settings</h2></legend>
     <label class="check"><input type="checkbox" name="enabled"{% if values['enabled'] %} checked{% endif %}> Turn on the assistant</label>
+    <label class="field"><span>Model</span><select name="model" aria-describedby="model-help">{% for m in models %}<option value="{{ m }}"{% if m == values['model'] %} selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+    <p class="small muted" id="model-help">The model that answers members. A change applies from their next message.</p>
+    <label class="field"><span>Rollup model</span><select name="rollup_model" aria-describedby="rollup-help">{% for m in models %}<option value="{{ m }}"{% if m == values['rollup_model'] %} selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+    <p class="small muted" id="rollup-help">The model that writes Memory's notes; claude-haiku-5-5 is recommended. Its calls count toward the cap.</p>
     <label class="field"><span>Monthly cap (US dollars)</span><input type="number" inputmode="numeric" min="{{ limits['cap'][0] }}" max="{{ limits['cap'][1] }}" name="cap_dollars" value="{{ values['cap_dollars'] }}" aria-describedby="cap-help" required></label>
-    {% if cap_below_any_call %}<p class="alert error" role="status" id="cap-low">With {{ model }}, one message can cost up to {{ least_channel_call }} in a channel thread and {{ least_call }} on the Assistant page or in a direct message, more than the monthly cap, so the assistant can't answer any message. A cap of {{ least_cap }} covers the smallest message; long conversations and requests that use several tools need more. Or ask the operator for a cheaper model.</p>
-    {% elif cap_below_one_call %}<p class="alert error" role="status" id="cap-low">With {{ model }}, one private message can cost up to {{ least_call }}, more than the monthly cap, so the assistant can't answer messages on the Assistant page or in direct messages. A cap of {{ least_cap }} covers the smallest message; long conversations and requests that use several tools need more. Or ask the operator for a cheaper model.</p>{% endif %}
+    {% if cap_below_any_call %}<p class="alert error" role="status" id="cap-low">This cap is too low for any message: with {{ model }}, the smallest sets aside {{ least_channel_call }} in a channel thread and {{ least_call }} in private. A cap of {{ least_cap }} covers both, or choose a cheaper model.</p>
+    {% elif cap_below_one_call %}<p class="alert error" role="status" id="cap-low">This cap is too low for the Assistant page and direct messages: with {{ model }}, the smallest private message sets aside {{ least_call }}. A cap of {{ least_cap }} covers it, or choose a cheaper model.</p>{% endif %}
     <p class="small muted" id="cap-help">${{ limits['cap'][0] }} to ${{ limits['cap'][1] }}. At the cap, the assistant stops until next month; nothing else does.</p>
     <label class="field"><span>Conversation hours</span><input type="number" inputmode="numeric" min="{{ limits['hours'][0] }}" max="{{ limits['hours'][1] }}" name="conversation_hours" value="{{ values['conversation_hours'] }}" aria-describedby="hours-help" required></label>
-    <p class="small muted" id="hours-help">How long a conversation is kept after its last message, 0 to {{ limits['hours'][1] }} (a week). At 0, each message stands alone. Lowering it deletes older ones at once.</p>
+    <p class="small muted" id="hours-help">How long to keep a conversation after its last message, 0 to {{ limits['hours'][1] }}; at 0, each message stands alone. Lowering it deletes older conversations at once.</p>
     <label class="check"><input type="checkbox" name="memory" aria-describedby="memory-help"{% if values['memory'] %} checked{% endif %}> Turn on Memory</label>
-    <p class="small muted" id="memory-help">Before a conversation is deleted, a rollup keeps short notes from each member's own messages about their tastes and habits, up to 20 each, and the assistant reads every member's notes when it answers anyone, in direct messages, on the Assistant page, and in channel threads. It also reads housemates' Preferences (levels, vetoes, dietary needs, and I can usually) when a member asks in private. Memory never changes ranking or filters. Each member sees and removes their own notes on the Assistant page. It adds API cost, and needs Conversation hours above 0. Turning it off stops new notes and sends none; the notes it kept stay until you clear them below.</p>
-    <label class="field"><span>Rollup model</span><select name="rollup_model" aria-describedby="rollup-help">{% for m in models %}<option value="{{ m }}"{% if m == values['rollup_model'] %} selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
-    <p class="small muted" id="rollup-help">The model that writes Memory's notes; claude-haiku-5-5 is recommended. Each rollup call counts toward the monthly cap, under the member whose messages it reads, and a failed try keeps its whole reservation, about $0.80 with claude-opus-5-5.</p>
+    <p class="small muted" id="memory-help">Keeps notes on each member's tastes from their own messages. Every request carries everyone's notes, and private ones can read housemates' Preferences; it adds cost and needs Conversation hours above 0.</p>
     <button type="submit" class="button admin block">{{ key_icon() }}Save assistant settings</button>
   </fieldset>
 </form>
@@ -54,8 +56,8 @@
 <section class="card" aria-labelledby="usage-title">
   <h2 id="usage-title">Usage in {{ month }}</h2>
   <p>{{ spent }} of {{ cap }} this month.</p>
-  {% if left_below_any_call %}<p class="alert error" role="status" id="left-low">The assistant is paused until next month or a higher cap: its smallest message sets aside about {{ least_channel_call }} with {{ model }}, and {{ left }} is left.</p>
-  {% elif left_below_one_call %}<p class="alert error" role="status" id="left-low">The Assistant page and direct messages are paused until next month or a higher cap: each message first sets aside about {{ least_call }} with {{ model }}, and {{ left }} is left. Short channel-thread messages still fit.</p>{% endif %}
+  {% if left_below_any_call %}<p class="alert error" role="status" id="left-low">Paused until next month or a higher cap: {{ left }} is left, and the smallest message sets aside {{ least_channel_call }} with {{ model }}.</p>
+  {% elif left_below_one_call %}<p class="alert error" role="status" id="left-low">The Assistant page and direct messages are paused until next month or a higher cap: {{ left }} is left, and each message sets aside at least {{ least_call }} with {{ model }}. Short channel-thread messages still fit.</p>{% endif %}
   {% if by_member %}
   <dl class="counts">
     {% for name, amount in by_member %}<div><dt>{{ name }}</dt><dd>{{ amount }}</dd></div>{% endfor %}

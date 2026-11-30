@@ -650,18 +650,43 @@ def test_serve_logs_one_warning_for_unknown_names(
 # The assistant (ADR 0009) -------------------------------------------------------------------------
 
 
-def test_the_assistant_is_off_by_default_on_sonnet(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_assistant_is_off_by_default_and_its_model_is_no_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model is the household's, on Admin > Assistant (#389), not an environment variable."""
     set_env(monkeypatch)
     settings = load_settings()
     assert settings.anthropic_api_key is None
-    assert settings.assistant_model == "claude-sonnet-5-5"
+    assert "assistant_model" not in Settings.model_fields
 
 
-def test_a_model_without_prices_stops_startup(monkeypatch: pytest.MonkeyPatch) -> None:
-    message = error_for(monkeypatch, DINNERBELL_ASSISTANT_MODEL="claude-sonnet-5")
-    assert "DINNERBELL_ASSISTANT_MODEL: must be one of claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5" in message
-    set_env(monkeypatch, DINNERBELL_ASSISTANT_MODEL="claude-haiku-5-5")
-    assert load_settings().assistant_model == "claude-haiku-5-5"
+@pytest.mark.parametrize("value", ["claude-opus-5-5", "claude-sonnet-5", "  "])
+def test_the_retired_model_variable_never_stops_startup(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """#389: DINNERBELL_ASSISTANT_MODEL is read only to seed a household's model. Any value starts,
+    one Dinnerbell has no prices for included, and it's no likely typo."""
+    from dinnerbell.config import retired_assistant_model, retired_setting_names, unknown_setting_names
+
+    set_env(monkeypatch, DINNERBELL_ASSISTANT_MODEL=value)
+    load_settings()
+    assert unknown_setting_names() == []
+    named = value.strip() or None
+    assert retired_assistant_model() == named
+    assert retired_setting_names() == (["DINNERBELL_ASSISTANT_MODEL"] if named else [])
+
+
+def test_serve_warns_that_it_ignores_the_model_variable(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """While DINNERBELL_ASSISTANT_MODEL is set, each start says Dinnerbell ignores it and where the
+    model is chosen now, without its value, and not as a typo."""
+    from dinnerbell import main as main_module
+
+    set_env(monkeypatch, DINNERBELL_ASSISTANT_MODEL="claude-opus-5-5")
+    monkeypatch.setattr(main_module, "_command", lambda args, settings: 0)
+    monkeypatch.setattr(main_module, "configure_logging", lambda *args: None)  # keep caplog's handler
+    with caplog.at_level("WARNING", logger="dinnerbell.config"):
+        assert main_module.main(["migrate"]) == 0
+    [message] = [r.getMessage() for r in caplog.records if "ASSISTANT_MODEL" in r.getMessage()]
+    assert message.startswith("Dinnerbell ignores DINNERBELL_ASSISTANT_MODEL: choose the assistant's model on Admin")
+    assert "claude-opus-5-5" not in caplog.text and "match no setting" not in caplog.text
 
 
 def test_the_anthropic_key_can_come_from_a_secret_file(

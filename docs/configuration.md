@@ -46,7 +46,6 @@ These settings are optional:
 | `DINNERBELL_OIDC_SCOPES` | `openid email profile` | Scopes requested at sign-in. They must include `openid` and `email`. |
 | `DINNERBELL_INSTANCE_LABEL` | None | Marks every page, Slack message, App Home, `/healthz`, and the logs, such as `TEST` on a [test instance](test-instance.md). Up to 16 letters, digits, spaces, or hyphens. Leave it empty in production. |
 | `DINNERBELL_ANTHROPIC_API_KEY` | None | The Anthropic API key for the optional assistant. Without it, the assistant stays off. A secret. See [The assistant](#the-assistant). |
-| `DINNERBELL_ASSISTANT_MODEL` | `claude-sonnet-5-5` | The assistant's model: `claude-sonnet-5-5`, `claude-opus-5-5`, or `claude-haiku-5-5`. Dinnerbell refuses to start on any other, because the monthly cap needs the model's prices. |
 | `DINNERBELL_FEATURES` | None | Comma-separated feature flags to turn on. None exists now: 0.18.0 retired `assistant`. Dinnerbell refuses to start on an unknown name, and ignores a retired one with a warning at startup; remove it when you see one. |
 
 Don't add `DINNERBELL_BUILD` to `.env`: the image sets it on builds from `main`, and even an empty line replaces it. Dinnerbell warns at start about a `DINNERBELL_` variable it doesn't know, most likely a typo, naming the variable but never its value.
@@ -71,7 +70,7 @@ Each command prints the old and new value, and writes an audit row with no actor
 
 ## The assistant
 
-The optional assistant answers members' questions in plain language and drafts changes for them to confirm; in private, it makes some changes to a member's own stance at once, with **Undo** ([ADR 0009](adr/0009-optional-assistant.md)). It works only when both of these are set:
+The optional assistant answers members' questions in plain language and drafts changes for them to confirm; in private, it makes some changes to a member's own stance at once, with **Undo** ([ADR 0009](adr/0009-optional-assistant.md)). It acts only as the member who asks, never with admin rights. It works only when both of these are set:
 
 - `DINNERBELL_ANTHROPIC_API_KEY`. Anthropic bills that key's account for what the assistant uses.
 - **Turn on the assistant** on **Admin** > **Assistant**. The tab shows only with the key.
@@ -100,9 +99,15 @@ How it behaves in Slack:
 - While it works, the thread shows "Dinnerbell is thinking…", or, where Slack won't show that status, an :hourglass_flowing_sand: reaction, which is what `reactions:write` is for.
 - Replies can't mention anyone or ping the channel, and hold no links: Dinnerbell writes any address in a form Slack doesn't link, such as `hxxps[:]//example[.]com`. The one link it builds itself, from `DINNERBELL_BASE_URL`, is a catalog draft's **Review the import** link to the add-only import preview, which works only for that member, signed in, for 24 hours.
 
+### Choose the model
+
+On **Admin** > **Assistant**, **Model** sets the model that answers members: `claude-sonnet-5-5` (the default), `claude-opus-5-5`, or `claude-haiku-5-5`. These are the models Dinnerbell has prices for, which the monthly cap needs. A change applies from each member's next message, with no restart, and is audited with the other assistant settings. `claude-opus-5-5` costs twice what `claude-sonnet-5-5` does, so it needs a higher cap: at $1, it can't answer any message. **Rollup model**, next to it, is [Memory's](#turn-on-memory).
+
+Earlier releases took the model from `DINNERBELL_ASSISTANT_MODEL`. Dinnerbell no longer reads that variable, except once: on the first start after the upgrade, the household keeps the model it named, or gets `claude-sonnet-5-5` when it named none that Dinnerbell has prices for, audited as `bootstrap.assistant_model_set`. While the variable is still set, each start logs a warning; remove it from `.env`.
+
 ### Set the cap
 
-On **Admin** > **Assistant**, set the household's **Monthly cap**, $1 to $100 a calendar month in the household's time zone ($5 by default), and **Conversation hours**, how long Dinnerbell keeps a conversation after its last message, 0 to 168 (24 by default). Before each request, Dinnerbell reserves the most it could cost and refuses it if that would pass the cap, so spending never does. The page shows this month's usage in total and for each member, and, if the cap is too low for even one short message, such as $1 with `claude-opus-5-5`, names the smallest cap that covers one; long conversations need more. Once what's left is less than the smallest private message sets aside, the usage says which messages wait until next month or a higher cap.
+On **Admin** > **Assistant**, set the household's **Monthly cap**, $1 to $100 a calendar month in the household's time zone ($5 by default). At the cap, the assistant stops until next month; nothing else does. Set **Conversation hours**, how long Dinnerbell keeps a conversation after its last message, 0 to 168 (a week; 24 by default). At 0, each message stands alone, and lowering it deletes the conversations already past the new limit at once. Before each request, Dinnerbell reserves the most it could cost and refuses it if that would pass the cap, so spending never does. The page shows this month's usage in total and for each member. If the cap is too low for even one short message with the household's model, such as $1 with `claude-opus-5-5`, the page says so, with what the smallest message sets aside in a channel thread and in private, and names the smallest cap that covers one; long conversations and requests that use several tools need more. Once what's left is less than the smallest private message sets aside, the usage says which messages wait until next month or a higher cap.
 
 ### Turn on Memory
 
@@ -117,7 +122,7 @@ Production and a [test instance](test-instance.md) each keep their own cap and u
 
 ### What Dinnerbell sends Anthropic
 
-**Admin** > **Assistant** sums this up; this section is the full list.
+**Admin** > **Assistant** sums this up in a sentence and links here; this section is the full list.
 
 - **With every message:** the conversation and what the assistant looks up, with members shown as "Member 1", "Member 2", and so on, plus every active member's display name with their label, such as "Member 2: Theodore", so the assistant can tell who a member means by a name they type. Guests and former members are never listed. A name a member types, or the assistant writes, stays in the conversation as written until Conversation hours delete it, even after that member is deactivated.
 - **For questions about what the household ate:** each item's household hint, such as "Well liked", the words every member sees on **Catalog**.

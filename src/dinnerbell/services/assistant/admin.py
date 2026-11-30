@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Admin > Assistant (ADR 0009): the switch, the monthly cap, Conversation hours, and the
-month's usage. Admins only, and only while the operator has configured the assistant. Every
-change is audited (SEC-9). The assistant's tools never call these."""
+"""Admin > Assistant (ADR 0009): the switch, the model (#389), the monthly cap, Conversation
+hours, Memory, and the month's usage. Admins only, and only while the operator has configured
+the assistant. Every change is audited (SEC-9). The assistant's tools never call these."""
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -15,8 +16,11 @@ from dinnerbell.db.assistant import AssistantRepository
 from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.meals import household_settings
 from dinnerbell.db.memory import MemoryRepository
-from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
+from dinnerbell.db.repositories import AuditRepository, HouseholdRepository, MemberRepository
 from dinnerbell.domain.assistant import (
+    DEFAULT_MODEL,
+    MODEL_KEY,
+    MODELS,
     AssistantSettings,
     assistant_settings,
     check_assistant_settings,
@@ -28,6 +32,8 @@ from dinnerbell.services.assistant.conversation import least_call_micros, least_
 from dinnerbell.services.assistant.runtime import AssistantConfig
 from dinnerbell.services.common import audit, require_admin
 from dinnerbell.services.errors import NotFound
+
+log = logging.getLogger(__name__)
 
 NO_SUCH_MEMBER = "There's no member with that ID."
 
@@ -60,8 +66,8 @@ class AssistantAdmin:
     """Spent and reserved this month: what counts toward the cap."""
     by_member: tuple[MemberUsage, ...]
     least_call_micros: int = 0
-    """What the smallest private message's first call reserves with the configured model and the
-    household's roster (``conversation.least_private_call_micros``). A cap below it answers no
+    """What the smallest private message's first call reserves with the household's model and
+    roster (``conversation.least_private_call_micros``). A cap below it answers no
     private message."""
     least_channel_call_micros: int = 0
     """The same for a message in a channel thread, which offers fewer tools. A cap below it
@@ -126,9 +132,9 @@ async def assistant_admin(db: AsyncSession, config: AssistantConfig, actor: Memb
             MemberUsage(names.get(member_id, FORMER_MEMBER) if member_id is not None else FORMER_MEMBER, micros)
             for member_id, micros in await repo.by_member(household.id, month)
         ),
-        least_call_micros=least_private_call_micros(config.model, members, memory=settings.remembers),
+        least_call_micros=least_private_call_micros(settings.model, members, memory=settings.remembers),
         least_channel_call_micros=least_call_micros(
-            config.model, private=False, members=members, memory=settings.remembers
+            settings.model, private=False, members=members, memory=settings.remembers
         ),
         memory=tuple(
             MemberFacts(member_id, names.get(member_id, FORMER_MEMBER), count)
@@ -197,3 +203,38 @@ async def clear_memory(
         await audit(db, actor.household_id, actor, "household.assistant_memory_cleared", target, payload, now)
         await db.commit()
     return removed
+
+
+async def seed_model(db: AsyncSession, household_id: int, named: str | None, *, now: datetime) -> str | None:
+    """Keep the model a household ran on before Admin > Assistant chose it (#389). When the
+    household's settings have no model yet, store ``named``, what the retired
+    ``DINNERBELL_ASSISTANT_MODEL`` names, if it's in ``MODELS``, else ``DEFAULT_MODEL``. Audited as
+    ``bootstrap.assistant_model_set`` with no actor. Returns the model it stored, or None when the
+    household had one already. Safe to run on every start."""
+    async with write_transaction(db):
+        stored = await household_settings(db, household_id)
+        if MODEL_KEY in stored:
+            return None
+        known = named in MODELS
+        model = named if named is not None and known else DEFAULT_MODEL
+        await HouseholdRepository(db).update_settings(household_id, stored | {MODEL_KEY: model})
+        source = "environment" if known else "default"
+        await AuditRepository(db).record(
+            household_id=household_id,
+            actor_member_id=None,
+            action="bootstrap.assistant_model_set",
+            target=f"household:{household_id}",
+            payload={"model": model, "from": source},
+            now=now,
+        )
+        await db.commit()
+    if named is not None and not known:  # never the value: it could be anything
+        log.warning(
+            "DINNERBELL_ASSISTANT_MODEL names no model Dinnerbell has prices for, so the assistant uses %s; "
+            "choose another on Admin > Assistant",
+            model,
+            extra={"household_id": household_id},
+        )
+    else:
+        log.info("set the assistant's model", extra={"household_id": household_id, "model": model, "from": source})
+    return model
