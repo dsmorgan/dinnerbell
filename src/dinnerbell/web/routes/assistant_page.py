@@ -29,6 +29,7 @@ from starlette.responses import Response, StreamingResponse
 
 from dinnerbell.domain.assistant import web_key
 from dinnerbell.domain.assistant_drafts import PROPOSAL_CONFIRMED, day_words, offer_confirmed_text
+from dinnerbell.domain.assistant_memory import EXPERIENCE_DAYS, KEEP_FOR_DAYS, KIND_LABELS, MAX_FACT_CHARS
 from dinnerbell.domain.events import EventRuleViolation, IllegalTransition, InvalidResponse, friendly
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.offers import OfferPath
@@ -51,7 +52,7 @@ from dinnerbell.services.variety import household_today
 from dinnerbell.web import assistant_stream
 from dinnerbell.web.auth import Context, CSRFChecked, Database, Principal, SignedIn
 from dinnerbell.web.context import AppContext
-from dinnerbell.web.forms import RowId
+from dinnerbell.web.forms import RowId, parse_id
 from dinnerbell.web.redirects import local_redirect
 from dinnerbell.web.render import is_htmx, render
 from dinnerbell.web.routes.catalog import draft_import_page
@@ -70,7 +71,13 @@ NOTICES = {
         "Started over. The conversation is gone, and its drafts are cancelled. What the assistant did stays done."
     ),
     "forgot": "Removed. The assistant won't read that note again.",
+    "forgot_many": "Removed. The assistant won't read those notes again.",
+    "none_selected": "Nothing removed: select the notes to remove first.",
+    "edited": "Saved. The assistant reads your note as you wrote it.",
 }
+MAX_NOTE_FORM_CHARS = 2_000
+"""A note's text field's limit on the server: well above ``MAX_FACT_CHARS``, so a long note gets
+the service's reason, not a bare 400."""
 SERVICE_REFUSALS = (EventRuleViolation, InvalidResponse, Forbidden)
 
 
@@ -113,10 +120,12 @@ async def _page(
     latest: tuple[Shown, ...] = (),
     notice: str | None = None,
     outcome: Outcome | None = None,
+    note: NoteForm | None = None,
     status_code: int = 200,
 ) -> Response:
     """The whole page. ``latest`` is an exchange the page shows once, after ``conversation``:
-    one the service didn't keep, such as at Conversation hours 0 or a message at the cap."""
+    one the service didn't keep, such as at Conversation hours 0 or a message at the cap.
+    ``note`` is the note being edited, if any, in place of its row."""
     assistant = await _require(request, db, principal)
     member, now = principal.member, context.clock()
     if conversation is None:
@@ -132,6 +141,11 @@ async def _page(
         "outcome": outcome,
         "cap_notice": await at_cap_notice(db, assistant.config, member, now),
         "memory": await memory.my_memory(db, assistant.config, member, now),
+        "note": note,
+        "kind_labels": KIND_LABELS,
+        "keep_for": KEEP_FOR_DAYS,
+        "experience_days": EXPERIENCE_DAYS,
+        "max_fact_chars": MAX_FACT_CHARS,
         "send_timeout": SEND_TIMEOUT_MS,
         "max_chars": MAX_MESSAGE_CHARS,
     }
@@ -140,9 +154,13 @@ async def _page(
 
 @router.get("")
 async def assistant_page(
-    request: Request, principal: SignedIn, context: Context, db: Database, notice: str = ""
+    request: Request, principal: SignedIn, context: Context, db: Database, notice: str = "", edit: str = ""
 ) -> Response:
-    return await _page(request, context, db, principal, notice=NOTICES.get(notice))
+    """The page. ``?edit=`` names one of the member's notes to show **Edit**'s form for (#380);
+    anything else, such as someone else's note, shows the page as it is."""
+    fact_id = parse_id(edit)
+    note = NoteForm(fact_id) if fact_id is not None else None
+    return await _page(request, context, db, principal, notice=NOTICES.get(notice), note=note)
 
 
 async def _cards(
@@ -385,7 +403,71 @@ async def _record_card(
     return await render(request, "_assistant_record.html", page, status_code=status_code)
 
 
-# Memory (#367) ----------------------------------------------------------------------------------
+# Memory (#367, #380) ----------------------------------------------------------------------------
+
+
+MAX_FACTS_FORM = 100
+"""The most checked notes **Remove selected** reads: a member has at most 20."""
+
+
+@dataclass(frozen=True, slots=True)
+class NoteForm:
+    """**Edit**'s form for one note, in place of its row (#380): empty values show the note as
+    stored; a refused save shows what the member sent, with why."""
+
+    fact_id: int
+    text: str | None = None
+    kind: str | None = None
+    keep: str = ""
+    error: str | None = None
+
+
+@router.post("/memory/{fact_id}/edit")
+async def edit_fact(
+    request: Request,
+    principal: CSRFChecked,
+    context: Context,
+    db: Database,
+    fact_id: RowId,
+    text: Annotated[str, Form(max_length=MAX_NOTE_FORM_CHARS)] = "",
+    kind: Annotated[str, Form(max_length=40)] = "",
+    keep: Annotated[str, Form(max_length=10)] = "",
+) -> Response:
+    """**Save** an edit of one of the member's own notes. A refused edit shows the form again,
+    filled in, with why; someone else's note, or one that's gone, is a 404 and changes nothing."""
+    assistant = await _require(request, db, principal)
+    try:
+        await memory.edit_my_fact(
+            db,
+            assistant.config,
+            principal.member,
+            fact_id,
+            kind=kind,
+            text=text,
+            keep_days=parse_id(keep),
+            now=context.clock(),
+        )
+    except memory.EditRefused as exc:
+        note = NoteForm(fact_id, text=text, kind=kind, keep=keep, error=str(exc))
+        return await _page(request, context, db, principal, note=note, status_code=400)
+    return local_redirect(f"/assistant?notice=edited#fact-{fact_id}")
+
+
+@router.post("/memory/remove")
+async def remove_facts(
+    request: Request,
+    principal: CSRFChecked,
+    db: Database,
+    fact_id: Annotated[list[str] | None, Form()] = None,
+) -> Response:
+    """**Remove selected**: the member's own notes among those checked. Anyone else's changes
+    nothing."""
+    assistant = await _require(request, db, principal)
+    chosen = [i for v in (fact_id or [])[:MAX_FACTS_FORM] if (i := parse_id(v)) is not None]
+    if not chosen:
+        return local_redirect("/assistant?notice=none_selected#memory")
+    await memory.remove_my_facts(db, assistant.config, principal.member, chosen)
+    return local_redirect("/assistant?notice=forgot_many#memory")
 
 
 @router.post("/memory/{fact_id}/remove")

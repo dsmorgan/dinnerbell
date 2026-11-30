@@ -25,6 +25,8 @@ The assistant forgets everything when **Conversation hours** delete a conversati
 
 **Switches and controls.** **Memory** on Admin > Assistant, off by default, and its own **Rollup model**, Claude Haiku 5.5 by default, are audited. Rollup calls count toward the cap. Each member sees their own facts on the Assistant page with **Remove**. An admin's **Clear memory**, for one member or all, is audited. Turning Memory off stops passes and sending facts; stored facts stay until deleted. Deactivation, `reset-history`, and `scrub-test` delete facts.
 
+Amended 2026-11-29 ([#380](https://github.com/dsmorgan/dinnerbell/issues/380)): members also edit their own facts, through the same text checks, without the quote; an edited fact is marked as theirs, so a rollup never rewords it or drops it past 20, and removes it only on their word.
+
 **Memory never feeds filters, vetoes, or ranking** (ADR 0005), only what the assistant says.
 
 ## What this newly exposes
@@ -58,4 +60,4 @@ The gap that remains: an instruction in plain taste words, in the member's own m
 - One migration, a facts table; stored member messages record when they were written, whether they wait, and failed tries.
 - The cap's smallest-message floors count the memory block while Memory is on.
 - About $0.30 to $0.50 a month for four members and 40 messages; a failing pass costs at most 3 calls.
-- Member editing of facts is #380.
+- Member editing of facts came in #380, with a column marking an edited fact as the member's.

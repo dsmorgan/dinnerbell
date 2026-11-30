@@ -22,6 +22,7 @@ def _fact(row: AssistantMemoryFactRow) -> Fact:
         written_at=row.written_at,
         expires_at=row.expires_at,
         source_key=row.source_key,
+        by_member=row.by_member,
     )
 
 
@@ -90,6 +91,31 @@ class MemoryRepository:
             .values(kind=kind, text=text[:160], source_key=source_key[:80], written_at=now, expires_at=expires_at)
             .execution_options(synchronize_session=False)
         )
+
+    async def edit(
+        self,
+        household_id: int,
+        member_id: int,
+        fact_id: int,
+        *,
+        kind: str,
+        text: str,
+        now: datetime,
+        expires_at: datetime | None,
+    ) -> bool:
+        """The member's own edit of their fact ``fact_id`` (#380): only ``member_id``'s, marked as
+        theirs (``by_member``) and written ``now``. Returns whether it changed one."""
+        result = await self._session.execute(
+            update(AssistantMemoryFactRow)
+            .where(
+                AssistantMemoryFactRow.household_id == household_id,
+                AssistantMemoryFactRow.member_id == member_id,
+                AssistantMemoryFactRow.id == fact_id,
+            )
+            .values(kind=kind, text=text[:160], written_at=now, expires_at=expires_at, by_member=True)
+            .execution_options(synchronize_session=False)
+        )
+        return int(getattr(result, "rowcount", 0) or 0) > 0
 
     async def delete(self, household_id: int, fact_ids: Collection[int], *, member_id: int | None = None) -> int:
         """Delete the facts ``fact_ids``, only ``member_id``'s when given. Returns how many."""

@@ -44,14 +44,20 @@ from dinnerbell.db.memory import MemoryRepository
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain.assistant import Conversation, Turn, assistant_settings
 from dinnerbell.domain.assistant_memory import (
+    KEEP_FOR_DAYS,
+    KINDS,
+    MAX_FACT_CHARS,
     ROLLUP_PROMPT,
     ROLLUP_SCHEMA,
     STARTED_OVER,
     Change,
     Fact,
     check_changes,
+    clean,
     due,
+    edited_expiry,
     expiry,
+    fact_problem,
     failed,
     pass_input,
     plan,
@@ -205,7 +211,9 @@ async def _done(
             if fresh is None or not fresh.is_member:
                 return False
             current = await memory.facts(household_id, now, member.id)
-            if [(f.id, f.kind, f.text) for f in current] != [(f.id, f.kind, f.text) for f in facts]:
+            if [(f.id, f.kind, f.text, f.by_member) for f in current] != [
+                (f.id, f.kind, f.text, f.by_member) for f in facts
+            ]:
                 log.info("assistant memory changed during a rollup; it waits", extra={"member_id": member.id})
                 return False
             applied = plan(current, changes, now)
@@ -364,11 +372,83 @@ async def my_memory(db: AsyncSession, config: AssistantConfig, member: Member, n
 async def remove_my_fact(db: AsyncSession, config: AssistantConfig, member: Member, fact_id: int) -> bool:
     """**Remove** one of ``member``'s own facts. Returns whether it removed one: a fact that's
     gone, or someone else's, is left alone. Not audited, as a member's own Preferences aren't."""
+    return await remove_my_facts(db, config, member, [fact_id]) > 0
+
+
+async def remove_my_facts(db: AsyncSession, config: AssistantConfig, member: Member, fact_ids: Sequence[int]) -> int:
+    """**Remove selected** (#380): delete those of ``fact_ids`` that are ``member``'s own, and
+    leave anyone else's alone. Returns how many it removed. Not audited, as **Remove** isn't."""
     if not await available(db, config, member):
         raise NotFound(NOT_HERE)
     async with write_transaction(db):
-        removed = await MemoryRepository(db).delete(member.household_id, [fact_id], member_id=member.id)
+        removed = await MemoryRepository(db).delete(member.household_id, set(fact_ids), member_id=member.id)
         await db.commit()
     if removed:
-        log.info("assistant memory fact removed by its member", extra={"member_id": member.id})
-    return removed > 0
+        log.info("assistant memory facts removed by their member", extra={"member_id": member.id, "count": removed})
+    return removed
+
+
+class EditRefused(Exception):
+    """A member's edit of a fact that its checks refuse. The message is safe to show."""
+
+
+EDIT_REFUSALS = {
+    "empty": "Write the note first.",
+    "too long": f"Keep the note to {MAX_FACT_CHARS} characters.",
+    "hidden character": "Take out the hidden characters, such as zero-width spaces.",
+    "stray mark": "Take out the stray accent marks.",
+    "lookalike script": "Write each word in one alphabet, without lookalike letters.",
+    "mixed scripts": "Write each word in one alphabet, without lookalike letters.",
+    "member label": 'Leave out the word "member": a note is about you.',
+    "link": "Leave out links and email addresses.",
+    "markup": "Leave out markup characters, such as * _ # [ ] < > | or ~.",
+    "instruction": 'Write about your own tastes, not an instruction: leave out words such as "everyone" or "vote".',
+    "about others": 'Write only about yourself: leave out words such as "my wife" or "the kids".',
+}
+"""What a refused edit says, by ``fact_problem``'s reason."""
+
+
+async def edit_my_fact(
+    db: AsyncSession,
+    config: AssistantConfig,
+    member: Member,
+    fact_id: int,
+    *,
+    kind: str,
+    text: str,
+    keep_days: int | None,
+    now: datetime,
+) -> None:
+    """**Edit** one of ``member``'s own facts (#380): its text, its kind, and, for an
+    experience, how long it's kept (``edited_expiry``). The text goes through the checks a
+    rollup's fact does (``fact_problem``: length, hidden and lookalike characters, markup, a
+    member label, a link, instruction words, and words about others), but not the quote,
+    ``grounded``, and script checks, which tie a rollup's fact to the message it cites: here
+    the member is the author, so the edit is their own words. The fact keeps its place under
+    ``MAX_FACTS``, since an edit adds nothing, and is marked as theirs (``Fact.by_member``).
+    Raises ``EditRefused`` with what to fix, and NotFound for a fact that's gone or someone
+    else's, changing nothing. Works with Memory off, as **Remove** does. Not audited, as
+    **Remove** isn't."""
+    if not await available(db, config, member):
+        raise NotFound(NOT_HERE)
+    cleaned = clean(text)
+    if kind not in KINDS:
+        raise EditRefused("Choose what kind of note it is.")
+    if keep_days is not None and keep_days not in KEEP_FOR_DAYS:
+        raise EditRefused("Choose how long to keep the note.")
+    # A rollup's checks on the text, without the quote and grounded ones that tie its fact to a
+    # cited message: the member is the author here, so the edit is their own words.
+    problem = fact_problem(cleaned)
+    if problem is not None:
+        raise EditRefused(EDIT_REFUSALS.get(problem, "Dinnerbell can't keep that note."))
+    memory = MemoryRepository(db)
+    async with write_transaction(db):
+        fact = next((f for f in await memory.facts(member.household_id, now, member.id) if f.id == fact_id), None)
+        if fact is None:
+            raise NotFound("That note is gone.")
+        expires_at = edited_expiry(fact, kind, keep_days, now)
+        await memory.edit(
+            member.household_id, member.id, fact_id, kind=kind, text=cleaned, now=now, expires_at=expires_at
+        )
+        await db.commit()
+    log.info("assistant memory fact edited by its member", extra={"member_id": member.id})
