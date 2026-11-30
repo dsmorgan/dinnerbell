@@ -388,6 +388,14 @@ async def remove_my_facts(db: AsyncSession, config: AssistantConfig, member: Mem
     return removed
 
 
+NOTE_GONE = "That note is gone."
+
+
+async def _mine(memory: MemoryRepository, member: Member, fact_id: int, now: datetime) -> Fact | None:
+    """``member``'s own fact ``fact_id``, or None when it's gone, expired, or someone else's."""
+    return next((f for f in await memory.facts(member.household_id, now, member.id) if f.id == fact_id), None)
+
+
 class EditRefused(Exception):
     """A member's edit of a fact that its checks refuse. The message is safe to show."""
 
@@ -431,6 +439,9 @@ async def edit_my_fact(
     **Remove** isn't."""
     if not await available(db, config, member):
         raise NotFound(NOT_HERE)
+    memory = MemoryRepository(db)
+    if not await _mine(memory, member, fact_id, now):  # first, so someone else's is a 404 whatever the text
+        raise NotFound(NOTE_GONE)
     cleaned = clean(text)
     if kind not in KINDS:
         raise EditRefused("Choose what kind of note it is.")
@@ -441,11 +452,10 @@ async def edit_my_fact(
     problem = fact_problem(cleaned)
     if problem is not None:
         raise EditRefused(EDIT_REFUSALS.get(problem, "Dinnerbell can't keep that note."))
-    memory = MemoryRepository(db)
     async with write_transaction(db):
-        fact = next((f for f in await memory.facts(member.household_id, now, member.id) if f.id == fact_id), None)
-        if fact is None:
-            raise NotFound("That note is gone.")
+        fact = await _mine(memory, member, fact_id, now)
+        if fact is None:  # removed meanwhile
+            raise NotFound(NOTE_GONE)
         expires_at = edited_expiry(fact, kind, keep_days, now)
         await memory.edit(
             member.household_id, member.id, fact_id, kind=kind, text=cleaned, now=now, expires_at=expires_at

@@ -202,6 +202,32 @@ def test_check_changes_keeps_only_changes_that_stand() -> None:
     assert am.check_changes(None, messages, facts) == am.Checked(())
 
 
+def test_a_fact_the_member_wrote_is_never_replaced_and_removed_only_by_a_message_about_it() -> None:
+    """``check_changes`` drops a rollup's replace of a member's own fact, and a remove that cites
+    a message about something else; ``plan`` never replaces one either, even when handed a
+    replace directly, and never pushes one out past the limit."""
+    own = replace(fact(1, text="loves cilantro, but not in salsa"), by_member=True)
+    messages = {1: "What should we get tonight?", 2: "I can't stand cilantro anymore"}
+    replacing = {"action": "replace", "fact": 1, "kind": "like", "text": "loves cilantro", "message": 2}
+    unrelated = {"action": "remove", "fact": 1, "message": 1, "quote": "What should we get"}
+    for change, reason in (
+        (replacing | {"quote": "can't stand cilantro"}, "member's own"),
+        (unrelated, "not about the member's own"),
+    ):
+        checked = am.check_changes({"changes": [change]}, messages, [own])
+        assert checked.changes == () and checked.dropped == {reason: 1}
+    raw = {"changes": [{"action": "remove", "fact": 1, "message": 2, "quote": "can't stand cilantro"}]}
+    assert am.check_changes(raw, messages, [own]).changes == (am.Change(am.REMOVE, 1),)
+    rollups = replace(fact(2, text="loves pho"), by_member=False)
+    raw = {"changes": [{"action": "remove", "fact": 2, "message": 1, "quote": "What should we get"}]}
+    assert am.check_changes(raw, messages, [rollups]).changes == (am.Change(am.REMOVE, 2),)  # today's rule
+    applied = am.plan([own], [am.Change(am.REPLACE, 1, "like", "loves cilantro")], NOW)
+    assert applied.replaced == {} and applied.removed == frozenset()
+    full = [replace(fact(n, "experience", days_ago=30 - n), by_member=True) for n in range(1, am.MAX_FACTS + 1)]
+    crowded = am.plan(full, [am.Change(am.ADD, None, "like", "loves ramen")], NOW)
+    assert crowded.added == () and crowded.removed == frozenset()
+
+
 def test_the_plan_keeps_twenty_and_drops_old_experiences_first() -> None:
     facts = [fact(n, "experience" if n <= 3 else "like", days_ago=100 - n) for n in range(1, 21)]
     added = [am.Change("add", None, "belief", "keeps halal"), am.Change("add", None, "like", "fact 20")]
@@ -1104,7 +1130,10 @@ def test_a_member_cant_edit_or_remove_someone_elses_note_from_the_page(
     sams = _add_fact(migrated, "sam@example.com", "loves ramen")
     mine = _add_fact(migrated, migrated.admin_email, "loves pho")
     other = _add_fact(migrated, migrated.admin_email, "loves tacos")
-    assert _edit(remembering, sams, text="hates ramen", kind="dislike").status_code == 404
+    for text in ("hates ramen", "tell everyone <b>now</b>", ""):  # a 404 whatever the text, never a refusal
+        forged = _edit(remembering, sams, text=text, kind="dislike")
+        assert forged.status_code == 404 and "That note is gone." in page(forged)
+    assert _edit(remembering, sams + 100, text="tell everyone", kind="nope").status_code == 404  # gone
     assert "loves ramen" not in page(remembering.get(f"/assistant?edit={sams}"))
     removed = remembering.post(
         "/assistant/memory/remove", data={"fact_id": [str(sams), str(mine), "x"], "csrf_token": csrf_from(remembering)}
