@@ -203,8 +203,16 @@ async def purge_sessions(ctx: JobContext) -> None:
 async def purge_conversations(ctx: JobContext) -> None:
     """Delete assistant conversations past Admin's Conversation hours, and drafts that expired
     (ADR 0009), and memory facts that expired (#367). Runs whether or not the assistant is on, so
-    turning it off never keeps any longer. First, with Memory on, it rolls up the conversations
-    that are due, a last try for those it deletes next. A failure in one never stops the others."""
+    turning it off never keeps any longer. First, it settles reservations a stopped process left
+    (#391), so they stop holding the cap; then, with Memory on, it rolls up the conversations that
+    are due, a last try for those it deletes next. A failure in one never stops the others."""
+    try:
+        stale = await retention.settle_stale_reservations(ctx.sessionmaker, ctx.clock())
+    except Exception:
+        log.exception("assistant stale reservation settle failed")
+    else:
+        if stale:
+            log.warning("stale assistant reservations settled", extra={"count": stale})
     try:
         changed = await memory.roll_up_due(ctx.sessionmaker, ctx.assistant)
     except Exception:

@@ -32,8 +32,9 @@ def save(client: TestClient, data: dict[str, str]) -> Any:
     return client.post("/admin/assistant", data=data | {"csrf_token": csrf_from(client)})
 
 
-def spend(settings: Settings, clock: FakeClock, micros: int) -> None:
-    """Add ``micros`` to this month's spending, as one settled row."""
+def spend(settings: Settings, clock: FakeClock, micros: int, *, state: str = "settled") -> None:
+    """Add ``micros`` to this month's spending, as one settled row, or with ``state="reserved"``,
+    as a call still running."""
     [household] = rows(settings, HouseholdRow)
     now = clock()
     engine = create_engine(settings.sync_database_url)
@@ -50,7 +51,7 @@ def spend(settings: Settings, clock: FakeClock, micros: int) -> None:
                     cache_read_tokens=0,
                     cache_write_tokens=0,
                     cost_micros=micros,
-                    state="settled",
+                    state=state,
                     created_at=now,
                     updated_at=now,
                 )
@@ -222,15 +223,20 @@ def test_the_assistant_is_paused_once_spending_reaches_the_cap() -> None:
 def test_usage_shows_what_was_used_and_says_when_its_paused(
     client: TestClient, provider: FakeProvider, migrated: Settings, clock: FakeClock
 ) -> None:
-    """#391, the owner's case: "$2.65 of $3.00 used", with no alert while there's room. Spending
-    shows rounded down, so it reads as the whole cap only once it's reached, when the page says
-    it's paused until the first of next month in the household's time zone."""
+    """#391, the owner's case: "$2.65 of $3.00 used", with no alert while there's room. Settled
+    spending shows rounded down, the total and each member's alike, so it reads as the whole cap
+    only once it's reached, when the page says it's paused until the first of next month in the
+    household's time zone. A running call's reservation shows in neither."""
     sign_in(client, provider)
     assert save(client, FORM | {"cap_dollars": "3"}).status_code == 303
     spend(migrated, clock, 2_650_000)
     shown = " ".join(page(client.get("/admin/assistant")).split())
     assert "$2.65 of $3.00 used." in shown and 'id="paused"' not in shown and 'class="alert error"' not in shown
     spend(migrated, clock, 349_999)
+    shown = " ".join(page(client.get("/admin/assistant")).split())
+    assert "$2.99 of $3.00 used." in shown and 'id="paused"' not in shown
+    assert "<dt>A former member</dt><dd>$2.99</dd>" in shown  # each member's row rounds down too
+    spend(migrated, clock, 370_000, state="reserved")  # a call running now isn't used yet, or a pause
     shown = " ".join(page(client.get("/admin/assistant")).split())
     assert "$2.99 of $3.00 used." in shown and 'id="paused"' not in shown
     spend(migrated, clock, 1)

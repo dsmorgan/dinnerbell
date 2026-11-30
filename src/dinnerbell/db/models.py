@@ -793,10 +793,10 @@ class SlackBadgeCompositeRow(Base):
 class AssistantUsageRow(Base):
     """One model call the assistant made (ADR 0009, spec 6.14 **Cost cap**). Before the call,
     the row is ``reserved`` at the most the call can cost; after it, ``settled`` at what it
-    cost, with the tokens the API reported. Both count toward the month's cap, so spending never
-    passes it. ``month`` is the calendar month in the household's time zone, such as
-    ``2026-11``. A member who is deleted leaves their rows, with no member, so the month's total
-    stays right."""
+    cost, with the tokens the API reported. A call starts only while both together are below the
+    month's cap, so spending passes it by at most one call's reservation (#391). ``month`` is the
+    calendar month in the household's time zone, such as ``2026-11``. A member who is deleted
+    leaves their rows, with no member, so the month's total stays right."""
 
     __tablename__ = "assistant_usage"
     __table_args__ = (

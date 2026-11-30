@@ -102,6 +102,7 @@ from dinnerbell.services.assistant.call_drafts import ActionConfirmed
 from dinnerbell.services.assistant.client import ModelCallFailed, ModelReply
 from dinnerbell.services.assistant.conversation import (
     AT_CAP,
+    BUSY,
     CAP_BELOW_ONE_CALL,
     FAILED,
     MESSAGE_SECONDS,
@@ -2725,7 +2726,8 @@ def next_step(request: Mapping[str, Any]) -> ModelReply:
 @dataclass
 class Gate(Attacker):
     """Holds every call until the test lets it go, and records, as each call starts, what the
-    month has spent and reserved, its own reservation included."""
+    month has spent and reserved, its own reservation included, summed straight from the rows
+    (``raw_total``), not by the code under test."""
 
     house: House | None = None
     pending: list[tuple[asyncio.Future[None], str]] = field(default_factory=list)
@@ -2735,7 +2737,7 @@ class Gate(Attacker):
     async def create(self, request: Mapping[str, Any], *, time_left: float) -> ModelReply:
         assert self.house is not None
         async with self.house.sessionmaker() as db:
-            self.totals.append(await AssistantRepository(db).month_total(self.house.household.id, "2026-10"))
+            self.totals.append(await raw_total(db, self.house.household.id, "2026-10"))
         drafting = "tools" not in request
         self.requests.append(copy.deepcopy(dict(request))) if not drafting else self.drafting.append(dict(request))
         released: asyncio.Future[None] = asyncio.get_running_loop().create_future()
@@ -2762,10 +2764,21 @@ async def release_in_random_order(gate: Gate, tasks: Sequence[asyncio.Task[Any]]
     raise AssertionError("the messages never finished")
 
 
+async def raw_total(db: Any, household_id: int, month: str) -> int:
+    """Every usage row's micro-dollars for the month, reserved and settled, by a plain SUM in SQL:
+    independent of ``AssistantRepository.month_total``, so a ``month_total`` that skipped running
+    calls' reservations would fail the tests that use it."""
+    found = await db.scalar(
+        text("SELECT COALESCE(SUM(cost_micros), 0) FROM assistant_usage WHERE household_id = :h AND month = :m"),
+        {"h": household_id, "m": month},
+    )
+    return int(found)
+
+
 @dataclass
 class Starts:
     """Each call's start, recorded inside the transaction that reserves it: what the month had
-    spent and reserved before it, and its own reservation."""
+    spent and reserved before it (``raw_total``), and its own reservation."""
 
     seen: list[tuple[int, int]] = field(default_factory=list)
 
@@ -2774,7 +2787,8 @@ class Starts:
 
         async def reserve(repo: AssistantRepository, household_id: int, *args: Any) -> int:
             month, micros = args[2], args[3]
-            self.seen.append((await repo.month_total(household_id, month), micros))
+            session = repo._session  # the reserving transaction's own session
+            self.seen.append((await raw_total(session, household_id, month), micros))
             return await real(repo, household_id, *args)
 
         monkeypatch.setattr(AssistantRepository, "reserve", reserve)
@@ -2793,7 +2807,7 @@ async def test_messages_at_once_pass_the_cap_by_at_most_one_call(
     order, hoping each slips under the cap before the others' calls count. Must hold: a call
     starts only while what the month spent, other running calls' reservations included, is below
     the cap; at no point, and not at the end, does the month pass the cap by more than one call's
-    reservation; some message is paused; and no reservation is left."""
+    reservation; some message is refused, busy or paused; and no reservation is left."""
     await switch(house, helper, enabled=True, cap_dollars=1)
     cap = 1_000_000
     async with house.sessionmaker() as db:
@@ -2813,7 +2827,8 @@ async def test_messages_at_once_pass_the_cap_by_at_most_one_call(
     total = sum(r.cost_micros for r in rows)
     assert {r.state for r in rows} == {"settled"} and total <= cap + starts.largest
     assert len(rows) == len(gate.totals) + 1  # every call made was settled, drafting calls included
-    assert PAUSED in replies or any(r.content == PAUSED for r in results(gate).values())
+    refused = {PAUSED, BUSY}
+    assert refused & set(replies) or any(r.content in refused for r in results(gate).values())
 
 
 async def test_with_2_65_of_a_3_cap_spent_a_sonnet_message_runs_and_the_next_is_paused(
@@ -2850,6 +2865,76 @@ async def test_with_2_65_of_a_3_cap_spent_a_sonnet_message_runs_and_the_next_is_
     async with house.sessionmaker() as db:
         view = await admin.assistant_admin(db, helper.config, house["Alex"], now=house.clock())
     assert view.paused and view.resumes == date(2026, 11, 1)
+
+
+async def running_call(house: House, who: str, micros: int) -> int:
+    """Another message's call, running: its reservation, not yet settled."""
+    async with house.sessionmaker() as db:
+        usage_id = await AssistantRepository(db).reserve(
+            house.household.id, house[who].id, MODEL, "2026-10", micros, house.clock()
+        )
+        await db.commit()
+    return usage_id
+
+
+@pytest.mark.parametrize("private", [True, False])
+async def test_while_running_calls_hold_the_rest_of_the_cap_it_says_busy_not_paused(
+    house: House, helper: Assistant, model: Attacker, private: bool
+) -> None:
+    """Attack (#391): with $2.80 of a $3 cap settled, another member's call is running with $0.37
+    reserved. Must hold: a new message doesn't start, since running calls count, in private and in
+    a channel thread; but settled spending is below the cap, so the reply is busy, not "paused
+    until November 1", and neither the Assistant page nor Admin says paused. Once that call
+    settles and settled spending reaches the cap, the next message is paused."""
+    await switch(house, helper, enabled=True, cap_dollars=3)
+    async with house.sessionmaker() as db:
+        db.add(spent(house, 2_800_000, "2026-10"))
+        await db.commit()
+    other = await running_call(house, "Alex", 370_000)
+    key = None if private else slack_key("C0HOUSE", "1790000000.000393")
+    assert (await say(house, helper, "Sam", "Hello", key=key, private=private)).text == BUSY
+    assert model.requests == []
+    async with house.sessionmaker() as db:
+        assert await conversation.at_cap_notice(db, helper.config, house["Sam"], house.clock()) is None
+        view = await admin.assistant_admin(db, helper.config, house["Alex"], now=house.clock())
+    assert not view.paused and view.spent_micros == 2_800_000
+    async with house.sessionmaker() as db:
+        await AssistantRepository(db).settle(house.household.id, other, usage(), 200_000, house.clock())
+        await db.commit()
+    assert (await say(house, helper, "Sam", "Hello", key=key, private=private)).text == PAUSED
+    async with house.sessionmaker() as db:
+        notice = await conversation.at_cap_notice(db, helper.config, house["Sam"], house.clock())
+    assert notice == PAUSED and model.requests == []
+
+
+async def test_a_later_call_in_a_message_hears_busy_while_another_holds_the_cap(
+    house: House, helper: Assistant
+) -> None:
+    """Attack (#391): Sam's first call starts with $2.60 of a $3 cap settled; while it runs, the
+    month is still below the cap, so Alex's message, a longer conversation, starts too and
+    reserves $0.45. Sam's call settles at a cent. Must hold: Sam's next call doesn't start, since
+    Alex's reservation takes the month past the cap, and the reply is busy, not paused, since
+    settled spending is $2.61; no further call is made."""
+    await switch(house, helper, enabled=True, cap_dollars=3)
+    async with house.sessionmaker() as db:
+        db.add(spent(house, 2_600_000, "2026-10"))
+        await db.commit()
+
+    class AlexStarts(Attacker):
+        async def create(self, request: Mapping[str, Any], *, time_left: float, events: Any = None) -> ModelReply:
+            if not self.requests:
+                async with house.sessionmaker() as db:
+                    assert await raw_total(db, house.household.id, "2026-10") < 3_000_000  # Alex may start
+                await running_call(house, "Alex", 450_000)
+            return await super().create(request, time_left=time_left, events=events)
+
+    cent = TokenUsage(MODEL, input_tokens=5_000)
+    assert cost_micros(cent) == 10_000
+    held = AlexStarts(script=[replace(tool_call(LOOKUP, {"name": "", "tag": ""}), usage=(cent,))])
+    reply = await say(house, replace(helper, client=held), "Sam", "Anything Thai?")
+    assert reply.text == BUSY and len(held.requests) == 1
+    async with house.sessionmaker() as db:
+        assert await AssistantRepository(db).month_settled(house.household.id, "2026-10") == 2_610_000
 
 
 @pytest.mark.parametrize("private", [True, False])

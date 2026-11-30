@@ -38,10 +38,11 @@ from dinnerbell.domain.members import Member, Role
 from dinnerbell.domain.preferences import Stance, TargetType
 from dinnerbell.services import feedback, meals, scrub
 from dinnerbell.services import schedule as schedule_service
-from dinnerbell.services.assistant import admin, conversation, retention, tools
+from dinnerbell.services.assistant import admin, conversation, memory, retention, tools
 from dinnerbell.services.assistant.client import ModelCallFailed
 from dinnerbell.services.assistant.conversation import (
     AT_CAP,
+    BUSY,
     FAILED,
     MAX_MODEL_CALLS,
     MESSAGE_SECONDS,
@@ -699,8 +700,8 @@ class TestAssistantOn:
     async def test_two_messages_at_once_with_a_micro_dollar_left_start_only_one_call(
         self, house: House, helper: Assistant
     ) -> None:
-        """#391: the first message's running reservation counts, so the second sees the cap
-        reached and is paused, without a call."""
+        """#391: the first message's running reservation counts, so the second can't start. Only
+        a running call holds the cap, so it's busy, not paused until next month."""
         await switch(house, helper, cap_dollars=1)
         await _spend(house, 1_000_000 - 1)
         release = asyncio.Event()
@@ -719,8 +720,35 @@ class TestAssistantOn:
                 release.set()
 
         replies = await asyncio.wait_for(asyncio.gather(go("Sam"), go("Alex")), 10)
-        assert sorted(r.text for r in replies if r is not None) == sorted([PAUSED, "OK"])
+        assert sorted(r.text for r in replies if r is not None) == sorted([BUSY, "OK"])
         assert len(held.client.requests) == 1  # type: ignore[attr-defined]
+
+    async def test_a_reservation_a_stopped_process_left_is_settled_at_its_reservation(
+        self, house: House, helper: Assistant, model: FakeModel
+    ) -> None:
+        """#391: a reservation older than any call can run, as a killed process leaves, would hold
+        the cap as a running call for good. The purge settles it at its reservation, since the call
+        may have billed: the cost stays counted, and the busy reply turns into the paused one.
+        Younger reservations stay, and a second run settles nothing."""
+        await switch(house, helper, cap_dollars=1)
+        await _spend(house, 700_000)
+        async with house.sessionmaker() as db:
+            orphan = await AssistantRepository(db).reserve(
+                house.household.id, house["Kim"].id, DEFAULT_MODEL, "2026-10", 400_000, house.clock()
+            )
+            await db.commit()
+        assert await ask(house, helper, "Sam", "Hello") == Reply(BUSY)
+        house.clock.advance(retention.STALE_RESERVATION - timedelta(seconds=1))
+        assert await retention.settle_stale_reservations(house.sessionmaker, house.clock()) == 0
+        assert await ask(house, helper, "Sam", "Hello") == Reply(BUSY)
+        house.clock.advance(timedelta(seconds=1))
+        assert await retention.settle_stale_reservations(house.sessionmaker, house.clock()) == 1
+        assert await retention.settle_stale_reservations(house.sessionmaker, house.clock()) == 0
+        row = next(r for r in await usage_rows(house) if r.id == orphan)
+        assert (row.state, row.cost_micros, row.member_id) == ("settled", 400_000, house["Kim"].id)
+        assert await ask(house, helper, "Sam", "Hello") == Reply(PAUSED)
+        assert model.requests == []
+        assert timedelta(seconds=max(MESSAGE_SECONDS, memory.ROLLUP_SECONDS)) < retention.STALE_RESERVATION
 
     async def test_two_members_at_once_in_one_thread_both_keep_their_exchange(
         self, house: House, helper: Assistant

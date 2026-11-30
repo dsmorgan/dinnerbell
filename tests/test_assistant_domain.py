@@ -33,8 +33,10 @@ from dinnerbell.domain.assistant import (
     check_key,
     cost_micros,
     costlier,
+    day_text,
     dollars,
     fallback_prices,
+    first_of_next_month,
     format_dollars,
     label_across,
     long_day,
@@ -226,6 +228,20 @@ def test_the_month_is_the_households() -> None:
     assert month_key(late, CHICAGO) == "2026-10"
     assert month_key(late + timedelta(hours=1), CHICAGO) == "2026-11"
     assert month_key(late, UTC) == "2026-11"
+
+
+def test_a_paused_assistant_starts_again_on_the_first_of_next_month_in_the_households_zone() -> None:
+    """#391: the paused reply's day, across the year and in a zone already in the next month."""
+    new_year = datetime(2027, 1, 1, 5, 59, tzinfo=UTC)  # 11:59 PM on December 31 in Chicago
+    assert first_of_next_month(new_year, CHICAGO) == date(2027, 1, 1)
+    assert day_text(first_of_next_month(new_year, CHICAGO)) == "January 1"
+    assert first_of_next_month(new_year + timedelta(minutes=1), CHICAGO) == date(2027, 2, 1)
+    auckland = ZoneInfo("Pacific/Auckland")
+    late = datetime(2026, 12, 31, 11, 30, tzinfo=UTC)  # still December 31 in UTC, January 1 in Auckland
+    assert first_of_next_month(late, UTC) == date(2027, 1, 1)
+    assert first_of_next_month(late, auckland) == date(2027, 2, 1)
+    assert day_text(first_of_next_month(late, auckland)) == "February 1"
+    assert day_text(date(2026, 12, 1)) == "December 1"
 
 
 # Pseudonyms ------------------------------------------------------------------------------------

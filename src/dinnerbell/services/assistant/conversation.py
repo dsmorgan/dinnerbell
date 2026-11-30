@@ -56,9 +56,9 @@ from dinnerbell.domain.assistant import (
     attempts_covered,
     check_key,
     day_text,
+    first_of_next_month,
     known_model,
     month_key,
-    next_month,
     only_to_member,
     recent_turns,
     reservation_micros,
@@ -97,8 +97,12 @@ MESSAGE_SECONDS = 100.0
 120 seconds the web page waits (``web.routes.assistant_page.SEND_TIMEOUT_MS``)."""
 
 AT_CAP = "The assistant is paused until {day}, or until an admin raises the cap."
-"""Once the month's spending, running calls' reservations included, reaches the cap (#391), with
-``{day}`` the first of next month in the household's time zone (``at_cap``)."""
+"""Once the month's settled spending reaches the cap (#391), with ``{day}`` the first of next
+month in the household's time zone (``at_cap``)."""
+BUSY = "The assistant is busy with other messages right now. Try again in a minute."
+"""When settled spending is below the cap, but running calls' reservations hold the rest of it
+(#391). It ends when they settle, within ``MESSAGE_SECONDS``: then either a call starts, or
+settled spending reached the cap and the reply is ``AT_CAP``."""
 CAP_BELOW_ONE_CALL = (
     "The assistant's monthly cap is too low for this model to answer a request this size, so waiting until next "
     "month won't help. Ask an admin to raise it on Admin > Assistant. Everything else in Dinnerbell works as usual."
@@ -174,7 +178,7 @@ class Reply:
 
 def at_cap(now: datetime, zone: ZoneInfo) -> str:
     """``AT_CAP`` with the day the assistant starts again: the first of next month in ``zone``."""
-    return AT_CAP.format(day=day_text(next_month(now, zone)))
+    return AT_CAP.format(day=day_text(first_of_next_month(now, zone)))
 
 
 class _Refused(Exception):
@@ -192,21 +196,35 @@ class NoRoom(Exception):
     """A call outside a message didn't start: the cap had no room for its whole reservation."""
 
 
-def _start(
-    member: Member, settings: AssistantSettings, spent: int, reserved: int, *, now: datetime, zone: ZoneInfo, fits: bool
-) -> None:
-    """Raise ``_Refused`` unless a call reserving ``reserved`` may start with the month at ``spent``
-    (#391). ``spent`` counts running calls' reservations, so only one call at a time can cross the
-    cap. A call starts while ``spent`` is below the cap: its own reservation needn't fit, unless
-    it's more than the whole cap (``CAP_BELOW_ONE_CALL``). With ``fits``, as for a memory rollup,
-    it starts only while ``spent`` plus ``reserved`` stays below the cap."""
-    if reserved > settings.cap_micros:
+async def _start(
+    repo: AssistantRepository,
+    member: Member,
+    settings: AssistantSettings,
+    reserved: int,
+    *,
+    now: datetime,
+    zone: ZoneInfo,
+    fits: bool,
+) -> str:
+    """Raise ``_Refused`` unless a call reserving ``reserved`` may start now (#391), in the caller's
+    write transaction, and return the month it counts toward. A call starts while the month's
+    spending, running calls' reservations included (``month_total``), is below the cap, so only
+    one call at a time can cross it. Its own reservation needn't fit, unless it's more than the
+    whole cap (``CAP_BELOW_ONE_CALL``). With ``fits``, as for a memory rollup, it starts only while
+    that spending plus ``reserved`` stays below the cap. Refused, the reply is ``AT_CAP`` once
+    settled spending has reached the cap, and ``BUSY`` while only running calls hold the rest."""
+    household_id, cap = member.household_id, settings.cap_micros
+    if reserved > cap:
         log.info("assistant cap below one call", extra={"member_id": member.id})
         raise _Refused(CAP_BELOW_ONE_CALL, no_room=True)
-    if spent + (reserved if fits else 0) >= settings.cap_micros:
-        if spent >= settings.cap_micros:
-            log.info("assistant at its monthly cap", extra={"member_id": member.id})
+    month = month_key(now, zone)
+    if await repo.month_total(household_id, month) + (reserved if fits else 0) < cap:
+        return month
+    if await repo.month_settled(household_id, month) >= cap:
+        log.info("assistant at its monthly cap", extra={"member_id": member.id})
         raise _Refused(at_cap(now, zone), no_room=True)
+    log.info("assistant busy: running calls hold the rest of the cap", extra={"member_id": member.id})
+    raise _Refused(BUSY, no_room=True)
 
 
 def _used_drafts(used: Sequence[Turn]) -> str:
@@ -394,9 +412,7 @@ async def _call(
         if not settings.enabled:
             raise _Refused(TURNED_OFF)
         now = assistant.clock()
-        month = month_key(now, zone)
-        spent = await repo.month_total(household_id, month)  # running calls' reservations included
-        _start(member, settings, spent, reserved, now=now, zone=zone, fits=fits)
+        month = await _start(repo, member, settings, reserved, now=now, zone=zone, fits=fits)
         usage_id = await repo.reserve(household_id, member.id, model, month, reserved, now)
         await db.commit()
 
@@ -496,9 +512,7 @@ async def _check_room(db: AsyncSession, assistant: Assistant, member: Member, zo
         if reserved > settings.cap_micros:
             log.info("assistant cap below a menu link's reservation", extra={"member_id": member.id})
             raise _Refused(CAP_TOO_LOW, no_room=True)
-        now = assistant.clock()
-        spent = await repo.month_total(household_id, month_key(now, zone))
-        _start(member, settings, spent, reserved, now=now, zone=zone, fits=False)
+        await _start(repo, member, settings, reserved, now=assistant.clock(), zone=zone, fits=False)
 
 
 @dataclass
@@ -784,8 +798,9 @@ async def converse(
     Returns None, storing and sending nothing, when the assistant doesn't answer this member
     (``available``) or the message is empty. Raises Forbidden for a private conversation that
     isn't the member's. Otherwise the reply is the model's answer with members' names put back,
-    or a short message from Dinnerbell: at the cap, paused until next month (``at_cap``); with a
-    cap below one call, that it's too low (``CAP_BELOW_ONE_CALL``); on a refusal,
+    or a short message from Dinnerbell: at the cap, paused until next month (``at_cap``); while
+    running calls hold the rest of it, busy (``BUSY``); with a cap below one call, that it's too
+    low (``CAP_BELOW_ONE_CALL``); on a refusal,
     a failure, or ``MESSAGE_SECONDS`` passing, a line saying so. The exchange is kept for
     Admin's Conversation hours, in pseudonym form, unless that's 0 or the model didn't answer.
 
@@ -885,8 +900,8 @@ async def _memory(
 async def at_cap_notice(db: AsyncSession, config: AssistantConfig, member: Member, now: datetime) -> str | None:
     """What the Assistant page says above the composer when no private message can be answered
     this month (#362): ``PAGE_CAP_TOO_LOW`` when the whole cap is below the smallest private
-    message's first call (``least_private_call_micros``), ``at_cap`` once the month's spending,
-    running calls' reservations included, reaches the cap (#391), and None otherwise. A refused
+    message's first call (``least_private_call_micros``), ``at_cap`` once the month's settled
+    spending reaches the cap (#391), and None otherwise, even while running calls hold the rest. A refused
     message isn't kept, so this is how a member who comes back learns why. No dollar amounts."""
     household = await HouseholdRepository(db).get(member.household_id)
     if household is None:  # pragma: no cover - members cascade with their household
@@ -899,5 +914,5 @@ async def at_cap_notice(db: AsyncSession, config: AssistantConfig, member: Membe
     if least > cap:
         return PAGE_CAP_TOO_LOW
     zone = ZoneInfo(household.timezone)
-    spent = await AssistantRepository(db).month_total(household.id, month_key(now, zone))
-    return at_cap(now, zone) if spent >= cap else None
+    settled = await AssistantRepository(db).month_settled(household.id, month_key(now, zone))
+    return at_cap(now, zone) if settled >= cap else None

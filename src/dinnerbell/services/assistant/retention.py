@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Deleting conversations once Admin's Conversation hours pass (spec 6.14, **History**) and
-drafts once they expire (**Drafts**), and forgetting both for ``scrub-test``."""
+drafts once they expire (**Drafts**), settling reservations a stopped process left (**Cost
+cap**), and forgetting conversations and drafts for ``scrub-test``."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -16,6 +17,32 @@ from dinnerbell.db.memory import MemoryRepository
 from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain.assistant import ENABLED_KEY, MEMORY_KEY, assistant_settings
 from dinnerbell.services.assistant.admin import delete_expired, expiry_cutoff
+from dinnerbell.services.assistant.conversation import MESSAGE_SECONDS
+from dinnerbell.services.assistant.memory import ROLLUP_SECONDS
+
+STALE_RESERVATION = timedelta(seconds=max(MESSAGE_SECONDS, ROLLUP_SECONDS)) + timedelta(minutes=5)
+"""How old a reservation must be before ``settle_stale_reservations`` settles it: longer than any
+call can run, a message's or a rollup's, plus a margin for waiting on the write lock to settle."""
+
+
+async def settle_stale_reservations(sessionmaker: async_sessionmaker[AsyncSession], now: datetime) -> int:
+    """Settle every household's reservations older than ``STALE_RESERVATION`` at their reservation
+    (#391). Only a process stopped mid-call, by a crash or a kill, leaves one: the call may have
+    billed, so its worst case stays spent, but it stops holding the cap as a running call, which
+    would keep the assistant busy. Idempotent. Returns how many."""
+    before = now - STALE_RESERVATION
+    async with sessionmaker() as db:
+        households = await HouseholdRepository(db).all()
+    settled = 0
+    for household in households:
+        async with sessionmaker() as db:
+            repo = AssistantRepository(db)
+            if not await repo.any_stale_reservations(household.id, before):
+                continue  # nothing to settle, so no write lock
+            async with write_transaction(db):
+                settled += await repo.settle_stale(household.id, before, now)
+                await db.commit()
+    return settled
 
 
 async def purge_idle_conversations(sessionmaker: async_sessionmaker[AsyncSession], now: datetime) -> int:
