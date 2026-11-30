@@ -191,7 +191,7 @@ async def _room(db: AsyncSession, assistant: Assistant, member: Member, zone: Zo
     )
     settings = assistant_settings(await household_settings(db, member.household_id))
     members = await MemberRepository(db).list(member.household_id)
-    least = least_private_call_micros(assistant.config.model, members, memory=True)
+    least = least_private_call_micros(settings.model, members, memory=True)
     spent = await AssistantRepository(db).month_total(member.household_id, month_key(assistant.clock(), zone))
     return spent + reserved + least <= settings.cap_micros
 

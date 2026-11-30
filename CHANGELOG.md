@@ -15,6 +15,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 ### Changed
 
 - **Dinnerbell deletes old notifications every night** (#340). The notification queue kept every Slack message and edit for the life of the install, about 20 MB a year, in every backup copy, and `/healthz`'s `outbox.failed` count never went down. Now, at 04:15 household time, after the backup, Dinnerbell deletes a call's sent and failed notifications 90 days after the call's last change once it ended (done, abandoned, or called off), and other notifications 90 days after they were sent or failed. It keeps the posts that made each call's channel messages, about 3 per run, for good, so they can still be edited, and a sent request to link a Slack account, so the admins aren't asked again. An assistant thread under a deleted direct message, such as an old reminder, no longer knows which call it's about. `outbox.failed` now falls as old failures go. The audit log stays for good. See [What Dinnerbell deletes](docs/backup-and-upgrade.md#what-dinnerbell-deletes).
+- **You choose the assistant's model on Admin > Assistant, and the page is shorter** (#389). **Model** sits next to **Rollup model**, with the same list, `claude-sonnet-5-5` by default; a change is audited with the other settings and applies from each member's next message, with no restart. Dinnerbell no longer reads `DINNERBELL_ASSISTANT_MODEL`. The page's help is down to a sentence or two per setting, and its summary of what goes to Anthropic links to the full list in [What Dinnerbell sends Anthropic](docs/configuration.md#what-dinnerbell-sends-anthropic). The cap alerts now say to choose a cheaper model there, instead of asking the operator. See [Choose the model](docs/configuration.md#choose-the-model).
 
 ### Fixed
 
@@ -28,6 +29,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - **The first night after the upgrade deletes the backlog** (#340): every notification already past 90 days, at 04:15 household time, in short batches, logged as `old notifications removed` with a count. The database file doesn't shrink, since SQLite reuses the space. The nightly and weekly backup copies, and any `pre-upgrade-*` or `pre-migrate-*` copy, still hold the deleted rows until they're pruned or you delete them.
 - Upgrading runs migration 0047, which adds the `assistant_memory_fact` table. Memory is off until an admin turns it on, so nothing changes until then; turning it on changes what the assistant sends Anthropic, as [What Dinnerbell sends Anthropic](docs/configuration.md#what-dinnerbell-sends-anthropic) lists. Messages kept before you turn it on are never rolled up.
+- **`DINNERBELL_ASSISTANT_MODEL` is no longer read** (#389). The first start after the upgrade keeps the model it named as the household's **Model** on **Admin** > **Assistant**, audited as `bootstrap.assistant_model_set`, so nothing changes. You can remove it from `.env`; until you do, each start logs a warning that Dinnerbell ignores it. No migration: the model is stored with the other assistant settings.
 
 ## [0.20.0] - 2026-11-27
 

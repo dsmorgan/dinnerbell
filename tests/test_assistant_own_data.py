@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import AsyncIterator, Iterator
-from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -848,23 +847,21 @@ async def test_a_cap_below_one_private_call_says_so_truthfully_and_spends_nothin
     """With Opus, one private message's worst case is more than a $1 cap. That isn't the month's
     cap reached: nothing was spent, and next month won't help, so the member hears to ask an
     admin to raise it, and nothing is reserved or sent."""
-    opus = replace(helper, config=replace(helper.config, model="claude-opus-5-5"))
     assert least_private_call_micros("claude-opus-5-5", await household_members(house)) > 1_000_000
+    opus = AssistantSettings(enabled=True, cap_dollars=1, model="claude-opus-5-5")
     async with house.sessionmaker() as db:
-        await admin.update_assistant(
-            db, CONFIGURED, house["Alex"], AssistantSettings(enabled=True, cap_dollars=1), now=house.clock()
-        )
+        await admin.update_assistant(db, CONFIGURED, house["Alex"], opus, now=house.clock())
     kim = house["Kim"]
     async with house.sessionmaker() as db:
-        reply = await converse(db, opus, kim, web_key(kim.id), private=True, text="Veto mushrooms")
+        reply = await converse(db, helper, kim, web_key(kim.id), private=True, text="Veto mushrooms")
         usage = list(await db.scalars(select(AssistantUsageRow)))
     assert reply is not None and reply.text == CAP_BELOW_ONE_CALL and reply.text != AT_CAP
     assert model.requests == [] and usage == []
     async with house.sessionmaker() as db:
         view = await admin.assistant_admin(db, CONFIGURED, house["Alex"], now=house.clock())
-    # The configured model's, with the household's roster.
-    assert view.least_call_micros == least_private_call_micros("claude-sonnet-5-5", await household_members(house))
-    assert not view.cap_below_one_call
+    # The household's model's, with the household's roster.
+    assert view.least_call_micros == least_private_call_micros("claude-opus-5-5", await household_members(house))
+    assert view.cap_below_one_call
 
 
 @pytest.mark.parametrize("kind", ["preference", "feedback", "away", "needs", "can_usually"])

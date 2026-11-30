@@ -376,11 +376,10 @@ def test_the_page_says_the_assistant_is_unavailable_only_once_no_message_fits(
     assert model.requests == [] and rows(migrated, AssistantConversationRow) == []
 
 
-@pytest.mark.parametrize("settings_overrides", [{"anthropic_api_key": KEY, "assistant_model": "claude-opus-5-5"}])
 def test_with_a_cap_below_one_message_the_page_says_next_month_wont_help(
     client: TestClient, provider: FakeProvider, model: FakeModel
 ) -> None:
-    furnish(client, provider, cap_dollars="1")
+    furnish(client, provider, cap_dollars="1", model="claude-opus-5-5")
     as_who(client, provider, "kim")
     shown = page(client.get("/assistant"))
     assert PAGE_CAP_TOO_LOW in shown and PAGE_AT_CAP not in shown

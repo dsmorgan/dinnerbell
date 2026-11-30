@@ -17,9 +17,12 @@ from sqlalchemy import select
 
 from dinnerbell.config import Settings
 from dinnerbell.db.assistant import AssistantRepository
-from dinnerbell.db.models import AssistantConversationRow, AssistantUsageRow
+from dinnerbell.db.meals import household_settings
+from dinnerbell.db.models import AssistantConversationRow, AssistantUsageRow, AuditRow
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.assistant import (
+    DEFAULT_MODEL,
+    MODEL_KEY,
     AssistantSettings,
     InvalidConversationKey,
     TokenUsage,
@@ -170,6 +173,21 @@ class TestAssistantOn:
             assert not await available(db, helper.config, replace(sam, active=False))
             assert not await available(db, helper.config, replace(sam, role=Role.GUEST, email=None))
 
+    async def test_the_households_model_answers_and_a_change_applies_from_the_next_message(
+        self, house: House, helper: Assistant, model: FakeModel
+    ) -> None:
+        """#389: each message reads the model from Admin's settings, so a change needs no restart.
+        The reservation is priced for the model the request names."""
+        await switch(house, helper)
+        model.script = [answer("Hi."), answer("Hi."), answer("Hi.")]
+        await ask(house, helper, "Sam", "Hello")
+        await switch(house, helper, model="claude-opus-5-5")
+        await ask(house, helper, "Sam", "Hello again")
+        await switch(house, helper, model="claude-haiku-5-5")
+        await ask(house, helper, "Sam", "And again", key=slack_key("C0HOUSE", "1730000000.000970"), private=False)
+        assert [r["model"] for r in model.requests] == [DEFAULT_MODEL, "claude-opus-5-5", "claude-haiku-5-5"]
+        assert DEFAULT_MODEL == "claude-sonnet-5-5"
+
     async def test_a_guest_or_a_former_member_gets_no_reply_and_nothing_is_kept(
         self, house: House, helper: Assistant, model: FakeModel
     ) -> None:
@@ -287,8 +305,8 @@ class TestAssistantOn:
         async with house.sessionmaker() as db:
             members = await MemberRepository(db).list(house.household.id)
             spent = await AssistantRepository(db).month_total(house.household.id, "2026-10")
-        least = conversation.least_private_call_micros(helper.config.model, members)
-        channel = conversation.least_call_micros(helper.config.model, private=False, members=members)
+        least = conversation.least_private_call_micros(DEFAULT_MODEL, members)
+        channel = conversation.least_call_micros(DEFAULT_MODEL, private=False, members=members)
         await _spend(house, 1_000_000 - spent - least)  # exactly the smallest private message left
         kept = [len(c.transcript) for c in await conversations(house)]
         assert await ask(house, helper, "Sam", "Something cheaper") == Reply(NEAR_CAP_WEB)
@@ -317,8 +335,8 @@ class TestAssistantOn:
         await switch(house, helper, cap_dollars=1)
         async with house.sessionmaker() as db:
             members = await MemberRepository(db).list(house.household.id)
-        channel = conversation.least_call_micros(helper.config.model, private=False, members=members)
-        assert channel < conversation.least_private_call_micros(helper.config.model, members)
+        channel = conversation.least_call_micros(DEFAULT_MODEL, private=False, members=members)
+        assert channel < conversation.least_private_call_micros(DEFAULT_MODEL, members)
         await _spend(house, 1_000_000 - channel)
         thread = slack_key("C0HOUSE", "1730000000.000950")
         assert await ask(house, helper, "Sam", "Hello", key=thread, private=False) == Reply(NEAR_CAP)
@@ -1191,3 +1209,53 @@ async def _spend(house: House, micros: int, *, month: str = "2026-10") -> None:
         else:
             row.cost_micros += micros
         await db.commit()
+
+
+# The household's model on upgrade (#389) ---------------------------------------------------------
+
+
+async def stored_settings(house: House) -> dict[str, Any]:
+    async with house.sessionmaker() as db:
+        return dict(await household_settings(db, house.household.id))
+
+
+async def model_audits(house: House) -> list[AuditRow]:
+    async with house.sessionmaker() as db:
+        return list(await db.scalars(select(AuditRow).where(AuditRow.action == "bootstrap.assistant_model_set")))
+
+
+@pytest.mark.parametrize(
+    ("named", "kept", "source"),
+    [
+        ("claude-opus-5-5", "claude-opus-5-5", "environment"),
+        ("claude-haiku-5-5", "claude-haiku-5-5", "environment"),
+        (None, DEFAULT_MODEL, "default"),
+        ("claude-sonnet-5", DEFAULT_MODEL, "default"),  # no prices: it never started before either
+    ],
+)
+async def test_the_first_start_keeps_the_model_the_variable_named(
+    house: House, named: str | None, kept: str, source: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A household upgraded with DINNERBELL_ASSISTANT_MODEL set keeps that model; without it, or
+    with a model Dinnerbell can't price, it gets the default. Audited with no actor, and only once:
+    a later start, or a later value, changes nothing."""
+    assert MODEL_KEY not in await stored_settings(house)
+    before = await stored_settings(house)
+    async with house.sessionmaker() as db:
+        assert await admin.seed_model(db, house.household.id, named, now=house.clock()) == kept
+    after = await stored_settings(house)
+    assert after == before | {MODEL_KEY: kept}
+    [audit] = await model_audits(house)
+    assert audit.actor_member_id is None and audit.payload == {"model": kept, "from": source}
+    if named == "claude-sonnet-5":
+        assert "names no model Dinnerbell has prices for" in caplog.text and "claude-sonnet-5," not in caplog.text
+    async with house.sessionmaker() as db:
+        assert await admin.seed_model(db, house.household.id, "claude-haiku-5-5", now=house.clock()) is None
+    assert await stored_settings(house) == after and len(await model_audits(house)) == 1
+
+
+async def test_a_saved_model_is_never_seeded_over(house: House, helper: Assistant) -> None:
+    await switch(house, helper, model="claude-haiku-5-5")
+    async with house.sessionmaker() as db:
+        assert await admin.seed_model(db, house.household.id, "claude-opus-5-5", now=house.clock()) is None
+    assert (await stored_settings(house))[MODEL_KEY] == "claude-haiku-5-5" and await model_audits(house) == []

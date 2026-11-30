@@ -21,6 +21,8 @@ Retired 2026-11-15 (#294): the `assistant` flag (ADR 0006), which hid the half-b
 
 **Anthropic, through its Python SDK.** Anthropic's Messages API with client-side tools, through the official `anthropic` package (Apache-2.0). The default model is `claude-sonnet-5-5`; `DINNERBELL_ASSISTANT_MODEL` can name another in Dinnerbell's price table.
 
+Amended 2026-11-29 ([#389](https://github.com/dsmorgan/dinnerbell/issues/389)): the admin picks the model on **Admin** > **Assistant**, from the same table, instead of the operator through `DINNERBELL_ASSISTANT_MODEL`, which is retired. The upgrade keeps the model it named.
+
 **Conversations, in three places.** A member talks to the assistant on the web's **Assistant** page, in their DM with Dinnerbell, or, by mentioning @Dinnerbell in the household channel, in a thread everyone sees. The web page and DMs are private. In a channel thread, each message acts as its author; others' earlier messages are only quoted context. Dinnerbell reads only DMs to it and mentions.
 
 History is kept so follow-ups such as "something cheaper" work, for the admin's choice of 0 to 168 hours after the last message (default 24). At 0, each message stands alone.
@@ -60,7 +62,7 @@ Amended 2026-11-15 (owner's decisions): for #277, each request sends the roster,
 
 - New runtime dependency: `anthropic` and its dependencies, including `httpx2` alongside the app's `httpx`. All are Apache-2.0, MIT, or BSD.
 - Assistant variants of the Slack manifests add a writable Messages tab, DM history, and mentions. Operators who turn the assistant on apply them and reinstall.
-- New settings: `DINNERBELL_ANTHROPIC_API_KEY` (a secret), `DINNERBELL_ASSISTANT_MODEL`, and household settings for the switch, cap, and retention.
+- New settings: `DINNERBELL_ANTHROPIC_API_KEY` (a secret), `DINNERBELL_ASSISTANT_MODEL` (retired by #389 for a household setting), and household settings for the switch, cap, and retention.
 - The fetcher faces the internet; M5's calendar polling can reuse it.
 - The price table follows Anthropic's prices.
 - The operator's Anthropic API terms govern how long Anthropic keeps requests.

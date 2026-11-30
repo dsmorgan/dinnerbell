@@ -46,6 +46,7 @@ from dinnerbell.domain.assistant import (
     DRAFT,
     MAX_HISTORY_BYTES,
     MAX_STORED_BYTES,
+    AssistantSettings,
     Conversation,
     Pseudonyms,
     TokenUsage,
@@ -402,11 +403,7 @@ async def _call(
         month = month_key(now, zone)
         spent = await repo.month_total(household_id, month)
         if spent + reserved > settings.cap_micros:
-            raise _Refused(
-                await _over_cap(
-                    db, assistant, member, spent, settings.cap_micros, private=private, memory=settings.remembers
-                )
-            )
+            raise _Refused(await _over_cap(db, member, spent, settings, private=private))
         usage_id = await repo.reserve(household_id, member.id, model, month, reserved, now)
         await db.commit()
 
@@ -511,9 +508,7 @@ async def _check_room(
         month = month_key(assistant.clock(), zone)
         spent = await repo.month_total(household_id, month)
         if spent + reserved > settings.cap_micros:
-            over = await _over_cap(
-                db, assistant, member, spent, settings.cap_micros, private=private, memory=settings.remembers
-            )
+            over = await _over_cap(db, member, spent, settings, private=private)
             raise _Refused(_for_link(over))
 
 
@@ -522,21 +517,14 @@ def _for_link(reply: str) -> str:
     return LINK_NEAR_CAP if reply == NEAR_CAP else reply
 
 
-async def _over_cap(
-    db: AsyncSession,
-    assistant: Assistant,
-    member: Member,
-    spent: int,
-    cap: int,
-    *,
-    private: bool,
-    memory: bool = False,
-) -> str:
-    """Why a reservation that won't fit under ``cap`` with ``spent`` is refused: ``AT_CAP`` when
-    what's left can't cover the smallest message of this kind (``least_call_micros``), so nothing
-    will fit until next month, and otherwise ``NEAR_CAP``, since a smaller request may (#362)."""
+async def _over_cap(db: AsyncSession, member: Member, spent: int, settings: AssistantSettings, *, private: bool) -> str:
+    """Why a reservation that won't fit under the cap in ``settings`` with ``spent`` is refused:
+    ``AT_CAP`` when what's left can't cover the smallest message of this kind with the household's
+    model (``least_call_micros``), so nothing will fit until next month, and otherwise
+    ``NEAR_CAP``, since a smaller request may (#362)."""
     members = await MemberRepository(db).list(member.household_id)
-    if spent + least_call_micros(assistant.config.model, private=private, members=members, memory=memory) > cap:
+    least = least_call_micros(settings.model, private=private, members=members, memory=settings.remembers)
+    if spent + least > settings.cap_micros:
         log.info("assistant at its monthly cap", extra={"member_id": member.id})
         return AT_CAP
     log.info("assistant too near its monthly cap for this request", extra={"member_id": member.id})
@@ -548,7 +536,8 @@ class _LinkCalls:
     """``menu_links.LinkCalls`` for one message: the fetch, and drafting calls through the same
     reservations as the message's own. ``fetched`` counts the links read toward
     ``MAX_LINK_FETCHES``, whatever came of them; each makes at most one drafting call. ``over``
-    records a drafting call that overran, so the message makes no further calls."""
+    records a drafting call that overran, so the message makes no further calls. ``model`` is the
+    message's, the household's setting when it arrived."""
 
     db: AsyncSession
     assistant: Assistant
@@ -556,12 +545,9 @@ class _LinkCalls:
     zone: ZoneInfo
     deadline: datetime
     private: bool
+    model: str
     fetched: int = 0
     over: bool = False
-
-    @property
-    def model(self) -> str:
-        return self.assistant.config.model
 
     async def fetch(self, url: str) -> FetchedPage:
         """The fetch, and its text extraction, in the time the message has left: past it, the
@@ -692,25 +678,24 @@ async def _run_loop(
     deadline: datetime,
     roster: Roster,
     names: Mapping[int, str],
+    model: str,
     stream: ReplyStream | None = None,
     memory: bool = False,
 ) -> tuple[str, bool]:
     """The model and tool loop. Returns the reply text, and whether the model answered (so the
-    exchange is worth keeping) rather than Dinnerbell replying for it. Every call stops at
-    ``deadline`` and sends ``roster``. With ``stream``, each call's text also goes there as it's
+    exchange is worth keeping) rather than Dinnerbell replying for it. Every call goes to
+    ``model``, stops at ``deadline``, and sends ``roster``. With ``stream``, each call's text also goes there as it's
     written, with ``names`` put back (``streaming``). With ``memory`` (#367), the prompt has its
     Memory paragraph and the tools include housemates' Preferences."""
     tools = tools_for(private, memory=memory)
     written = 0  # output tokens of this message's calls so far
     over = False  # a call billed more attempts than its reservation covered
-    links = _LinkCalls(db, assistant, member, zone, deadline, private=private)
+    links = _LinkCalls(db, assistant, member, zone, deadline, private=private, model=model)
     session.links = links
     for _ in range(MAX_MODEL_CALLS):
         if over or links.over:
             return FAILED, False  # refuse further calls in this message
-        request = build_request(
-            assistant.config.model, tools, messages, keeps_history=keeps_history, roster=roster, memory=memory
-        )
+        request = build_request(model, tools, messages, keeps_history=keeps_history, roster=roster, memory=memory)
         events = None
         if stream is not None:
             events = CallText(stream, lambda text: session.pseudonyms.restore_names(text, names))
@@ -889,6 +874,7 @@ async def converse(
         deadline=deadline,
         roster=roster_of(session.pseudonyms, members),
         names=names,
+        model=settings.model,  # as the message arrived: a change on Admin applies from the next one
         stream=stream,
         memory=memory,
     )
@@ -941,7 +927,7 @@ async def at_cap_notice(db: AsyncSession, config: AssistantConfig, member: Membe
     settings = assistant_settings(await household_settings(db, household.id))
     cap = settings.cap_micros
     least = least_private_call_micros(
-        config.model, await MemberRepository(db).list(household.id), memory=settings.remembers
+        settings.model, await MemberRepository(db).list(household.id), memory=settings.remembers
     )
     if least > cap:
         return PAGE_CAP_TOO_LOW
