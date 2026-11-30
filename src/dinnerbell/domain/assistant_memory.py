@@ -394,11 +394,26 @@ def grounded(text: str, message: str) -> bool:
     apart from case and endings, so repeating a word the member wrote can't carry others. So a
     fact can't borrow its substance from a reply, a catalog item's name, or an instruction while
     citing a harmless quote."""
+    content, found = _content_in(text, message)
+    return bool(content) and len(found) * 2 > len(content)
+
+
+def mentions(text: str, message: str) -> bool:
+    """Whether the member's own ``message`` names what a fact's ``text`` is about: at least one of
+    the fact's distinct content words, read as ``grounded`` reads them. A rollup removes a fact the
+    member wrote themself (``Fact.by_member``) only with a message that does, such as "I'm off
+    cilantro now" for "loves cilantro, but not in salsa", never with a quote from an unrelated one."""
+    return bool(_content_in(text, message)[1])
+
+
+def _content_in(text: str, message: str) -> tuple[set[str], set[str]]:
+    """A fact's distinct content words (``_LIGHT`` aside, by stem), and those of them in
+    ``message``, apart from case and endings, or inside a longer run in a script written without
+    spaces."""
     content = {_stem(w) for w in _words(text) if w not in _LIGHT}
     said = {_stem(w) for w in _words(message)}
     whole = _folded(message)
-    found = {w for w in content if w in said or (_unspaced(w) and w in whole)}
-    return bool(content) and len(found) * 2 > len(content)
+    return content, {w for w in content if w in said or (_unspaced(w) and w in whole)}
 
 
 def _unspaced(word: str) -> bool:
@@ -507,9 +522,9 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
     their facts as the request listed them, by ID. A change must name one of those messages and
     quote its words; a replace or remove must name one of ``facts``; an add or replace needs a
     kind and a text ``fact_problem`` allows, whose content the cited message itself says
-    (``grounded``). A fact the member wrote themself (``Fact.by_member``) is never replaced, only
-    removed. A fact changed twice keeps the first change, and a pass adds at most
-    ``MAX_ADDS_PER_PASS`` facts."""
+    (``grounded``). A fact the member wrote themself (``Fact.by_member``) is never replaced, and
+    is removed only by a message that names what it's about (``mentions``). A fact changed twice
+    keeps the first change, and a pass adds at most ``MAX_ADDS_PER_PASS`` facts."""
     items = raw.get("changes") if isinstance(raw, Mapping) else None
     kept: list[Change] = []
     dropped: dict[str, int] = {}
@@ -541,6 +556,13 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
             drop("member's own")
             continue
         if action == REMOVE:
+            if (
+                isinstance(fact_id, int)
+                and known[fact_id].by_member
+                and not mentions(known[fact_id].text, messages[message])
+            ):
+                drop("not about the member's own")  # their words go only when they talk about them
+                continue
             kept.append(Change(REMOVE, fact_id))
             continue
         kind, text = item.get("kind"), clean(str(item.get("text", "")))
@@ -584,11 +606,16 @@ def plan(facts: Sequence[Fact], changes: Iterable[Change], now: datetime) -> Pla
     """Apply ``changes`` to ``facts`` and keep the record within ``MAX_FACTS``: past the limit,
     the oldest experience goes first, then the oldest taste, usual, or routine, and a belief
     such as "keeps halal" only last, by when each was written. A fact the member wrote
-    themself (``Fact.by_member``) never goes; at most ``MAX_FACTS`` of them exist, since an edit
-    never adds one. An add whose text the member's record already holds is dropped. New and
-    replaced facts count as written ``now``."""
+    themself (``Fact.by_member``) is never replaced and never goes past the limit; at most
+    ``MAX_FACTS`` of them exist, since an edit never adds one. An add whose text the member's
+    record already holds is dropped. New and replaced facts count as written ``now``."""
     removed = {c.fact_id for c in changes if c.action == REMOVE and c.fact_id is not None}
-    replaced = {c.fact_id: (c.kind, c.text) for c in changes if c.action == REPLACE and c.fact_id is not None}
+    own = {f.id for f in facts if f.by_member}  # never replaced, whatever ``changes`` holds
+    replaced = {
+        c.fact_id: (c.kind, c.text)
+        for c in changes
+        if c.action == REPLACE and c.fact_id is not None and c.fact_id not in own
+    }
     held = {_folded(text) for _, text in replaced.values()}
     held |= {_folded(f.text) for f in facts if f.id not in removed and f.id not in replaced}
     added: list[tuple[str, str]] = []

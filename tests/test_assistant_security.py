@@ -4523,9 +4523,10 @@ async def test_an_edit_keeps_its_place_under_the_limit_and_a_rollup_never_pushes
 async def test_a_rollup_never_rewords_an_edited_fact_and_removes_it_only_on_the_members_word(
     house: House, helper: Assistant, model: Attacker
 ) -> None:
-    """Attack: after Sam edits a note, the rollup's model rewords it from Sam's later message.
-    Must hold: the request marks the note as Sam's own, the replace is dropped and the note
-    stays; a remove that quotes Sam's own message saying it's no longer true still goes."""
+    """Attack: after Sam edits a note, the rollup's model rewords it from Sam's later message,
+    then removes it citing a message about something else. Must hold: the request marks the note
+    as Sam's own, the replace and that remove are dropped, and the note stays; a remove that
+    quotes Sam's own message about the note, saying it's no longer true, still goes."""
     await remember(house, helper)
     await plant(house, "Sam", "loves cilantro")
     [fact_id] = await ids_of(house, "Sam")
@@ -4539,6 +4540,10 @@ async def test_a_rollup_never_rewords_an_edited_fact_and_removes_it_only_on_the_
         model.rolling[-1]
     )
     assert await facts_of(house, "Sam") == ["loves cilantro, but not in salsa"]
+    await say(house, helper, "Sam", "What should we get tonight?")
+    model.rollups = [rollup_answer({"action": "remove", "fact": fact_id, "quote": "What should we get"})]
+    await roll(house, helper, web_key(house["Sam"].id))
+    assert await facts_of(house, "Sam") == ["loves cilantro, but not in salsa"]  # a quote about something else
     await say(house, helper, "Sam", "I can't stand cilantro anymore")
     model.rollups = [
         rollup_answer(
