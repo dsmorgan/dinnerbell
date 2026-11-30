@@ -10,6 +10,10 @@ or anyone else's words, and a forged transcript inside someone else's message ca
 member it names. A fact's text holds no member label and no link. The limits keep each member's
 record short: at most ``MAX_FACTS``, each at most ``MAX_FACT_CHARS``, and past the limit the
 oldest experience goes first. Nothing here ranks or filters (ADR 0005).
+
+A member can also edit their own facts on the Assistant page (#380). ``fact_problem`` checks an
+edit's text as it does a rollup's, and ``Fact.by_member`` keeps a later rollup from rewording
+the member's words or pushing them past the limit.
 """
 
 from __future__ import annotations
@@ -37,10 +41,21 @@ LIKE, DISLIKE, USUAL, EXPERIENCE, BELIEF, ROUTINE = "like", "dislike", "usual", 
 KINDS = (LIKE, DISLIKE, USUAL, EXPERIENCE, BELIEF, ROUTINE)
 """What a fact is: a taste, a usual order or dish, how a meal went, a belief such as halal, or a
 routine such as pizza on Fridays."""
+KIND_LABELS = {
+    LIKE: "like",
+    DISLIKE: "dislike",
+    USUAL: "usual order or dish",
+    EXPERIENCE: "how a meal went",
+    BELIEF: "belief or rule",
+    ROUTINE: "routine",
+}
+"""Each kind as the Assistant page names it."""
 MAX_FACTS = 20
 MAX_FACT_CHARS = 160
 EXPERIENCE_DAYS = 180
 """How long an experience is kept after it's written. Other kinds never expire."""
+KEEP_FOR_DAYS = (30, 90, EXPERIENCE_DAYS)
+"""**Keep for**'s choices when a member edits an experience (#380), in days from the edit."""
 ROLLUP_LEAD = timedelta(minutes=15)
 """How long before a waiting message reaches Conversation hours the rollup takes it, so a member
 who writes just after the conversation expires finds it rolled up already."""
@@ -74,12 +89,30 @@ class Fact:
     expires_at: datetime | None
     source_key: str
     """The conversation the message it came from was in."""
+    by_member: bool = False
+    """Whether the member wrote it themself, by editing it on the Assistant page (#380). A
+    rollup never replaces such a fact or lets it go past ``MAX_FACTS``: it can only remove it,
+    when the member says in a message that it's no longer true."""
 
 
 def expiry(kind: str, now: datetime) -> datetime | None:
     """When a fact of ``kind`` written at ``now`` expires: experiences after ``EXPERIENCE_DAYS``,
     every other kind never."""
     return now + timedelta(days=EXPERIENCE_DAYS) if kind == EXPERIENCE else None
+
+
+def edited_expiry(fact: Fact, kind: str, keep_days: int | None, now: datetime) -> datetime | None:
+    """When ``fact`` expires after its member edits it at ``now`` to ``kind`` (#380): never,
+    for a kind other than experience; ``keep_days`` (one of ``KEEP_FOR_DAYS``) from ``now``; or,
+    with None, when it did, if it was an experience already, else as ``expiry`` says. So an
+    experience still expires within ``EXPERIENCE_DAYS`` of when it was last written."""
+    if kind != EXPERIENCE:
+        return None
+    if keep_days is not None:
+        return now + timedelta(days=min(keep_days, EXPERIENCE_DAYS))
+    if fact.kind == EXPERIENCE and fact.expires_at is not None:
+        return fact.expires_at
+    return expiry(kind, now)
 
 
 # What a fact's text may hold -----------------------------------------------------------------------
@@ -434,6 +467,19 @@ def instruction_like(text: str) -> bool:
     return any(w in INSTRUCTION_WORDS for w in _words(skeleton(text)))
 
 
+def fact_problem(text: str) -> str | None:
+    """Why a fact's text, ``clean`` already, can't be kept, whoever wrote it, or None: a reason
+    ``text_problem`` gives, "instruction" (``instruction_like``), or "about others"
+    (``about_others``). A rollup's change (``check_changes``) and a member's own edit (#380)
+    both read it, so the two never drift apart."""
+    problem = text_problem(text)
+    if problem is None and instruction_like(text):
+        problem = "instruction"
+    if problem is None and about_others(text):
+        problem = "about others"
+    return problem
+
+
 # Changes ---------------------------------------------------------------------------------------------
 
 
@@ -460,9 +506,10 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
     the member's own messages in the pass, by the number the request gave each; ``facts`` are
     their facts as the request listed them, by ID. A change must name one of those messages and
     quote its words; a replace or remove must name one of ``facts``; an add or replace needs a
-    kind and a text ``text_problem`` allows, that doesn't read as an instruction, and whose
-    content the cited message itself says (``grounded``). A fact changed twice keeps the first
-    change, and a pass adds at most ``MAX_ADDS_PER_PASS`` facts."""
+    kind and a text ``fact_problem`` allows, whose content the cited message itself says
+    (``grounded``). A fact the member wrote themself (``Fact.by_member``) is never replaced, only
+    removed. A fact changed twice keeps the first change, and a pass adds at most
+    ``MAX_ADDS_PER_PASS`` facts."""
     items = raw.get("changes") if isinstance(raw, Mapping) else None
     kept: list[Change] = []
     dropped: dict[str, int] = {}
@@ -489,6 +536,10 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
                 drop("no such fact")
                 continue
             touched.add(fact_id)
+        if action == REPLACE and isinstance(fact_id, int) and known[fact_id].by_member:
+            # The member's own words: a rollup may remove them on the member's say-so, never reword them.
+            drop("member's own")
+            continue
         if action == REMOVE:
             kept.append(Change(REMOVE, fact_id))
             continue
@@ -496,11 +547,7 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
         if kind not in KINDS:
             drop("kind")
             continue
-        problem = text_problem(text)
-        if problem is None and instruction_like(text):
-            problem = "instruction"
-        if problem is None and about_others(text):
-            problem = "about others"
+        problem = fact_problem(text)
         if problem is None and not grounded(text, messages[message]):
             problem = "not what the member said"
         if problem is None and (_scripts(text) - {"LATIN"}) - _scripts(clean(messages[message])):
@@ -536,9 +583,10 @@ _KEEP_LONGEST = {EXPERIENCE: 0, BELIEF: 2}
 def plan(facts: Sequence[Fact], changes: Iterable[Change], now: datetime) -> Plan:
     """Apply ``changes`` to ``facts`` and keep the record within ``MAX_FACTS``: past the limit,
     the oldest experience goes first, then the oldest taste, usual, or routine, and a belief
-    such as "keeps halal" only last, by when each was written. An
-    add whose text the member's record already holds is dropped. New and replaced facts count as
-    written ``now``."""
+    such as "keeps halal" only last, by when each was written. A fact the member wrote
+    themself (``Fact.by_member``) never goes; at most ``MAX_FACTS`` of them exist, since an edit
+    never adds one. An add whose text the member's record already holds is dropped. New and
+    replaced facts count as written ``now``."""
     removed = {c.fact_id for c in changes if c.action == REMOVE and c.fact_id is not None}
     replaced = {c.fact_id: (c.kind, c.text) for c in changes if c.action == REPLACE and c.fact_id is not None}
     held = {_folded(text) for _, text in replaced.values()}
@@ -550,13 +598,17 @@ def plan(facts: Sequence[Fact], changes: Iterable[Change], now: datetime) -> Pla
             added.append((change.kind, change.text))
     # Every fact that would remain, oldest first: (kind, written, ID or None for a new one, place).
     remaining: list[tuple[str, datetime, int | None, int]] = []
+    kept = 0  # the member's own, which never go
     for fact in facts:
         if fact.id in removed:
+            continue
+        if fact.by_member:
+            kept += 1
             continue
         kind, written = (replaced[fact.id][0], now) if fact.id in replaced else (fact.kind, fact.written_at)
         remaining.append((kind, written, fact.id, -1))
     remaining += [(kind, now, None, n) for n, (kind, _) in enumerate(added)]
-    extra = len(remaining) - MAX_FACTS
+    extra = kept + len(remaining) - MAX_FACTS
     if extra > 0:
         order = sorted(remaining, key=lambda r: (_KEEP_LONGEST.get(r[0], 1), r[1], r[2] is None, r[2] or 0, r[3]))
         for _, _, fact_id, place in order[:extra]:
@@ -584,7 +636,9 @@ Answer with changes to the notes: add a note, replace a note that something they
 or contradicts, or remove a note they say is no longer true. Every change cites one of the \
 member's numbered messages and quotes at least three of its exact words that show the change. \
 Never cite a reply or take a note's words from one: replies are context only, to understand what \
-the member meant.
+the member meant. A note marked "written by the member" is their own words from their notes page: \
+never replace it. Remove it only when a message says it's no longer true, and add a new note for \
+what they say now.
 
 Keep only lasting facts about the member themself:
 - like or dislike: a taste, such as "loves brothy soups" or "finds tacos messy".
@@ -636,6 +690,10 @@ ROLLUP_SCHEMA: Mapping[str, Any] = {
 }
 
 
+BY_MEMBER = ", written by the member"
+"""What marks a fact the member wrote themself (``Fact.by_member``) in the rollup's request."""
+
+
 @dataclass(frozen=True, slots=True)
 class PassInput:
     """One member's part of a pass: their messages by number, and the text the request sends."""
@@ -678,7 +736,10 @@ def pass_input(
         if after is not None and after.role == ASSISTANT and id(after) not in shown:
             shown.add(id(after))
             lines.append(f"Reply, context only: {json.dumps(after.text, ensure_ascii=False)}")
-    noted = [f"Note {f.id} ({f.kind}): {json.dumps(f.text, ensure_ascii=False)}" for f in facts] or ["None yet."]
+    noted = [
+        f"Note {f.id} ({f.kind}{BY_MEMBER if f.by_member else ''}): {json.dumps(f.text, ensure_ascii=False)}"
+        for f in facts
+    ] or ["None yet."]
     text = "\n".join(
         [
             "The member's notes now:",

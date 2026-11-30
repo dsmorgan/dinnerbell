@@ -617,6 +617,11 @@ ul.chips { list-style: none; padding: 0; margin: 0.35rem 0 0.75rem; }
 .tag-line > a { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; margin: 0.4rem 0; }
 .inline-form .field { flex: 1 1 12rem; }
+/* What the assistant remembers (#367, #380): each note, then Edit and Remove beside it. */
+.memory-facts { list-style: none; padding: 0; margin: 0; }
+.memory-fact { align-items: center; margin-bottom: 0.5rem; }
+.memory-fact > .check, .memory-fact > span { flex: 1 1 14rem; overflow-wrap: anywhere; }
+.memory-edit { margin-bottom: 1rem; }
 
 /* Import preview */
 .problems li, .summary li { padding: 0.3rem 0; overflow-wrap: anywhere; }

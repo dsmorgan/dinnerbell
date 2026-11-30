@@ -1,5 +1,5 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
-{#- Expects: memory (the member's own notes, #367), conversation (hours, keeps_history), turns (what the log shows), records (direct actions' cards by ID, #374, shown where their entries are), drafts (cards still waiting, and records no entry shows), notice, outcome (a draft's result, for a page posted without HTMX), cap_notice (why no message can be answered this month, or none), send_timeout, max_chars. -#}
+{#- Expects: memory (the member's own notes, #367), note (the note Edit's form shows, #380, with kind_labels, keep_for, experience_days, max_fact_chars), conversation (hours, keeps_history), turns (what the log shows), records (direct actions' cards by ID, #374, shown where their entries are), drafts (cards still waiting, and records no entry shows), notice, outcome (a draft's result, for a page posted without HTMX), cap_notice (why no message can be answered this month, or none), send_timeout, max_chars. -#}
 {% extends "base.html" %}
 {% block title %}Assistant{% endblock %}
 {% block content %}
@@ -39,21 +39,62 @@
 </section>
 
 {% if memory.on or memory.facts %}
+{% set tz = principal.household.timezone %}
+{% set many = memory.facts|length > 1 %}
 <section class="card stack" id="memory" aria-labelledby="memory-heading">
   <h2 id="memory-heading">What the assistant remembers about you</h2>
-  <p class="small muted">{% if memory.on %}Dinnerbell keeps short notes from your own messages about your tastes and habits, and the assistant reads everyone's notes when it answers anyone in the household. Remove any you don't want kept.{% else %}Memory is off: the assistant doesn't read these notes, and keeps no new ones. An admin can delete them.{% endif %}</p>
+  <p class="small muted">{% if memory.on %}Dinnerbell keeps short notes from your own messages about your tastes and habits, and the assistant reads everyone's notes when it answers anyone in the household. Edit or remove any you want changed.{% else %}Memory is off: the assistant doesn't read these notes, and keeps no new ones. You can still edit or remove them, and an admin can delete them all.{% endif %}</p>
   {% if memory.facts %}
   <ul class="memory-facts">
     {% for f in memory.facts %}
-    <li>
-      <form method="post" action="/assistant/memory/{{ f.id }}/remove" class="button-row">
+    <li id="fact-{{ f.id }}">
+      {% if note and note.fact_id == f.id %}
+      {% set kind = note.kind or f.kind %}
+      <form method="post" action="/assistant/memory/{{ f.id }}/edit" class="stack memory-edit">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <span>{{ f.text }} <span class="small muted">({{ f.kind }}, {{ f.written_at|local_date(principal.household.timezone)|day }})</span></span>
-        <button type="submit" class="button danger">Remove</button>
+        {% if note.error %}<p class="alert error" role="alert" id="fact-{{ f.id }}-error">{{ note.error }}</p>{% endif %}
+        <label class="field">
+          <span>Note</span>
+          <input type="text" name="text" maxlength="{{ max_fact_chars }}" required autocomplete="off" value="{{ f.text if note.text is none else note.text }}" aria-describedby="fact-{{ f.id }}-help{% if note.error %} fact-{{ f.id }}-error{% endif %}">
+        </label>
+        <label class="field">
+          <span>Kind</span>
+          <select name="kind">{% for value, label in kind_labels.items() %}<option value="{{ value }}"{% if value == kind %} selected{% endif %}>{{ label|capitalize }}</option>{% endfor %}</select>
+        </label>
+        <label class="field">
+          <span>Keep for</span>
+          <select name="keep" aria-describedby="fact-{{ f.id }}-keep">
+            {% if f.kind == "experience" and f.expires_at %}<option value=""{% if not note.keep %} selected{% endif %}>[As now, until {{ f.expires_at|local_date(tz)|day }}]</option>{% endif %}
+            {% for days in keep_for %}<option value="{{ days }}"{% if note.keep == days|string or (not note.keep and days == experience_days and not (f.kind == "experience" and f.expires_at)) %} selected{% endif %}>{{ days }} days</option>{% endfor %}
+          </select>
+        </label>
+        <p class="small muted" id="fact-{{ f.id }}-keep">Only a note about how a meal went expires. Other kinds stay until you remove them.</p>
+        <p class="small muted" id="fact-{{ f.id }}-help">Up to {{ max_fact_chars }} characters, about you alone. Leave out medical reasons, other people, and links: everyone's assistant reads your notes. Dinnerbell keeps your wording: the assistant never rewords this note, and removes it only if you tell it the note is no longer true.</p>
+        <div class="button-row">
+          <button type="submit" class="button primary">Save</button>
+          <a class="button" href="/assistant#fact-{{ f.id }}">Cancel</a>
+        </div>
       </form>
+      {% else %}
+      <div class="button-row memory-fact">
+        {% set about %}<span id="fact-{{ f.id }}-text">{{ f.text }}</span> <span class="small muted">({{ kind_labels.get(f.kind, f.kind) }}, {% if f.by_member %}edited {% endif %}{{ f.written_at|local_date(tz)|day }}{% if f.expires_at %}, kept until {{ f.expires_at|local_date(tz)|day }}{% endif %})</span>{% endset %}
+        {% if many %}<label class="check"><input type="checkbox" name="fact_id" value="{{ f.id }}" form="memory-remove"> <span>{{ about }}</span></label>{% else %}<span>{{ about }}</span>{% endif %}
+        <a class="button" href="/assistant?edit={{ f.id }}#fact-{{ f.id }}" aria-describedby="fact-{{ f.id }}-text">Edit</a>
+        <form method="post" action="/assistant/memory/{{ f.id }}/remove" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="button danger" aria-describedby="fact-{{ f.id }}-text">Remove</button>
+        </form>
+      </div>
+      {% endif %}
     </li>
     {% endfor %}
   </ul>
+  {% if many %}
+  <form method="post" action="/assistant/memory/remove" id="memory-remove" class="button-row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="button danger">Remove selected</button>
+  </form>
+  {% endif %}
   {% else %}
   <p class="small muted">No notes yet.</p>
   {% endif %}
