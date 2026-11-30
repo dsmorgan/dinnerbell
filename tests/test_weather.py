@@ -10,6 +10,7 @@ import asyncio
 import functools
 import logging
 import re
+import traceback
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -89,9 +90,22 @@ ROUNDED = Place(40.1, -75.2, "Elmford, Northshire")
 # The test clock: 1 PM in Chicago on Oct 22, 2026, when household 1's seasonal weather is crisp
 # and clear (tests/test_fun.py).
 SEASONAL = 'data-weather="clear" data-feel="none" data-fall="leaves" data-pile="leaves" data-react="none"'
-NOT_EXTRA = set(logging.makeLogRecord({}).__dict__) | {"duration_ms"}
-"""The fields that aren't a log line's own extras: those every record has, the context
-``dinnerbell.logs`` stamps on each, and a request line's measured time."""
+NOT_EXTRA = set(logging.makeLogRecord({}).__dict__)
+"""The fields that aren't a log line's own extras: those every record has, and the context
+``dinnerbell.logs`` stamps on each."""
+
+
+def logged_text(record: logging.LogRecord) -> str:
+    """What a log line says, for a leak check: its message, its exception and stack, and its own
+    extra fields. Not a record's own times, such as ``created``, nor a request line's measured
+    ``duration_ms``, which can hold any digits by chance (#387)."""
+    extra = {
+        key: value
+        for key, value in record.__dict__.items()
+        if key not in NOT_EXTRA and not (key == "duration_ms" and isinstance(value, int | float))
+    }
+    error = "".join(traceback.format_exception(*record.exc_info)) if record.exc_info else ""
+    return record.getMessage() + error + (record.exc_text or "") + (record.stack_info or "") + repr(extra)
 
 
 # The seasonal choice ------------------------------------------------------------------------------
@@ -630,11 +644,7 @@ def test_no_audit_row_or_log_line_names_the_place(
         assert set(audit.payload) == {"on", "postal_code_changed"}
     for record in caplog.records:
         if record.levelno >= logging.INFO:
-            # The message, its exception, and the line's extra fields, not the fields every record
-            # has: ``created`` and the like are times that can hold "40.1" by chance (#387).
-            extra = {k: v for k, v in record.__dict__.items() if k not in NOT_EXTRA}
-            error = str(record.exc_info[1]) if record.exc_info else ""
-            text = record.getMessage() + error + repr(extra)
+            text = logged_text(record)
             for secret in ("12345", "40.1", "-75.2", "Elmford"):
                 assert secret not in text, (record.getMessage(), secret)
 

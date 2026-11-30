@@ -30,6 +30,7 @@ from dinnerbell.services import badge_art, badge_files
 from dinnerbell.services.badge_files import (
     COMPOSITE_SETTLE,
     COOLDOWN,
+    INLINE_TIMEOUT_SECONDS,
     PREWARM_FAILURES,
     PREWARM_SPACING,
     RETRY_PAUSES,
@@ -237,8 +238,10 @@ async def test_a_cached_file_still_shows_when_an_upload_before_it_runs_out_of_ti
     # machine can't end Scout's upload early (#387).
     real_timeout = asyncio.timeout
     deadlines: list[asyncio.Timeout] = []
+    asked: list[float | None] = []
 
     def held(delay: float | None) -> asyncio.Timeout:
+        asked.append(delay)
         deadlines.append(real_timeout(None))
         return deadlines[-1]
 
@@ -253,7 +256,7 @@ async def test_a_cached_file_still_shows_when_an_upload_before_it_runs_out_of_ti
         await uploads.started.wait()
         deadlines[-1].reschedule(asyncio.get_running_loop().time())  # Chef's upload runs out of time now
         assert await asking == {SCOUT: "F1"}
-    assert len(deadlines) == 2 and deadlines[-1].expired()
+    assert asked == [INLINE_TIMEOUT_SECONDS] * 2 and deadlines[-1].expired()  # each call has the inline limit
     assert [c[0] for c in uploads.calls] == ["scout-first.png", "chef-gold.png"]
 
 
