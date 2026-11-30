@@ -69,7 +69,7 @@
           </select>
         </label>
         <p class="small muted" id="fact-{{ f.id }}-keep">Only a note about how a meal went expires. Other kinds stay until you remove them.</p>
-        <p class="small muted" id="fact-{{ f.id }}-help">Up to {{ max_fact_chars }} characters, about you alone. Leave out medical reasons, other people, and links: everyone's assistant reads your notes. Dinnerbell keeps your wording: the assistant never rewords this note, and removes it only if you tell it the note is no longer true.</p>
+        <p class="small muted" id="fact-{{ f.id }}-help">Up to {{ max_fact_chars }} characters, about you alone. Leave out medical reasons, other people, and links: everyone's assistant reads your notes. Dinnerbell keeps your wording: the assistant never rewords this note, and drops it only when you bring it up in a conversation.</p>
         <div class="button-row">
           <button type="submit" class="button primary">Save</button>
           <a class="button" href="/assistant#fact-{{ f.id }}">Cancel</a>

@@ -92,7 +92,7 @@ class Fact:
     by_member: bool = False
     """Whether the member wrote it themself, by editing it on the Assistant page (#380). A
     rollup never replaces such a fact or lets it go past ``MAX_FACTS``: it can only remove it,
-    when the member says in a message that it's no longer true."""
+    citing a message of the member's that mentions it (``mentions``)."""
 
 
 def expiry(kind: str, now: datetime) -> datetime | None:
@@ -552,7 +552,7 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
                 continue
             touched.add(fact_id)
         if action == REPLACE and isinstance(fact_id, int) and known[fact_id].by_member:
-            # The member's own words: a rollup may remove them on the member's say-so, never reword them.
+            # The member's own words: a rollup may remove them, never reword them.
             drop("member's own")
             continue
         if action == REMOVE:
