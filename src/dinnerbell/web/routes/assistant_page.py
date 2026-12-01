@@ -450,7 +450,7 @@ async def edit_fact(
     except memory.EditRefused as exc:
         note = NoteForm(fact_id, text=text, kind=kind, keep=keep, error=str(exc))
         return await _page(request, context, db, principal, note=note, status_code=400)
-    return local_redirect(f"/assistant?notice=edited#fact-{fact_id}")
+    return local_redirect("/assistant?notice=edited#fact-{}", fact_id)
 
 
 @router.post("/memory/remove")
