@@ -6,6 +6,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-02
+
 ### Added
 
 - **`dinnerbell set-timezone ZONE` and `dinnerbell set-household-name NAME`** (#334). `DINNERBELL_TIMEZONE` and `DINNERBELL_HOUSEHOLD_NAME` only seed the household on first start, so a wrong zone meant editing the database. Now run `podman-compose exec dinnerbell dinnerbell set-timezone America/Chicago` on the host. It refuses while any call is open, scheduled ones included, and lists them; prints the old and new zone; and writes a `household.timezone_changed` audit row with no actor. You don't need to restart: the running app moves the nightly backup, and the nightly notification prune (#340), to the new zone within a minute, and everything else already reads the zone each time. After a move west, the next nightly copy can come up to a day plus the difference between the zones after the last; run `dinnerbell backup` for a copy in between. `set-household-name` renames the household the same way, audited as `household.renamed`, and works while a call is open. The start-up warning about a differing setting now names the command. Set the variable to the new value too, so the warning stops. See [Change the name or time zone](docs/configuration.md#change-the-name-or-time-zone).
@@ -862,7 +864,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.21.0
 [0.20.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.20.0
 [0.19.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.19.0
 [0.18.1]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.18.1
