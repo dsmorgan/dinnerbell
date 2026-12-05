@@ -96,7 +96,7 @@ def test_go_out_and_stay_in_are_menu_choices_and_separate_buttons() -> None:
     assert set(ids.CARD_GOING_OUT) <= ids.CARD_ACTIONS
 
 
-BRIEF_CODES = {
+GOING_OUT_CODES = {
     "no_nomination",
     "already_nominated",
     "not_dine_in",
@@ -109,10 +109,14 @@ BRIEF_CODES = {
     "choosing_going_out",
     "going_out",
     "not_going_out",
+    "already_chosen",
+    "nominated_enough",
+    "too_many_nominations",
+    "no_place_fits",
 }
 
 
-@pytest.mark.parametrize("code", sorted(BRIEF_CODES))
+@pytest.mark.parametrize("code", sorted(GOING_OUT_CODES))
 def test_every_going_out_refusal_has_a_short_line_or_keeps_the_services(code: str) -> None:
     exc = EventRuleViolation("The service's own words.", code=code)
     line = GOING_OUT_REFUSALS[code]
@@ -250,6 +254,16 @@ async def test_nominate_refuses_to_open_for_someone_who_isnt_in(slack: Slack, ho
     assert GOING_OUT_REFUSALS["not_in"] in text_of(slack.last_home("Lee"))
 
 
+async def test_a_fourth_nomination_is_refused_before_the_modal_opens(slack: Slack, house: House) -> None:
+    event_id = await open_dinner(house)
+    await nominate(house, "Kim", event_id, item_id=house.items["Noodle Bar"].id)
+    await nominate(house, "Kim", event_id, item_id=house.items["Taco Place"].id)
+    await nominate(house, "Kim", event_id, dinnerbell_picks=True)
+    await slack.click("Kim", ids.NOMINATE, ids.card_value(event_id, 1), home=True, channel=None)
+    assert not slack.fake.of("views.open")
+    assert GOING_OUT_REFUSALS["nominated_enough"] in text_of(slack.last_home("Kim"))
+
+
 async def test_take_back_on_the_card_and_on_home(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
     first = await nominate(house, "Kim", event_id, item_id=house.items["Noodle Bar"].id)
@@ -359,6 +373,7 @@ async def test_the_coordinator_chooses_from_the_message(slack: Slack, house: Hou
     assert event.going_out is GoingOut.HOME
     await slack.click(chooser, ids.CHOOSE_GO_OUT, ids.card_value(event_id, 1), channel=dm(chooser))
     assert (await house.event(event_id)).going_out is GoingOut.HOME  # not tied any more
+    assert slack.ephemerals(chooser)[-1] == GOING_OUT_REFUSALS["already_chosen"]
 
 
 async def test_an_admin_chooses_on_home(slack: Slack, house: House) -> None:
