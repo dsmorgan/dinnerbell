@@ -64,6 +64,7 @@ async def going_out_of(house: House, event_id: int, name: str) -> tuple[Status, 
 
 
 CARD_IN = "card_in"
+TAKE_BACK = ids.withdraw_nomination_action(1)
 
 
 def dm(name: str) -> str:
@@ -227,19 +228,20 @@ async def test_take_back_on_the_card_and_on_home(slack: Slack, house: House) -> 
         for b in card["blocks"]
         if b["type"] == "actions"
         for e in b["elements"]
-        if e["action_id"] == ids.WITHDRAW_NOMINATION
+        if e["action_id"] in ids.WITHDRAW_NOMINATIONS
     ]
     assert [e["text"]["text"] for e in take_back] == ["Take back Noodle Bar", "Take back Let Dinnerbell pick"]
-    await slack.click("Kim", ids.WITHDRAW_NOMINATION, take_back[0]["value"], ephemeral=True)
+    assert [e["action_id"] for e in take_back] == ["withdraw_nomination_1", "withdraw_nomination_2"]  # unique
+    await slack.click("Kim", take_back[0]["action_id"], take_back[0]["value"], ephemeral=True)
     assert TAKEN_BACK in text_of(slack.cards("Kim")[-1])
     assert [n.id for n in (await house.context(event_id)).nominations if n.id == first.id] == []
 
     # Someone else's: refused, in a short line, and nothing changes.
     second = (await house.context(event_id)).nominations[0]
-    await slack.click("Sam", ids.WITHDRAW_NOMINATION, ids.nomination_value(event_id, 1, second.id), home=True)
+    await slack.click("Sam", TAKE_BACK, ids.nomination_value(event_id, 1, second.id), home=True)
     assert GOING_OUT_REFUSALS["not_yours"] in text_of(slack.last_home("Sam"))
     # On Home, Kim's own: Home is drawn again, with the notice.
-    await slack.click("Kim", ids.WITHDRAW_NOMINATION, ids.nomination_value(event_id, 1, second.id), home=True)
+    await slack.click("Kim", TAKE_BACK, ids.nomination_value(event_id, 1, second.id), home=True)
     assert TAKEN_BACK in text_of(slack.last_home("Kim"))
     assert (await house.context(event_id)).nominations == []
 
@@ -247,7 +249,7 @@ async def test_take_back_on_the_card_and_on_home(slack: Slack, house: House) -> 
 async def test_take_back_only_on_cards_and_home(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
     mine = await nominate(house, "Kim", event_id, item_id=house.items["Noodle Bar"].id)
-    await slack.click("Kim", ids.WITHDRAW_NOMINATION, ids.nomination_value(event_id, 1, mine.id))  # not ephemeral
+    await slack.click("Kim", TAKE_BACK, ids.nomination_value(event_id, 1, mine.id))  # not ephemeral
     assert len((await house.context(event_id)).nominations) == 1
 
 

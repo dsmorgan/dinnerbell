@@ -902,6 +902,24 @@ VIEWS: dict[str, Callable[[], dict[str, Any]]] = {
     "home_going_out": lambda: home_view(
         TodayView(DAY, [NOMINATING_VIEW], tuple(Slot)), HomeLinks(BASE_URL), member_id=SAM.id
     ),
+    "home_going_out_three": lambda: home_view(
+        TodayView(
+            DAY,
+            [
+                replace(
+                    NOMINATING_VIEW,
+                    can=Permissions(respond=True, claim=False, go_out=True),
+                    nominations=tuple(
+                        NominationView(n, place, SAM, mine=True)
+                        for n, place in ((61, "Taco Place"), (63, "Noodle Bar"), (62, labels.DINNERBELL_PICKS))
+                    ),
+                )
+            ],
+            tuple(Slot),
+        ),
+        HomeLinks(BASE_URL),
+        member_id=SAM.id,
+    ),
     "home_going_out_tied": lambda: home_view(TodayView(DAY, [TIED_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
     "home_going_out_voting": lambda: home_view(TodayView(DAY, [OUT_VOTING_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
     "home_decided_going_out": lambda: home_view(TodayView(DAY, [OUT_ADJUST_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
@@ -1067,6 +1085,20 @@ CARDS: dict[str, CardSample] = {
             yours=((62, labels.DINNERBELL_PICKS),),
             at_home=1,
             going_out=2,
+        ),
+    ).payload(),
+    # Three of Kim's own nominations: three Take back buttons in one row, each its own action ID.
+    "your_answer_going_out_three": lambda ctx: your_answer(
+        event(),
+        replace(KIM_IN, going_out=True),
+        KIM.id,
+        ctx,
+        run=1,
+        going_out=GoingOutCard(
+            split=True,
+            places=(("Taco Place", "Kim"), ("Noodle Bar", "Kim"), (labels.DINNERBELL_PICKS, "Kim")),
+            yours=((61, "Taco Place"), (63, "Noodle Bar"), (62, labels.DINNERBELL_PICKS)),
+            going_out=1,
         ),
     ).payload(),
     "your_answer_going_out_hint": lambda ctx: your_answer(

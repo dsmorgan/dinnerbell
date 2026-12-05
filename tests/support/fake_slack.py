@@ -38,6 +38,22 @@ RESPONSE_URL = "https://hooks.slack.com/actions/T0HOUSE/1/FakeResponseUrlDoNotLo
 APP_TOKEN = "xapp-1-A000-fake-app-token-do-not-log"
 
 
+INVALID: list[str] = []
+"""Every message or view any ``FakeSlack`` refused this test, as ``method: why``. Slack answers
+``invalid_blocks`` for them, which the app may log and carry on from, so the autouse fixture
+``_no_invalid_blocks`` in ``tests/conftest.py`` fails the test instead."""
+
+
+def _checked(method: str, check: Callable[[Any], None], payload: Any) -> bool:
+    """Run ``check``; on a Block Kit violation, record it in ``INVALID`` and say so."""
+    try:
+        check(payload)
+    except AssertionError as exc:
+        INVALID.append(f"{method}: {exc}")
+        return False
+    return True
+
+
 @dataclass
 class Call:
     method: str
@@ -146,6 +162,13 @@ class FakeSlack(AsyncWebClient):
             return _error("users_not_found")
         if method == "users.info" and args["user"] not in self.users:
             return _error("user_not_found")
+        messages = {"chat.postMessage", "chat.update", "chat.postEphemeral"}
+        if method in messages and not _checked(method, check_message, args):
+            return _error("invalid_blocks")
+        if method in {"views.open", "views.publish"}:
+            view = args["view"] if isinstance(args["view"], dict) else json.loads(args["view"])
+            if not _checked(method, check_view, view):
+                return _error("invalid_blocks")
         return {"data": {"ok": True, **self._answer(method, args)}, "headers": {}, "status_code": 200}
 
     def _answer(self, method: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -171,7 +194,6 @@ class FakeSlack(AsyncWebClient):
                     "response_metadata": {"next_cursor": str(end) if more else ""},
                 }
             case "chat.postMessage":
-                check_message(args)
                 channel = args["channel"]
                 posted_in = "D" + channel[1:] if channel.startswith(("U", "W")) else channel
                 return {"channel": posted_in, "ts": f"{next(self._ts)}.000100"}
@@ -179,7 +201,6 @@ class FakeSlack(AsyncWebClient):
                 user = args["users"]
                 return {"channel": {"id": "D" + user[1:]}}
             case "chat.update":
-                check_message(args)
                 return {"channel": args["channel"], "ts": args["ts"]}
             case "chat.postEphemeral":
                 return {"message_ts": f"{next(self._ephemeral_ts)}.000200"}
@@ -190,7 +211,6 @@ class FakeSlack(AsyncWebClient):
             case "chat.appendStream" | "chat.stopStream":
                 return {"channel": args["channel"], "ts": args["ts"]}
             case "views.open" | "views.publish":
-                check_view(args["view"] if isinstance(args["view"], dict) else {})
                 return {"view": {"id": "V1"}}
             case "users.lookupByEmail":
                 return {"user": self.users_by_email[args["email"]]}
@@ -245,7 +265,8 @@ class FakeWebhook(AsyncWebhookClient):
             if failure.raises is not None:
                 raise failure.raises
             return WebhookResponse(url=self.url, status_code=failure.status, body=failure.error or "", headers={})
-        check_message(body)
+        if not _checked("response_url", check_message, body):
+            return WebhookResponse(url=self.url, status_code=400, body="invalid_blocks", headers={})
         return WebhookResponse(url=self.url, status_code=200, body="ok", headers={})
 
 

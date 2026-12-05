@@ -133,7 +133,7 @@
           "value": "7:1"
         },
         {
-          "action_id": "withdraw_nomination",
+          "action_id": "withdraw_nomination_1",
           "text": {
             "emoji": true,
             "text": "Take back Let Dinnerbell pick",
