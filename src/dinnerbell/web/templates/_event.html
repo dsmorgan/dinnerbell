@@ -286,7 +286,7 @@
           outlined with "(late)". The names stay text, so a screen reader reads them. -#}
       <div class="small votes"><span class="vote-count">{{ p.info.votes }} vote{{ "" if p.info.votes == 1 else "s" }}</span>
         {%- if p.info.voters %}
-        <ul class="voters" aria-label="Who voted">
+        <ul class="voters" role="list" aria-label="Who voted">
           {%- for n in p.info.counted %}
           <li class="chip voter{% if n.id == principal.member.id %} you{% endif %}">{{ n.name }}{% if n.id == principal.member.id %}<span class="visually-hidden"> (you)</span>{% endif %}</li>
           {%- endfor %}

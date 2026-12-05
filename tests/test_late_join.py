@@ -9,6 +9,7 @@ who answered on time. Guests are unchanged: they come only by invitation."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import date, time
@@ -894,17 +895,20 @@ def test_web_join_late_vote_and_switches(
 def test_web_shows_each_voter_as_a_pill_yours_marked_and_a_late_vote_outlined(
     admin: TestClient, provider: FakeProvider, clock: FakeClock, migrated: Settings
 ) -> None:
-    """#401: the count, then a pill per voter. Your own pill is marked, and a late vote that
-    doesn't count is marked "(late)". Every page that shows proposals does it, with no inline
-    style."""
+    """#401: the count, then a pill per voter, counted votes first. Your own pill is marked, and a
+    late vote that doesn't count is marked "(late)", even on a pick with only late votes. Every
+    page that shows proposals does it, with no inline style."""
     invite(admin, "kim@example.com", "Kim")
     event_id = start(admin)
     web_to_voting(admin, clock, event_id)
-    first, _second = proposal_ids(migrated)
+    first, second = proposal_ids(migrated)
     assert submit(admin, f"/events/{event_id}/proposals/{first}/vote", {}).status_code == 303
     sign_in_as(admin, provider, "kim@example.com")
     assert submit(admin, f"/events/{event_id}/proposals/{first}/vote", {"join_late": "1"}).status_code == 303
+    assert submit(admin, f"/events/{event_id}/proposals/{second}/vote", {}).status_code == 303  # in late already
 
+    voters = '<ul class="voters" role="list" aria-label="Who voted">'
+    only_late = re.compile(r'<span class="vote-count">0 votes</span>\s*' + re.escape(voters))
     counted = '<li class="chip voter">admin</li>'
     yours = '<li class="chip voter you">admin<span class="visually-hidden"> (you)</span></li>'
     late = '<li class="chip voter late">Kim (late)<span class="visually-hidden">, not counted</span></li>'
@@ -913,18 +917,37 @@ def test_web_shows_each_voter_as_a_pill_yours_marked_and_a_late_vote_outlined(
     )
     for url in (f"/events/{event_id}", "/"):
         html = admin.get(url).text
-        assert '<span class="vote-count">1 vote</span>' in html and '<ul class="voters" aria-label="Who voted">' in html
+        assert '<span class="vote-count">1 vote</span>' in html and html.count(voters) == 2, url
         assert counted in html and late_yours in html and yours not in html and late not in html, url
+        assert html.index(counted) < html.index(late_yours), url  # counted votes first
+        assert only_late.search(html) and html.count(late_yours) == 2, url  # the second pick: late votes only
         assert inline_code(html)[1] == [], url
-        assert '<span class="vote-count">0 votes</span>' in html, url  # the other pick, with no pills
-        assert html.count('class="voters"') == 1, url
 
     admin.cookies.clear()
     sign_in(admin, provider)  # the admin again
     for url in (f"/events/{event_id}", "/"):
         html = admin.get(url).text
         assert yours in html and late in html and counted not in html and late_yours not in html, url
+        assert html.index(yours) < html.index(late), url
+        assert only_late.search(html) and html.count(late) == 2, url
         assert inline_code(html)[1] == [], url
+
+
+def test_web_voter_pills_escape_names(
+    admin: TestClient, provider: FakeProvider, clock: FakeClock, migrated: Settings
+) -> None:
+    """#401: a voter's name is text in their pill, never markup."""
+    assert invite(admin, "kim@example.com", "<b>Kim</b>").status_code == 303
+    event_id = start(admin)
+    web_to_voting(admin, clock, event_id)
+    first, _second = proposal_ids(migrated)
+    sign_in_as(admin, provider, "kim@example.com")
+    assert submit(admin, f"/events/{event_id}/proposals/{first}/vote", {"join_late": "1"}).status_code == 303
+    admin.cookies.clear()
+    sign_in(admin, provider)  # the admin
+    html = admin.get(f"/events/{event_id}").text
+    assert '<li class="chip voter late">&lt;b&gt;Kim&lt;/b&gt; (late)<span class="visually-hidden">' in html
+    assert "<b>Kim</b>" not in html
 
 
 def test_web_hints_say_a_maybe_answers_closing_early_turned_out_has_a_vote_that_counts(
