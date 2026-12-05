@@ -14,6 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import update
 
 from dinnerbell.channels.slack import ids, preview
 from dinnerbell.channels.slack.interactions import CHOSEN, GOING_OUT_SAID, KEPT_GOING_OUT, NOMINATED, TAKEN_BACK
@@ -25,6 +26,7 @@ from dinnerbell.channels.slack.messages import (
     going_out_refusal,
 )
 from dinnerbell.channels.slack.views import NO_PLACE, PICKS_AND_PLACE, PICKS_FOR_YOU, nominate_modal, parse_nomination
+from dinnerbell.db.models import ResponseRow
 from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels
 from dinnerbell.domain.events import (
@@ -333,13 +335,21 @@ async def test_the_old_in_on_a_card_keeps_go_out_and_says_so(slack: Slack, house
 
 async def test_the_old_in_says_nothing_of_going_out_once_go_out_isnt_an_answer(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
-    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
-    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
-    await act(house, calls.respond, house["Sam"], event_id, Status.OUT)  # the only nomination stops counting
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN)
+    # A Go out with no place nominated, which only an older row can hold now: the guard's case.
+    async with house.sessionmaker() as db:
+        await db.execute(
+            update(ResponseRow)
+            .where(ResponseRow.event_id == event_id, ResponseRow.member_id == house["Kim"].id)
+            .values(going_out=True)
+        )
+        await db.commit()
     view = await act(house, event_views.event_view, house["Kim"], event_id)
-    assert not view.can.go_out
+    assert view.mine is not None and view.mine.going_out and not view.can.go_out
     await card_for(slack, "Kim", event_id)
     await slack.click("Kim", CARD_IN, ids.card_value(event_id, 1), ephemeral=True)
+    # The row still says going out, so only ``can.go_out`` keeps the notice off.
+    assert await going_out_of(house, event_id, "Kim") == (Status.IN, True)
     card = slack.cards("Kim")[-1]
     assert KEPT_GOING_OUT not in text_of(card) and selected(card) == ["✓ In"]
 
