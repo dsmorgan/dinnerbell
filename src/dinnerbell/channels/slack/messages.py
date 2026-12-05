@@ -328,12 +328,19 @@ def restart_button(event: note.EventInfo) -> Block:
     return button(f"Start {_slot(event)} again", ids.RESTART, ids.card_value(event.id, event.run), style="primary")
 
 
-def no_role_offers(event: note.EventInfo) -> bool:
-    """Whether offers to cook, pick up, or order are beside the point (#57): the household is
-    going out, may be (a tie), or decided to. Going out has no roles, so the roster, the cards,
-    and Home neither show offers nor ask for them."""
+def offers_moot(event: note.EventInfo) -> bool:
+    """Whether offers to cook, pick up, or order are moot (#57): the household is going out, or
+    decided to. Going out has no roles, so the roster leaves offers off. A tie still shows them:
+    whoever chooses between Go out and Stay in needs to see who can cook, pick up, or order."""
     decided_out = event.plan is not None and event.plan.mode is Mode.DINE_IN
-    return event.going_out in {GoingOut.OUT, GoingOut.TIED} or decided_out
+    return event.going_out is GoingOut.OUT or decided_out
+
+
+def no_role_offers(event: note.EventInfo) -> bool:
+    """Whether to leave out offers to cook, pick up, or order (#57): when they're moot, and
+    during a tie, when the household may go out. The cards and Home neither show offers nor ask
+    for them then, and the service refuses new ones."""
+    return event.going_out is GoingOut.TIED or offers_moot(event)
 
 
 def _entry_line(entry: note.RosterEntry, ctx: RenderContext, *, offers: bool = True) -> str:
@@ -379,7 +386,7 @@ def _roster(
     lines: list[str] = []
     if by_status[Status.IN]:
         lines.append(f"*In* · {plural(head_count, 'person', 'people')} eating")
-        offers = not no_role_offers(event)
+        offers = not offers_moot(event)  # a tie shows them, for whoever chooses (#57)
         lines += [_entry_line(e, ctx, offers=offers) for e in by_status[Status.IN]]
     for status, label in ((Status.MAYBE, "Maybe"), (Status.OUT, "Out")):
         if by_status[status]:
@@ -1264,7 +1271,6 @@ GOING_OUT_REFUSALS: dict[str, str | None] = {
     "not_tied": "There's nothing to choose: the answers didn't tie, or someone chose already.",
     "not_coordinator": "Only the coordinator or an admin can choose that.",
     "choosing_going_out": "First the coordinator chooses whether the household stays in or goes out.",
-    "going_out": "The household is going out, so that doesn't apply. Add a place to eat at instead.",
     "not_going_out": "The household is eating at home now. Tap Add proposal again to add a way to eat at home.",
     "already_chosen": "That's settled already. The call shows whether the household is going out.",
     "nominated_enough": (

@@ -23,12 +23,15 @@ from dinnerbell.channels.slack.messages import (
     MAX_OWN_NOMINATIONS,
     SHARED_CODES,
     GoingOutCard,
+    RenderContext,
     going_out_refusal,
+    render,
 )
 from dinnerbell.channels.slack.views import NO_PLACE, PICKS_AND_PLACE, PICKS_FOR_YOU, nominate_modal, parse_nomination
 from dinnerbell.db.models import ResponseRow
 from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels
+from dinnerbell.domain import notifications as note
 from dinnerbell.domain.events import (
     NO_OFFERS_OUT,
     NO_ROLES_OUT,
@@ -133,7 +136,7 @@ GOING_OUT_CODES = {
 @pytest.mark.parametrize("code", sorted(GOING_OUT_CODES))
 def test_every_going_out_refusal_has_a_short_line_or_keeps_the_services(code: str) -> None:
     exc = EventRuleViolation("The service's own words.", code=code)
-    line = GOING_OUT_REFUSALS[code]
+    line = GOING_OUT_REFUSALS.get(code)  # "going_out" has none: its own words say to re-run
     shown = going_out_refusal(exc, going_out_action=True)
     assert shown == (line or str(exc)) and shown.endswith(".")
     # Codes other rules share map only on a going-out tap; elsewhere they keep the service's words.
@@ -526,6 +529,19 @@ async def test_no_role_offers_while_tied(house: House) -> None:
         check_can_offer_role(event, house["Kim"], late)
     assert refused.value.code == "going_out"
     check_can_offer_role(replace(event, going_out=GoingOut.HOME), house["Kim"], late)  # eating at home: fine
+
+
+def test_a_tie_keeps_the_offers_on_the_roster_and_going_out_leaves_them_off() -> None:
+    """Whoever chooses between Go out and Stay in sees who can cook, pick up, or order."""
+    ctx = RenderContext(preview.BASE_URL, preview.DIRECTORY)
+
+    def roster(event: note.EventInfo) -> str:
+        return text_of(render(note.CallUpdated(event, preview.ROSTER, (), head_count=3), ctx).payload())
+
+    offers = ("can pick up", "can cook")
+    assert all(offer in roster(preview.TIED) for offer in offers)
+    assert all(offer in roster(preview.VOTING) for offer in offers)
+    assert not any(offer in roster(preview.GOING_OUT) for offer in offers)
 
 
 async def test_adjust_on_a_decision_to_go_out_changes_the_time_and_hands_off(slack: Slack, house: House) -> None:
