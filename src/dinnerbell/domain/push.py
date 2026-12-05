@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import AssignmentRole, EndReason, EventState
-from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL
+from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL, NOMINATE_ONE, NONE_NOMINATED
 from dinnerbell.domain.members import Member, NotifyVia
 
 # What pushes ----------------------------------------------------------------------------------
@@ -34,6 +34,7 @@ DIRECT_PUSHES = frozenset(
         note.GoingOutNominated.kind,  # going out (#57)
         note.GoingOutToChoose.kind,
         note.GoingOutNoPlace.kind,
+        note.GoingOutAtHome.kind,
         note.AssignmentEnded.kind,
         note.ResponseReminder.kind,  # reminders
         note.FeedbackReminder.kind,
@@ -439,6 +440,9 @@ def message(notification: note.Notification, now: datetime) -> PushMessage:
         title, body = f"{meal}: stay in or go out?", f"It's a tie. Choose by {at(notification.due_at)}, or it's out."
     elif isinstance(notification, note.GoingOutNoPlace):
         title, body = f"{meal}: eating at home", "No nominated place works for everyone who's in."
+    elif isinstance(notification, note.GoingOutAtHome):
+        title = f"{meal}: in at home"
+        body = f"{NONE_NOMINATED} {NOMINATE_ONE}" if notification.open else NONE_NOMINATED
     elif isinstance(notification, note.AssignmentEnded):
         title = f"{meal}: plans changed"
         body = f"{whose(notification.via).capitalize()} no longer {_roles(notification.roles)}."

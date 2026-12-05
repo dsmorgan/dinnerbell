@@ -262,6 +262,9 @@ async def respond(
         wants = keeps if going_out is None else going_out
         new = replace(new, going_out=wants and status is Status.IN)
         await ResponseRepository(db).save(actor.household_id, event.id, new, now)
+        if status is not Status.IN and any(n.member_id == actor.id for n in ctx.nominations):
+            # Their nominations are out of play now; if no other is live, nobody is going out.
+            await cc.stay_home_unless_nominated(db, event, actor, now, why="answer")
         if drops_coordinating(event, new):  # whoever coordinates is in (#154)
             await cc.release_coordinator(db, event, actor, why="out", now=now)  # updates the messages
         else:
@@ -365,6 +368,8 @@ async def restore_answer(
         if await cc.closes_early_with(db, event, earlier, now):
             raise EventRuleViolation(UNDO_CLOSES_EARLY, code="undo_closes_early")
         await ResponseRepository(db).save(actor.household_id, event.id, earlier, now)
+        if earlier.status is not Status.IN and any(n.member_id == member_id for n in ctx.nominations):
+            await cc.stay_home_unless_nominated(db, event, actor, now, why="answer")
         if suggestions is not None:
             items, texts = suggestions
             await SuggestionRepository(db).replace(actor.household_id, event.id, member_id, items, texts, now)

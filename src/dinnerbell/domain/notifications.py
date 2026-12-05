@@ -807,6 +807,29 @@ class GoingOutNoPlace(_Notification):
 
 
 @dataclass(frozen=True, slots=True)
+class GoingOutAtHome(_Notification):
+    """The call's last live nomination went, taken back or by its nominator answering Out or
+    Maybe, or none was live when answers closed (#57): one direct message to each member whose
+    **Go out** turned back into **In, at home**. ``open`` is whether answers are still open, so
+    they can nominate a place themselves. ``at`` keeps each time its own row."""
+
+    kind: ClassVar[str] = "going_out_at_home"
+    event: EventInfo
+    member: PersonInfo
+    at: datetime
+    open: bool = True
+
+    @property
+    def idempotency_key(self) -> str:
+        stamp = int(self.at.timestamp() * 1_000_000)
+        return f"{self.event.key}:{self.kind}:member{self.member.id}:{stamp}"
+
+    @property
+    def recipient_id(self) -> int | None:
+        return self.member.id
+
+
+@dataclass(frozen=True, slots=True)
 class GoingOutToChoose(_Notification):
     """The answers tied on going out (#57): one direct message to the coordinator, who chooses
     stay in or go out by ``due_at``. Otherwise the household goes out."""
@@ -1166,6 +1189,7 @@ Notification = Union[  # noqa: UP007 - a runtime union, used for isinstance chec
     GoingOutNominated,
     GoingOutToChoose,
     GoingOutNoPlace,
+    GoingOutAtHome,
 ]
 NOTIFICATION_TYPES: dict[str, type[Notification]] = {cls.kind: cls for cls in get_args(Notification)}
 UPDATE_KINDS = frozenset(kind for kind, cls in NOTIFICATION_TYPES.items() if cls.is_update)
@@ -1184,6 +1208,7 @@ CALL_OFF_SUPERSEDES = frozenset(
         GoingOutNominated.kind,
         GoingOutToChoose.kind,
         GoingOutNoPlace.kind,
+        GoingOutAtHome.kind,
     }
 )
 """Direct messages a call-off makes wrong: "You're cooking" or "Are you in?" must never arrive

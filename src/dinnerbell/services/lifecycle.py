@@ -529,6 +529,8 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
     if head_count(ctx.responses) < MIN_HEAD_COUNT:  # maybes never count toward the head count
         await abandon(db, event, EndReason.TOO_FEW, now)
         return
+    if not nominations:  # a Go out left with nothing live to count is at home, and hears so
+        await cc.stay_home_unless_nominated(db, event, None, now, why="closed", answers_open=False)
     outing: GoingOut | None = None
     places: list[Proposal] = []
     if nominations:

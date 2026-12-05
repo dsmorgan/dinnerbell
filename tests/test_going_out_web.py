@@ -12,7 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dinnerbell.config import Settings
-from dinnerbell.db.models import AuditRow, CatalogItemRow, EventRow, NominationRow, ResponseRow
+from dinnerbell.db.models import AuditRow, CatalogItemRow, EventRow, NominationRow, ResponseRow, TagRow
+from dinnerbell.domain.going_out import STAYING_IN_NOTE
 from tests.conftest import invite, page, sign_in
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
@@ -155,3 +156,27 @@ def test_the_going_out_posts_refuse_a_missing_or_wrong_csrf_token(admin: TestCli
     assert going_out_rows(migrated) == before
     withdrawn = submit(admin, f"/events/{event_id}/nominations/{nomination.id}/withdraw", {"run": "1"})
     assert withdrawn.status_code == 303 and rows(migrated, NominationRow) == []  # the token is all it lacked
+
+
+def test_the_call_page_says_why_the_household_eats_at_home(
+    admin: TestClient, provider: FakeProvider, migrated: Settings, clock: FakeClock
+) -> None:
+    """More answered Go out, but Sam vetoed the only place's cuisine since: the call goes on at
+    home, and its page says why, above the picks."""
+    invite(admin, SAM, "Sam")
+    event_id = start(admin)
+    submit(admin, f"/events/{event_id}/respond", {"status": "in"})
+    submit(admin, f"/events/{event_id}/offer", {"role": "pickup", "offered": "1"})
+    (taco,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Taco Place"]
+    assert submit(admin, f"/events/{event_id}/nominate", {"item_id": str(taco.id), "run": "1"}).status_code == 303
+    sign_in_as(admin, provider, SAM)
+    submit(admin, f"/events/{event_id}/respond", {"status": "in", "going_out": "1"})
+    mexican = next(t for t in rows(migrated, TagRow) if t.name == "Mexican")
+    assert submit(admin, "/preferences/stance", {"target": f"tag:{mexican.id}", "level": "veto"}).status_code < 400
+    clock.advance(timedelta(minutes=90))
+    tick(admin, clock)
+    (event,) = rows(migrated, EventRow)
+    assert (event.state, event.going_out) == ("voting", "no_place")
+    html = page_text(page(admin.get(f"/events/{event_id}")))
+    assert f'<p class="small going-out-note">{STAYING_IN_NOTE}</p>' in html
+    assert "<h3>Proposals</h3>" in html and "Siam Garden" in html

@@ -254,6 +254,13 @@ EXAMPLES: list[tuple[n.Notification, str, str | None, str | None, int | None]] =
         None,
         SAM.id,  # each member who answered Go out, once a run (#57)
     ),
+    (
+        n.GoingOutAtHome(EVENT, SAM, WHEN),
+        f"event:7:run2:going_out_at_home:member{SAM.id}:{int(WHEN.timestamp() * 1_000_000)}",
+        None,
+        None,
+        SAM.id,  # each time the last live nomination goes (#57)
+    ),
 ]
 
 
