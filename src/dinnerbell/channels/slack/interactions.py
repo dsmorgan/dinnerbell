@@ -95,6 +95,7 @@ from dinnerbell.channels.slack.views import (
     invite_modal,
     log_modal,
     nominate_modal,
+    nomination_errors,
     offer_modal,
     parse_adjust,
     parse_assign,
@@ -1594,6 +1595,21 @@ class Interactions:
                 return {}
         return {}
 
+    async def _nomination_errors(self, user: str, origin: ids.ViewOrigin, form: NominationInput) -> dict[str, str]:
+        """Before the nominate modal closes: a place by name that needs its cuisine (#57). It only
+        reads; anything else is left to the save."""
+        if form.free_text is None or form.cuisine_id is not None:
+            return {}
+        async with self.sessionmaker() as db:
+            member = await slack_members.member_for_slack_user(db, user)
+            if member is None or not member.active:
+                return {}  # the save tells them
+            try:
+                view = await event_views.event_view(db, member, origin.event_id, now=self.clock())
+            except (*SHOWN_ERRORS, IllegalTransition):
+                return {}
+        return nomination_errors(view, form)
+
     async def _adjust(self, member: Member, origin: ids.ViewOrigin, form: Adjustment) -> str:
         event_id, run = origin.event_id, origin.run
         if run is None or origin.opened is None:  # pragma: no cover - _submission refuses those
@@ -2037,8 +2053,12 @@ class Interactions:
             log.warning("slack modal with values this app didn't write")
             await ack()
             return
-        if kind == "adjust":  # its rules need the call, and show next to the field they refuse
-            errors = await self._adjust_errors(user, origin, form)
+        if kind in {"adjust", "nominate"}:  # their rules need the call, and show next to the field they refuse
+            errors = await (
+                self._adjust_errors(user, origin, form)
+                if kind == "adjust"
+                else self._nomination_errors(user, origin, form)
+            )
             if errors:
                 await ack(response_action="errors", errors=errors)
                 return

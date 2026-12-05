@@ -23,7 +23,7 @@ from dinnerbell.channels.slack.messages import (
     GoingOutCard,
     going_out_refusal,
 )
-from dinnerbell.channels.slack.views import NO_PLACE, PICKS_AND_PLACE, PICKS_FOR_YOU, parse_nomination
+from dinnerbell.channels.slack.views import NO_PLACE, PICKS_AND_PLACE, PICKS_FOR_YOU, nominate_modal, parse_nomination
 from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels
 from dinnerbell.domain.events import NO_ROLES_OUT, STALE_CALL, EventRuleViolation, EventState, GoingOut, Status
@@ -221,9 +221,23 @@ async def test_nominate_opens_the_modal_and_saves_a_place(slack: Slack, house: H
     # The same place again: the service's own words, which name it.
     await slack.submit("Sam", ids.NOMINATE_VIEW, values, event_id, origin=origin)
     assert "Noodle Bar" in slack.ephemerals("Sam")[-1]
-    # A name with no cuisine: the short line.
-    await slack.submit("Sam", ids.NOMINATE_VIEW, state(free_text={"value": "Pho Corner"}), event_id, origin=origin)
-    assert slack.ephemerals("Sam")[-1] == GOING_OUT_REFUSALS["no_cuisine"]
+    # A name with no cuisine: refused under Cuisine, and the modal stays open.
+    told = len(slack.ephemerals("Sam"))
+    no_cuisine = state(free_text={"value": "Pho Corner"}, cuisine={"selected_option": None})
+    refused = await slack.submit("Sam", ids.NOMINATE_VIEW, no_cuisine, event_id, origin=origin)
+    assert json.loads(refused.body) == {
+        "response_action": "errors",
+        "errors": {"cuisine": GOING_OUT_REFUSALS["no_cuisine"]},
+    }
+    assert len(slack.ephemerals("Sam")) == told
+    # The catalog's own dine-in place by name needs none: it's that place.
+    by_name = state(free_text={"value": "taco  place"}, cuisine={"selected_option": None})
+    assert not (await slack.submit("Sam", ids.NOMINATE_VIEW, by_name, event_id, origin=origin)).body
+    view = await act(house, event_views.event_view, house["Sam"], event_id)
+    assert "Taco Place" in [n.place for n in view.nominations]
+    # Opened again, the modal marks the places nominated already.
+    marked = text_of(nominate_modal(view, origin))
+    assert "Taco Place (already nominated)" in marked and "Noodle Bar (already nominated)" in marked
     # Someone who isn't in: the going-out line for a shared code.
     await slack.submit("Lee", ids.NOMINATE_VIEW, values, event_id, origin=origin)
     assert slack.ephemerals("Lee")[-1] == GOING_OUT_REFUSALS["not_in"]
