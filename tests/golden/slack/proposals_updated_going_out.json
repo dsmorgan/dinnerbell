@@ -1,0 +1,141 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "text": "*Places to eat out for dinner · Thursday, Oct 22* for 3 people\nVote for any you'd enjoy. Voting closes at *5:15 PM*.",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*In:* Alex",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "proposal-24",
+      "text": {
+        "text": "*1. Taco Place* · Dine in · Mexican\n_Nominated by Sam._\n1 vote: <@U01ALEX>",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "proposal-actions-24",
+      "elements": [
+        {
+          "action_id": "vote",
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "Vote",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:24"
+        },
+        {
+          "action_id": "pick_menu",
+          "options": [
+            {
+              "text": {
+                "emoji": true,
+                "text": "Lock this",
+                "type": "plain_text"
+              },
+              "value": "lock:7:1:24"
+            },
+            {
+              "text": {
+                "emoji": true,
+                "text": "View on web",
+                "type": "plain_text"
+              },
+              "url": "https://dinnerbell.example.com/events/7",
+              "value": "nothing"
+            }
+          ],
+          "type": "overflow"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "block_id": "proposal-25",
+      "text": {
+        "text": "*2. <https://siam.example/menu|Siam Garden>* · Dine in · Thai\n_Picked for Kim._\nNo votes yet",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "proposal-actions-25",
+      "elements": [
+        {
+          "action_id": "vote",
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "Vote",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:25"
+        },
+        {
+          "action_id": "pick_menu",
+          "options": [
+            {
+              "text": {
+                "emoji": true,
+                "text": "Lock this",
+                "type": "plain_text"
+              },
+              "value": "lock:7:1:25"
+            },
+            {
+              "text": {
+                "emoji": true,
+                "text": "View on web",
+                "type": "plain_text"
+              },
+              "url": "https://dinnerbell.example.com/events/7",
+              "value": "nothing"
+            }
+          ],
+          "type": "overflow"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "block_id": "more",
+      "elements": [
+        {
+          "action_id": "add_proposal",
+          "text": {
+            "emoji": true,
+            "text": "Add a place",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7"
+        },
+        {
+          "action_id": "link_event",
+          "text": {
+            "emoji": true,
+            "text": "View on web",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://dinnerbell.example.com/events/7"
+        }
+      ],
+      "type": "actions"
+    }
+  ],
+  "text": "Places to eat out for dinner on Thursday, Oct 22: Taco Place, Siam Garden"
+}

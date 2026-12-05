@@ -72,7 +72,8 @@ from dinnerbell.domain.events import (
     tied_leaders,
     veto_participants,
 )
-from dinnerbell.domain.going_out import STAYING_IN_NOTE, Nomination
+from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL, STAYING_IN_NOTE, Nomination
+from dinnerbell.domain.going_out import count as count_going_out
 from dinnerbell.domain.going_out import live as live_nominations
 from dinnerbell.domain.household import Household
 from dinnerbell.domain.meals import MealLog
@@ -302,6 +303,8 @@ def event_info(ctx: CallContext) -> note.EventInfo:
         plan=plan_info(ctx),
         shuffle_note=event.shuffle_note if event.state is EventState.VOTING else None,
         going_out_note=STAYING_IN_NOTE if event.going_out is GoingOut.NO_PLACE else None,
+        going_out=event.going_out,
+        going_out_due_at=event.going_out_due_at if event.choosing_going_out else None,
     )
 
 
@@ -593,11 +596,41 @@ def call_opened(ctx: CallContext) -> note.CallOpened:
     away = {r.member_id for r in ctx.responses if r.away_until is not None}
     members = sorted(ctx.active_members, key=lambda m: m.display_name.casefold())
     mentions = tuple(ctx.person(m.id) for m in members if m.id not in away)
-    return note.CallOpened(event_info(ctx), mentions, roster(ctx), waiting_on(ctx), ctx.head_count)
+    return note.CallOpened(event_info(ctx), mentions, roster(ctx), waiting_on(ctx), ctx.head_count, **going_out(ctx))
 
 
 def call_updated(ctx: CallContext) -> note.CallUpdated:
-    return note.CallUpdated(event_info(ctx), roster(ctx), waiting_on(ctx), ctx.head_count)
+    return note.CallUpdated(event_info(ctx), roster(ctx), waiting_on(ctx), ctx.head_count, **going_out(ctx))
+
+
+def nominations(ctx: CallContext) -> tuple[note.NominationInfo, ...]:
+    """The places nominated to go out to that count now (#57), in the order they came."""
+    return tuple(
+        note.NominationInfo(n.id, nomination_place(ctx, n), ctx.person(n.member_id), n.dinnerbell_picks)
+        for n in ctx.live_nominations
+    )
+
+
+def nomination_place(ctx: CallContext, nomination: Nomination) -> str:
+    """A nomination in words: the place's name, or "Let Dinnerbell pick"."""
+    if nomination.dinnerbell_picks:
+        return DINNERBELL_PICKS_LABEL
+    if nomination.item_id is not None:
+        item = ctx.items.get(nomination.item_id)
+        return item.name if item is not None else "A removed place"
+    return nomination.free_text or ""
+
+
+def going_out(ctx: CallContext) -> dict[str, Any]:
+    """The call message's going-out fields (#57): while answers are open on a call with a
+    nomination, the nominations and the count each way so far. Nothing otherwise."""
+    if ctx.event.state is not EventState.COLLECTING or ctx.event.is_offer:
+        return {}
+    live = nominations(ctx)
+    if not live:
+        return {}
+    tally = count_going_out(ctx.responses, ctx.members)
+    return {"nominations": live, "at_home": tally.home, "going_out": tally.out}
 
 
 def proposals(ctx: CallContext) -> tuple[note.ProposalInfo, ...]:

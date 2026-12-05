@@ -28,7 +28,8 @@ Keep in mind:
 - A place that doesn't fit everyone who's in, because of a veto or a dietary need, is refused, as an added pick is.
 - To make a restaurant nominable from the catalog, tick **Dine in** under **How we get it**, or add `dine_in` to its `modes` in a [catalog file](catalog-format.md).
 - A re-run keeps the nominations and counts again when answers close.
-- Slack shows the new messages now; the split answer and nominating come to Slack in a later release. Until then, use the web app.
+- In Slack, tap **Answer** on the call to get your card. It has **In, at home**, **Go out**, **Nominate a place to go out**, and **Take back**, and so does your call on Dinnerbell's Home tab. The message about a new nomination has a **Go out** button.
+- After a tie, the coordinator's message has **Go out** and **Stay in**. An admin finds them on the Home tab, or in the call message's **⋯** menu.
 
 ## Join from the channel
 

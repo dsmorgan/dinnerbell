@@ -1,0 +1,140 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "text": "Thanks, Kim! Your answer for dinner on Thursday, Oct 22 is *Go out*. You can change it here until *4:30 PM*.",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "participation",
+      "elements": [
+        {
+          "action_id": "card_in_home",
+          "text": {
+            "emoji": true,
+            "text": "In, at home",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "card_go_out",
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "✓ Go out",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "card_maybe",
+          "text": {
+            "emoji": true,
+            "text": "Maybe",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "card_out",
+          "text": {
+            "emoji": true,
+            "text": "Out",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "away",
+          "text": {
+            "emoji": true,
+            "text": "Away until…",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "block_id": "roles",
+      "elements": [
+        {
+          "action_id": "card_offer_cook",
+          "text": {
+            "emoji": true,
+            "text": "I can cook",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "card_offer_pickup",
+          "text": {
+            "emoji": true,
+            "text": "I can pick up",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "card_offer_order",
+          "text": {
+            "emoji": true,
+            "text": "I'll order",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "card_coordinate",
+          "text": {
+            "emoji": true,
+            "text": "I'll coordinate",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "block_id": "more",
+      "elements": [
+        {
+          "action_id": "link_event",
+          "text": {
+            "emoji": true,
+            "text": "View on web",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://dinnerbell.example.com/events/7"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "elements": [
+        {
+          "text": "Don't want reminders? Turn them off in <https://dinnerbell.example.com/preferences|your preferences>.",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    }
+  ],
+  "text": "Your answer for dinner on Thursday, Oct 22: Go out."
+}

@@ -1,0 +1,108 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "text": "*Dinner decision · Thursday, Oct 22*\n*The household is going out for dinner: Taco Place* · Dine in · Mexican\nLocked in by <@U01ALEX>.",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "fields": [
+        {
+          "text": "*When*\n6:45 PM",
+          "type": "mrkdwn"
+        },
+        {
+          "text": "*Eating*\n3 people (1 guest)",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*Coordinating:* <@U01ALEX>\nThe coordinator sorts out the time, any reservation, and who drives.",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*In:* Alex, Sam",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "more",
+      "elements": [
+        {
+          "action_id": "mark_done",
+          "confirm": {
+            "confirm": {
+              "emoji": true,
+              "text": "Mark done",
+              "type": "plain_text"
+            },
+            "deny": {
+              "emoji": true,
+              "text": "Not yet",
+              "type": "plain_text"
+            },
+            "text": {
+              "emoji": true,
+              "text": "This ends the meal and adds it to the history.",
+              "type": "plain_text"
+            },
+            "title": {
+              "emoji": true,
+              "text": "Mark dinner done?",
+              "type": "plain_text"
+            }
+          },
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "Mark done",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7"
+        },
+        {
+          "action_id": "adjust",
+          "text": {
+            "emoji": true,
+            "text": "Adjust",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "link_event",
+          "text": {
+            "emoji": true,
+            "text": "View on web",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://dinnerbell.example.com/events/7"
+        },
+        {
+          "action_id": "cancel_call",
+          "text": {
+            "emoji": true,
+            "text": "Call it off",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "cancel:7:1"
+        }
+      ],
+      "type": "actions"
+    }
+  ],
+  "text": "Dinner on Thursday, Oct 22: going out to Taco Place at 6:45 PM"
+}

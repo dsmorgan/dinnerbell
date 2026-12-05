@@ -51,9 +51,12 @@ from dinnerbell.channels.slack.messages import (
     MARKERS,
     OFFER_VERBS,
     POST_NOW,
+    STAYING_IN,
+    GoingOutCard,
     adjust_button,
     answer_actions,
     coordinator_line,
+    going_out_buttons,
     join_late_button,
     mark_done_button,
     not_for_you_line,
@@ -365,13 +368,16 @@ def proposal_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     modes = [option(m.label, m.value) for m in MODE_ORDER]  # dine-in comes with going out (#57)
     late = origin.run is not None
     join_late = f"*{JOIN_LATE_PROMPT}* {JOIN_LATE_TO_ADD} {labels.LATE_VOTE_NOTE[v.late_vote_counts]}"
+    out = v.going_out  # the household is going out: a place to eat at, and no way to choose (#57)
     blocks: list[Block] = [
         _intro(v),
         *([section(join_late)] if late else []),
-        context(ADD_PICK_NOTE),
-        _input("mode", "How", {"type": "static_select", "options": modes, **CHOOSE_WAY}, optional=False),
+        context(ADD_PLACE_NOTE if out else ADD_PICK_NOTE),
     ]
-    groups, _ = _item_groups(v.items, picked=v.picked_item_ids, hint=v.meal_hint)
+    if not out:
+        blocks.append(_input("mode", "How", {"type": "static_select", "options": modes, **CHOOSE_WAY}, optional=False))
+    items = v.dine_in_items if out else v.items
+    groups, _ = _item_groups(items, picked=v.picked_item_ids, hint=v.meal_hint)
     if groups:
         catalog = {"type": "static_select", "option_groups": _with_none(groups), **NOTHING_PICKED}
         blocks.append(_input("item", "From the catalog", catalog))
@@ -382,10 +388,12 @@ def proposal_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
         cuisines = {"type": "static_select", "options": _tag_options(v.cuisine_tags), **CHOOSE_CUISINE}
         hint = "Needed for something new, so variety and vetoes still work."
         blocks.append(_input("cuisine", "Cuisine", cuisines, hint=hint))
-    return _modal("Add a proposal", ids.PROPOSAL_VIEW, origin, blocks, "Join late and add" if late else "Add")
+    title = "Add a place" if out else "Add a proposal"
+    return _modal(title, ids.PROPOSAL_VIEW, origin, blocks, "Join late and add" if late else "Add")
 
 
 JOIN_LATE_TO_ADD = "Adding a proposal joins you late, so you're in."
+ADD_PLACE_NOTE = "The household is going out, so add a place to eat at."
 ADD_PICK_NOTE = (
     "You'll be the one to pick it up, cook it, or order it, whichever way you choose. "
     "A home meal with a cook list you're not on needs one of its cooks to have offered to cook."
@@ -401,8 +409,12 @@ class ProposalInput:
 
 
 def parse_proposal(values: Any) -> ProposalInput:
+    """The Add a proposal modal's state. A modal with no **How** was drawn while the household is
+    going out (#57), so its place is dine-in; the service refuses that on any other call."""
     selected = _state(values, "mode").get("selected_option")
     raw = selected.get("value") if isinstance(selected, dict) else None
+    if not _shown(values, "mode"):
+        raw = Mode.DINE_IN.value
     if raw not in {m.value for m in Mode}:
         raise FormError("mode", "Pick how you'd get it.")
     mode = Mode(str(raw))
@@ -413,6 +425,92 @@ def parse_proposal(values: Any) -> ProposalInput:
     if text is not None and cuisine is None:
         raise FormError("cuisine", "Choose a cuisine for it, so variety and vetoes still work.")
     return ProposalInput(mode, item, text, cuisine if text is not None else None)
+
+
+# Going out (#57) ----------------------------------------------------------------------------------
+
+NOMINATE_NOTE = "Nominating answers you Go out. Everyone who answered In, at home hears about it."
+PICKS_FOR_YOU = "dinnerbell_picks"
+"""The value of the one choice in **Let Dinnerbell pick**'s checkbox."""
+PICKS_AND_PLACE = f"{labels.DINNERBELL_PICKS}, or name a place, but not both."
+NO_PLACE = f"Pick a place from the catalog, type a name, or check {labels.DINNERBELL_PICKS}."
+NAMED_PLACE_HINT = "A place the catalog has as dine-in needs no cuisine. Anything else does."
+
+
+def going_out_card(v: EventView) -> GoingOutCard:
+    """What ``v``'s member's card and Home show about going out while answers are open (#57)."""
+    if v.event.state is not EventState.COLLECTING or v.offer is not None:
+        return GoingOutCard()
+    count = v.going_out_count
+    return GoingOutCard(
+        split=v.can.go_out,
+        can_nominate=v.can.nominate,
+        places=tuple((n.place, n.by.name) for n in v.nominations),
+        yours=tuple((n.id, n.place) for n in v.nominations if n.mine),
+        at_home=count.home if count is not None else 0,
+        going_out=count.out if count is not None else 0,
+    )
+
+
+def nominate_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
+    """**Nominate a place** (#57): a restaurant marked dine-in, a place by name with its cuisine,
+    or **Let Dinnerbell pick**. ``origin.run`` is the run of the call, which nominating checks."""
+    blocks: list[Block] = [_intro(v), context(NOMINATE_NOTE)]
+    groups, _ = _item_groups(v.dine_in_items)
+    if groups:
+        catalog = {"type": "static_select", "option_groups": _with_none(groups), **NOTHING_PICKED}
+        blocks.append(_input("item", "From the catalog", catalog))
+    name: Block = {"type": "plain_text_input", "max_length": MAX_SUGGESTION_LENGTH}
+    blocks.append(_input("free_text", "Or a place by name", name))
+    if v.cuisine_tags:
+        cuisines = {"type": "static_select", "options": _tag_options(v.cuisine_tags), **CHOOSE_CUISINE}
+        blocks.append(_input("cuisine", "Cuisine", cuisines, hint=NAMED_PLACE_HINT))
+    picks: Block = {"type": "checkboxes", "options": [option(labels.DINNERBELL_PICKS, PICKS_FOR_YOU)]}
+    hint = "Dinnerbell draws dine-in places that suit everyone, as it draws picks."
+    blocks.append(_input("dinnerbell_picks", "Or", picks, hint=hint))
+    return _modal("Nominate a place", ids.NOMINATE_VIEW, origin, blocks, "Nominate")
+
+
+@dataclass(frozen=True, slots=True)
+class NominationInput:
+    item_id: int | None = None
+    free_text: str | None = None
+    cuisine_id: int | None = None
+    dinnerbell_picks: bool = False
+
+
+def parse_nomination(values: Any) -> NominationInput:
+    """The nominate modal's state: exactly one of a catalog place, a name, or **Let Dinnerbell
+    pick**. Whether a name needs its cuisine is the service's to say: a name the catalog has as a
+    dine-in restaurant needs none."""
+    checked = _picked_values(values, "dinnerbell_picks")
+    if not set(checked) <= {PICKS_FOR_YOU}:
+        raise ids.BadValue("not a nomination choice")
+    item = _picked(values, "item", clearable=True)
+    text = _text(values, "free_text").strip() or None
+    if checked:
+        if item is not None or text is not None:
+            raise FormError("dinnerbell_picks", PICKS_AND_PLACE)
+        return NominationInput(dinnerbell_picks=True)
+    if item is None and text is None:
+        raise FormError("free_text", NO_PLACE)
+    if item is not None and text is not None:
+        raise FormError("free_text", BOTH_ITEMS)
+    return NominationInput(item_id=item, free_text=text, cuisine_id=_picked(values, "cuisine") if text else None)
+
+
+GOING_OUT_MODALS = {
+    True: (labels.GO_OUT, ids.GO_OUT_VIEW, f"{labels.EATING_OUT} The vote is among places to eat at."),
+    False: (labels.STAY_IN, ids.STAY_IN_VIEW, STAYING_IN),
+}
+
+
+def going_out_modal(v: EventView, out: bool, origin: ids.ViewOrigin) -> dict[str, Any]:
+    """The confirmation of **Go out** or **Stay in** from the call's ⋯ after a tie (#57), which
+    can't confirm one option and not the others. ``origin.run`` is the run, which choosing checks."""
+    title, callback_id, effect = GOING_OUT_MODALS[out]
+    blocks = [_intro(v), section(f"The answers tied. {escape(effect)}")]
+    return _modal(title, callback_id, origin, blocks, title, close="Not yet")
 
 
 # Call it off and Close now (FR-56) ----------------------------------------------------------------
@@ -575,9 +673,11 @@ def adjust_opened(v: EventView) -> ids.Opened:
     are now. It goes in the modal's metadata, so saving can tell what the person changed from
     what changed elsewhere since."""
     choice, decision = v.roles, v.decision
-    if choice is None or decision is None:
+    if decision is None:
         raise ValueError("an Adjust modal needs a decided call")
     at = decision.meal_time.astimezone(ZoneInfo(v.info.timezone))
+    if choice is None:  # going out (#57): only the time and who coordinates change
+        return ids.Opened(time(at.hour, at.minute), None, v.event.coordinator_id, item_id=v.event.decided_item_id)
     holders = {a.role: a.member.id for a in decision.assignments}
     pickup = holders.get(AssignmentRole.PICKUP) if choice.mode is Mode.PICKUP else None
     lead = holders.get(choice.lead)
@@ -632,28 +732,33 @@ def adjust_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     can't redraw a field when another changes, so "Who picks up" shows whenever the place allows
     pickup, and counts only for a pickup."""
     choice, decision, opened = v.roles, v.decision, origin.opened
-    if choice is None or decision is None or opened is None or opened.coordinator_id is None:
+    if decision is None or opened is None or opened.coordinator_id is None:
         raise ValueError("an Adjust modal needs a decided call, with what it opened with")
     item = decision.proposal.item.name
-    people = [option(p.name, str(p.id)) for p in choice.people[:MAX_ASSIGN_PEOPLE]]
-    other_ways = len(choice.modes) > 1 or (bool(choice.modes) and choice.mode not in choice.modes)
-    switchable = other_ways and opened.mode is not None and bool(people)
-    place = "the place, " if v.can.change_place else ""
-    what = f"the time, {place}how you get it, who does what" if switchable else f"the time, {place}who does what"
+    if choice is None:  # going out has no roles (#57): only the time and who coordinates
+        people = [option(p.member.name, str(p.member.id)) for p in decision.participants[:MAX_ASSIGN_PEOPLE]]
+        switchable = False
+        what = "the time"
+    else:
+        people = [option(p.name, str(p.id)) for p in choice.people[:MAX_ASSIGN_PEOPLE]]
+        other_ways = len(choice.modes) > 1 or (bool(choice.modes) and choice.mode not in choice.modes)
+        switchable = other_ways and opened.mode is not None and bool(people)
+        place = "the place, " if v.can.change_place else ""
+        what = f"the time, {place}how you get it, who does what" if switchable else f"the time, {place}who does what"
     blocks: list[Block] = [
         _intro(v),
         section(f"*{escape(item)}*: change {what}, or who coordinates. Only what you change is saved."),
         _input("meal_time", "Meal time", {"type": "timepicker", **_hhmm(opened.meal_time)}, optional=False),
         *(_place_blocks(v, opened) if v.can.change_place else ()),
     ]
-    if switchable:
+    if switchable and choice is not None:
         modes = [option(m.label, m.value) for m in choice.modes]
         how: Block = {"type": "static_select", "options": modes, **CHOOSE_WAY}
         way = next((o for o in modes if o["value"] == choice.mode.value), None)
         if way is not None:  # the catalog may have dropped the decided way since
             how["initial_option"] = way
         blocks.append(_input("mode", "How", how, optional=False))
-    if people:
+    if people and choice is not None:
         # Left empty, a role nobody holds goes to its first volunteer; one held by someone no
         # longer listed, such as a member made inactive, keeps them (#239).
         who = _people_select(choice, opened.assignee_id, first_who_offered=opened.assignee_id is None)
@@ -1112,10 +1217,11 @@ def _voting_lines(v: EventView, picks_url: str | None) -> list[str]:
         lines.append(f"You voted for *{'*, *'.join(voted)}*.")
     elif v.can.vote:
         lines.append("You haven't voted yet.")
+    picks = "places to eat out" if v.going_out else "proposals"  # going out (#57)
     if picks_url:
-        lines.append(f"<{picks_url}|See the proposals and vote in the channel>")
+        lines.append(f"<{picks_url}|See the {picks} and vote in the channel>")
     else:
-        lines.append("The proposals are posted in the channel.")
+        lines.append(f"The {picks} are posted in the channel.")
     return lines
 
 
@@ -1125,7 +1231,8 @@ def _plan_lines(v: EventView, member_id: int | None) -> list[str]:
     if decision is None:
         return []
     at = local_clock(decision.meal_time, v.info.timezone)
-    lines = [f"The plan: *{escape(decision.proposal.item.name)}* at {at}"]
+    out = "going out to " if decision.proposal.mode is Mode.DINE_IN else ""  # #57
+    lines = [f"The plan: {out}*{escape(decision.proposal.item.name)}* at {at}"]
     roles = [a.role for a in decision.assignments if a.member.id == member_id and a.role in DOING]
     if roles and v.event.state is EventState.DECIDED:
         lines.append(f"You're {' and '.join(DOING[r] for r in roles)}.")
@@ -1134,6 +1241,17 @@ def _plan_lines(v: EventView, member_id: int | None) -> list[str]:
 
 DOING = {AssignmentRole.COOK: "cooking", AssignmentRole.PICKUP: "picking up", AssignmentRole.ORDER: "ordering"}
 """Roles the decided card names; coordinating has its own line."""
+GOING_OUT_WORDS = {False: "You're in, at home.", True: "You're in, and you'd go out."}
+"""Home's line for an in once the call has a nomination (#57)."""
+
+
+def _tie_line(v: EventView) -> str:
+    """While the coordinator or an admin chooses after a tie on going out (#57), plain words."""
+    who = v.info.coordinator.name if v.info.coordinator is not None else "An admin"
+    due = v.event.going_out_due_at
+    until = f" by {local_clock(due, v.info.timezone)}" if due is not None else ""
+    tie = "It's a tie between eating at home and going out."
+    return f"{tie} {who} chooses{until}. If nobody does, the household goes out."
 
 
 def _event_card(
@@ -1146,9 +1264,11 @@ def _event_card(
     picks_url: str | None = None,
 ) -> list[Block]:
     """A call on Home: two blocks, or four while answers are open, when the member's Your answer
-    card buttons take two rows of their own above the call's other buttons (#84). While voting,
+    card buttons take two rows of their own above the call's other buttons (#84), and five with
+    **Nominate a place** or **Take back** in a row of their own (#57). While voting,
     ``picks_url`` links the picks post in the channel, when Home has its link."""
     state = v.event.state
+    going = going_out_card(v) if not guest else GoingOutCard()
     day = "" if v.event.day == today else f" · {day_label(v.event.day)}"  # posted early (#59)
     lines = [f"*{v.event.slot.value.capitalize()}*{day} · {state.label}"]
     if v.mine is not None and v.mine.late:  # #76
@@ -1160,6 +1280,8 @@ def _event_card(
             lines.append(not_for_you_line(v.not_for_me))
     elif v.mine is not None:
         mine = STATUS_WORDS[v.mine.status]
+        if going.split and v.mine.is_in:  # #57
+            mine = GOING_OUT_WORDS[v.mine.going_out]
         if v.mine.guests and v.mine.status is not Status.OUT:
             mine += f" You're bringing {plural(v.mine.guests, 'guest')}."
         if v.mine.offers:
@@ -1170,8 +1292,11 @@ def _event_card(
     coordinating = coordinator_line(v.info, member_id) if state in OPEN_STATES else None
     if coordinating is not None:
         lines.append(coordinating)
+    lines += going.lines() if v.can.respond else []
     if v.decision is not None:
         lines += _plan_lines(v, member_id)
+    elif state is EventState.VOTING and v.choosing_going_out:  # #57: no picks are posted yet
+        lines.append(escape(_tie_line(v)))
     elif state is EventState.VOTING:
         lines += _voting_lines(v, picks_url)
     if state is EventState.CANCELLED and v.info.ended_by is not None:
@@ -1185,19 +1310,26 @@ def _event_card(
         # Slack doesn't fold it into "+ N more". A guest is in or out, with no details (#38).
         # Rows for a member's guests without Slack stay on the card: Home's budget (#51) has
         # no room for two blocks per guest.
-        answer = answer_actions(v.info, v.mine, guest=guest, can_invite=v.can.invite, away_end=v.away_end)
+        answer = answer_actions(
+            v.info, v.mine, guest=guest, can_invite=v.can.invite, away_end=v.away_end, split=going.split
+        )
         if v.away_line is not None:
             lines.append(f"_{escape(v.away_line)}_")
         rows = [
             actions(*answer.participation, block_id=f"answer-{v.id}"),
             actions(*answer.roles, block_id=f"roles-{v.id}"),
         ]
+        nominating = going.buttons(v.info)  # #57: a row of its own, at most four buttons
+        if nominating:
+            rows.append(actions(*nominating, block_id=f"going-out-{v.id}"))
         buttons += answer.more
     elif v.can.late_roles:  # a late joiner pitches in while voting (#76), and can coordinate
         roles = answer_actions(v.info, v.mine, guest=guest).roles
         rows = [actions(*roles, block_id=f"roles-{v.id}")]
     elif v.can.claim:  # someone can still take the vote in hand (#149)
         buttons.append(button(labels.COORDINATE, ids.CARD_COORDINATE, ids.card_value(v.id, v.event.run)))
+    if v.can.choose_going_out:  # after a tie, for the coordinator or an admin (#57)
+        buttons += going_out_buttons(v.info)
     if v.can.join_late:
         buttons.append(join_late_button(v.info))
     if v.can.mark_done:
