@@ -1367,6 +1367,14 @@ def test_0015_adds_the_coordinator_columns_and_downgrade_drops_them(settings: Se
     assert [tuple(r)[: -len(EVENT_ADDED)] for r in after["rows"]["event"]] == before["rows"]["event"]  # type: ignore[index]
     assert {tuple(r)[-len(EVENT_ADDED) :] for r in after["rows"]["event"]} == {EVENT_ADDED_EMPTY}  # type: ignore[index]
     assert after["indexes"] == before["indexes"]
+    # 0049 (#57) changes the mode check and adds the going-out one; every other constraint stays.
+    changed = ("ck_event_mode", "ck_event_going_out")
+    assert [c for c in after["constraints"] if not any(n in c for n in changed)] == [  # type: ignore[attr-defined]
+        c
+        for c in before["constraints"]  # type: ignore[attr-defined]
+        if not any(n in c for n in changed)
+    ]
+    assert any("dine_in" in c for c in after["constraints"])  # type: ignore[attr-defined]
     engine = create_sync_engine(settings.sync_database_url)
     try:
         with engine.begin() as c:  # a call in flight can use them
@@ -3218,26 +3226,70 @@ def _count(settings: Settings, sql: str) -> int:
         engine.dispose()
 
 
+REBUILT = ("event", "proposal", "feedback")
+"""The tables 0049 rebuilds to change their mode check, and ``event``'s to add ``going_out``'s."""
+A_RATING = (
+    "INSERT INTO feedback (household_id, meal_id, member_id, rating, place_issues, cook_thanks, item_id, item_name, "
+    "item_kind, participants, mode, created_at, updated_at) "
+    "VALUES (1, 1, 1, 'loved', '[]', 0, 1, 'X', 'restaurant', '[]', 'pickup', :t, :t)"
+)
+
+
+def _rebuilt_schema(settings: Settings) -> dict[str, object]:
+    """The constraints, indexes, and foreign keys of the tables 0049 rebuilds, leaving out the
+    mode and going-out checks, which 0049 changes on purpose."""
+    engine = create_engine(settings.sync_database_url)
+    try:
+        with engine.connect() as c:
+            schema: dict[str, object] = {}
+            for table in REBUILT:
+                sql: str = c.execute(text("SELECT sql FROM sqlite_master WHERE name = :n"), {"n": table}).scalar_one()
+                lines = (line.strip().rstrip(",") for line in sql.splitlines())
+                changed = (f"ck_{table}_mode", "ck_event_going_out")
+                schema[f"{table} constraints"] = sorted(
+                    line for line in lines if "CONSTRAINT" in line and not any(name in line for name in changed)
+                )
+                schema[f"{table} indexes"] = c.execute(
+                    text("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = :n ORDER BY name"),
+                    {"n": table},
+                ).all()
+                schema[f"{table} keys"] = sorted(
+                    tuple(k[2:]) for k in c.exec_driver_sql(f"PRAGMA foreign_key_list({table})").all()
+                )
+            assert c.execute(text("PRAGMA foreign_key_check")).all() == []
+    finally:
+        engine.dispose()
+    return schema
+
+
 def test_0049_keeps_every_call_takes_dine_in_and_downgrade_refuses_while_any_is(settings: Settings) -> None:
-    """Up rebuilds ``event``, ``proposal``, and ``feedback`` to take ``dine_in`` without losing a
-    row or an ID's high-water mark, gives every answer ``going_out`` false, and adds an empty
-    ``nomination`` table. Down refuses while a dine-in call exists, and changes nothing; without
-    one it drops what up added."""
+    """Up rebuilds ``event``, ``proposal``, and ``feedback`` to take ``dine_in`` without changing a
+    row, a constraint, an index, a foreign key, or an ID's high-water mark; gives every answer
+    ``going_out`` false; and adds an empty ``nomination`` table. Down refuses while a dine-in call,
+    pick, feedback row, or catalog item exists, and changes nothing; without one it gives back the
+    0048 database exactly."""
     from alembic.util.exc import CommandError
 
     _upgrade_to(settings, BEFORE_GOING_OUT)
     _populate_calls(settings)
-    _execute(settings, "DELETE FROM proposal WHERE id = 1")  # a shuffle's: the mark stays at 1
+    _execute(settings, A_RATING, "DELETE FROM proposal WHERE id = 1")  # a shuffle's: the mark stays at 1
     before = _rows_outside_m4(settings)
+    schema = _rebuilt_schema(settings)
     marks = _sequences(settings)
+    assert before["event"] and before["feedback"] and before["response"]
 
     _upgrade_to(settings, GOING_OUT_REVISION)
     after = _rows_outside_m4(settings)
     assert _count(settings, "SELECT count(*) FROM nomination") == 0
-    assert len(after["event"]) == len(before["event"]) and len(after["proposal"]) == len(before["proposal"])
+    assert [tuple(r)[: -len(GOING_OUT_EVENT_COLUMNS)] for r in after["event"]] == before["event"]  # type: ignore[arg-type]
+    assert {tuple(r)[-len(GOING_OUT_EVENT_COLUMNS) :] for r in after["event"]} == {(None, None, None, 0)}  # type: ignore[arg-type]
+    assert [tuple(r)[:-1] for r in after["response"]] == before["response"]  # type: ignore[arg-type]
+    assert {tuple(r)[-1] for r in after["response"]} == {0}  # type: ignore[arg-type]
+    assert {k: v for k, v in after.items() if k not in {"event", "response"}} == {
+        k: v for k, v in before.items() if k not in {"event", "response"}
+    }
+    assert _rebuilt_schema(settings) == schema
     assert {k: v for k, v in _sequences(settings).items() if k in marks} == marks
-    assert _count(settings, "SELECT count(*) FROM response WHERE going_out") == 0
-    assert _count(settings, "SELECT count(*) FROM event WHERE going_out IS NOT NULL OR going_out_tied") == 0
     _execute(
         settings,
         "UPDATE event SET decided_mode = 'dine_in' WHERE id = 1",
@@ -3248,9 +3300,26 @@ def test_0049_keeps_every_call_takes_dine_in_and_downgrade_refuses_while_any_is(
         _downgrade_to(settings, BEFORE_GOING_OUT)
     assert _count(settings, "SELECT count(*) FROM nomination") == 1
 
-    _execute(settings, "UPDATE event SET decided_mode = 'pickup' WHERE id = 1")
+    _execute(settings, "UPDATE event SET decided_mode = 'pickup' WHERE id = 1", "DELETE FROM nomination")
     _downgrade_to(settings, BEFORE_GOING_OUT)
-    down = _rows_outside_m4(settings)
     assert _count(settings, "SELECT count(*) FROM sqlite_master WHERE name = 'nomination'") == 0
-    assert len(down["event"]) == len(before["event"]) and len(down["response"]) == len(before["response"])
+    assert _rows_outside_m4(settings) == before
+    assert _rebuilt_schema(settings) == schema
     assert _sequences(settings) == marks
+
+
+def test_0049_downgrade_refuses_while_a_catalog_item_can_be_had_dine_in(settings: Settings) -> None:
+    """The old code can't read a catalog item that lists ``dine_in``, so every catalog load would
+    fail. Down refuses while one exists, and changes nothing."""
+    from alembic.util.exc import CommandError
+
+    _upgrade_to(settings, GOING_OUT_REVISION)
+    _populate_calls(settings)
+    _execute(settings, 'UPDATE catalog_item SET modes = \'["pickup", "dine_in"]\' WHERE id = 1')
+    with pytest.raises((RuntimeError, CommandError), match=r"1 dine-in .*catalog item"):
+        _downgrade_to(settings, BEFORE_GOING_OUT)
+    assert _count(settings, "SELECT count(*) FROM sqlite_master WHERE name = 'nomination'") == 1
+
+    _execute(settings, "UPDATE catalog_item SET modes = '[\"pickup\"]' WHERE id = 1")
+    _downgrade_to(settings, BEFORE_GOING_OUT)
+    assert _count(settings, "SELECT count(*) FROM sqlite_master WHERE name = 'nomination'") == 0

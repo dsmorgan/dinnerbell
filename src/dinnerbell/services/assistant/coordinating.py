@@ -58,7 +58,6 @@ from dinnerbell.domain.assistant_coordinating import (
 from dinnerbell.domain.assistant_drafts import Draft, DraftKind, day_words
 from dinnerbell.domain.catalog import MODE_ORDER, CatalogItem, Mode, name_key
 from dinnerbell.domain.events import (
-    LEAD_ROLE,
     MAX_SHUFFLES,
     OPEN_STATES,
     AssignmentRole,
@@ -501,9 +500,11 @@ async def plan(
         raise ToolRefusal(NO_PICKUP)
     # Adjust names someone only when they differ from who has the role now, so naming the same
     # person again would change nothing that the card says it changes.
-    for who, holder, role in ((lead, opened.assignee_id, LEAD_ROLE[opened.mode]), (pickup, opened.pickup_id, None)):
-        if who is not None and who == holder:
-            does = ROLE_DOES[role or AssignmentRole.PICKUP]
+    # Going out has no lead role (#57), and naming anyone for one was refused above.
+    roles_now = ((lead, opened.assignee_id, lead_role(opened.mode)), (pickup, opened.pickup_id, AssignmentRole.PICKUP))
+    for who, holder, role in roles_now:
+        if who is not None and who == holder and role is not None:
+            does = ROLE_DOES[role]
             raise ToolRefusal(ALREADY.format(label=label(who), does=does))
     by_part = {
         "assignee": label(lead) if lead is not None else "",

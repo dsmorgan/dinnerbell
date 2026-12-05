@@ -304,6 +304,9 @@ class GoingOut(StrEnum):
     """More answered In, at home, or a tie went that way: the call goes on as usual."""
     TIED = "tied"
     """As many each way: the coordinator or an admin chooses, within the household's wait."""
+    NO_PLACE = "no_place"
+    """More answered Go out, or a tie went that way, but no nominated place fits everyone who's in
+    any more: the household eats at home, and the call says why."""
 
 
 CHOOSING_GOING_OUT = "First choose whether the household stays in or goes out."
@@ -1795,7 +1798,13 @@ def early_close_at(
     last_change = max(r.updated_at for r in this_run if r.updated_at is not None)
     if not any(r.is_in for r in this_run):
         return last_change
-    covered = head_count(this_run) < MIN_HEAD_COUNT or bool(coverage.cooks or coverage.pickups or coverage.orderers)
+    # Everyone who's in answered Go out (#57): going out needs nobody to cook, pick up, or order.
+    everyone_out = all(r.going_out for r in this_run if r.is_in)
+    covered = (
+        head_count(this_run) < MIN_HEAD_COUNT
+        or everyone_out
+        or bool(coverage.cooks or coverage.pickups or coverage.orderers)
+    )
     return last_change + EARLY_CLOSE_QUIET if covered else None
 
 

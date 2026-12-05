@@ -125,7 +125,7 @@
     {#- Once someone nominates a place, In is In, at home or Go out (#57). -#}
     {% if v.can.go_out and status.value == "in" %}
     {% set is_in = mine is not none and mine.status == status %}
-    {{ act(e.id, base ~ "/respond", labels.IN_AT_HOME, "button answer-option", {"status": status.value}, current=(is_in and not mine.going_out)) }}
+    {{ act(e.id, base ~ "/respond", labels.IN_AT_HOME, "button answer-option", {"status": status.value, "going_out": "0"}, current=(is_in and not mine.going_out)) }}
     {{ act(e.id, base ~ "/respond", labels.GO_OUT, "button answer-option", {"status": status.value, "going_out": "1"}, current=(is_in and mine.going_out)) }}
     {% else %}
     {{ act(e.id, base ~ "/respond", labels.ANSWER_LABELS[status], "button answer-option", {"status": status.value}, current=(mine is not none and mine.status == status)) }}

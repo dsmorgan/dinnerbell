@@ -12,6 +12,7 @@ import pytest
 from dinnerbell.domain.catalog import CatalogItem, ItemKind, Meal, Mode
 from dinnerbell.domain.events import (
     CHOOSING_GOING_OUT,
+    EARLY_CLOSE_QUIET,
     GOING_OUT_PICKS,
     HOME_PICKS,
     NO_ROLES_OUT,
@@ -30,11 +31,14 @@ from dinnerbell.domain.events import (
     check_pick_mode,
     default_roles,
     due_step,
+    early_close_at,
     lead_role,
     roles_unclear,
 )
 from dinnerbell.domain.going_out import (
+    ALREADY_CHOSEN,
     MAX_NOMINATIONS_PER_MEMBER,
+    WAIT_RAN_OUT,
     GoingOutCount,
     Nomination,
     check_can_choose,
@@ -158,9 +162,28 @@ def test_the_coordinator_or_an_admin_chooses_after_a_tie() -> None:
     with pytest.raises(EventRuleViolation) as member_refused:
         check_can_choose(tie, member(2))
     assert member_refused.value.code == "not_coordinator"
-    with pytest.raises(EventRuleViolation) as settled:
-        check_can_choose(replace(tie, going_out=GoingOut.OUT), member(1))
-    assert settled.value.code == "not_tied"
+    for settled, said in (
+        (replace(tie, going_out=GoingOut.HOME, going_out_by=3), ALREADY_CHOSEN),
+        (replace(tie, going_out=GoingOut.OUT), WAIT_RAN_OUT),  # nobody chose in time
+        (replace(tie, going_out=GoingOut.NO_PLACE), WAIT_RAN_OUT),
+    ):
+        with pytest.raises(EventRuleViolation) as again:
+            check_can_choose(settled, member(1))
+        assert (str(again.value), again.value.code) == (said, "already_chosen")
+    with pytest.raises(EventRuleViolation) as never_tied:
+        check_can_choose(event(EventState.VOTING, going_out=GoingOut.OUT), member(1))
+    assert never_tied.value.code == "not_tied"
+
+
+def test_a_call_where_everyone_in_goes_out_closes_early_with_no_role_offered() -> None:
+    """Going out needs nobody to cook, pick up, or order, so it closes early without an offer.
+    One member in, at home, still needs one."""
+    collecting = event(respond_deadline=FAR, vote_deadline=None)
+    changed = NOW - timedelta(minutes=5)
+    answers = [replace(answer(1, out=True), updated_at=changed), replace(answer(2, out=True), updated_at=changed)]
+    assert early_close_at(collecting, answers, [1, 2], Coverage()) == changed + EARLY_CLOSE_QUIET
+    one_home = [answers[0], replace(answers[1], going_out=False)]
+    assert early_close_at(collecting, one_home, [1, 2], Coverage()) is None
 
 
 def test_while_tied_nobody_votes_or_shuffles() -> None:

@@ -236,30 +236,37 @@ async def respond(
     event_id: int,
     status: Status,
     *,
-    going_out: bool = False,
+    going_out: bool | None = None,
     run: int | None = None,
     now: datetime,
 ) -> None:
     """``run``, when given, is the run the actor saw (``check_run``), as on a Slack card. In turns
     on the actor's usual offers, once per call (#180, ``with_usual_offers``).
 
-    ``going_out`` answers **Go out** (#57): in, and for going out, once the call has a nomination
-    (``going_out.check_can_go_out``). In without it is **In, at home**."""
+    ``going_out`` (#57): True answers **Go out**, once the call has a nomination, counting one
+    the actor's own answer brings back (``going_out.check_can_go_out``); False answers **In, at
+    home**. None, from a surface that doesn't ask, keeps what an In had, and means at home
+    otherwise. Only an In goes out."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, answer_action(status))
         check_run(event, run)
         check_can_respond(event, actor, invited=await _invited(db, event, actor))
         ctx = await load(db, event)
+        current = ctx.response_of(actor.id)
+        new = with_usual_offers(with_status(current, actor.id, status, now), actor)
         if going_out:
-            check_can_go_out(event, actor, live_nominations(ctx.nominations, ctx.responses))
-        new = with_usual_offers(with_status(ctx.response_of(actor.id), actor.id, status, now), actor)
-        new = replace(new, going_out=going_out and status is Status.IN)
+            # Their own nomination counts once this answer makes them in again.
+            answers = [r for r in ctx.responses if r.member_id != actor.id] + [new]
+            check_can_go_out(event, actor, live_nominations(ctx.nominations, answers))
+        keeps = current is not None and current.is_in and current.going_out
+        wants = keeps if going_out is None else going_out
+        new = replace(new, going_out=wants and status is Status.IN)
         await ResponseRepository(db).save(actor.household_id, event.id, new, now)
         if drops_coordinating(event, new):  # whoever coordinates is in (#154)
             await cc.release_coordinator(db, event, actor, why="out", now=now)  # updates the messages
         else:
             await _roster_changed(db, event, now)
-        activity.action(db, "answer", event, actor, answer=status.value, going_out=going_out)
+        activity.action(db, "answer", event, actor, answer=status.value, going_out=new.going_out)
 
 
 async def offer_role(

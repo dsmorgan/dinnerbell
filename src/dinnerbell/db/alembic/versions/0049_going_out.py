@@ -3,7 +3,7 @@
 what the answers said.
 
 - ``event.decided_mode``, ``proposal.mode``, and ``feedback.mode`` accept ``dine_in``.
-- ``event`` gains ``going_out`` (``out``, ``home``, or ``tied``, or null), ``going_out_due_at``
+- ``event`` gains ``going_out`` (``out``, ``home``, ``tied``, or ``no_place``, or null), ``going_out_due_at``
   (the end of the wait to choose after a tie), ``going_out_by`` (who chose), and
   ``going_out_tied``.
 - ``response`` gains ``going_out``: in, and answered Go out. Every answer so far is false.
@@ -17,9 +17,9 @@ call's rows, ``proposal`` of its votes, so this refuses to run with foreign keys
 cascade-delete them, as 0013 does. ``run_migrations`` turns them off. ``event`` and ``proposal``
 are AUTOINCREMENT, and each keeps its high-water mark across the rebuild.
 
-A downgrade refuses while any dine-in call, pick, or feedback exists, rather than delete them:
-the old checks can't store them. Production never downgrades; it rolls back by restoring the
-backup taken before the upgrade (docs/setup.md, "Roll back").
+A downgrade refuses while any dine-in call, pick, feedback, or catalog item exists, rather than
+change them: the old checks can't store them, and the old code can't read the item. Production
+never downgrades; it rolls back by restoring the backup taken before the upgrade (docs/setup.md, "Roll back").
 
 Revision ID: 0049_going_out
 Revises: 0048_memory_fact_by_member
@@ -45,7 +45,8 @@ FOREIGN_KEYS_ON = (
     "proposals, votes, assignments, and outbox rows. Run migrations with `dinnerbell migrate`, which turns them off."
 )
 DINE_IN_LEFT = (
-    "This database has {count} dine-in call(s), pick(s), or feedback row(s), which {revision} can't store. "
+    "This database has {count} dine-in call(s), pick(s), feedback row(s), or catalog item(s), which {revision} "
+    "can't store or read. "
     "Restore the backup taken before the upgrade instead."
 )
 WITH_DINE_IN = "('cook', 'pickup', 'delivery', 'dine_in')"
@@ -99,7 +100,9 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("going_out_due_at", UTCDateTime(), nullable=True))
         batch_op.add_column(sa.Column("going_out_by", sa.Integer(), nullable=True))
         batch_op.add_column(sa.Column("going_out_tied", sa.Boolean(), server_default=sa.false(), nullable=False))
-        batch_op.create_check_constraint("going_out", "going_out IS NULL OR going_out IN ('out', 'home', 'tied')")
+        batch_op.create_check_constraint(
+            "going_out", "going_out IS NULL OR going_out IN ('out', 'home', 'tied', 'no_place')"
+        )
     _restore_sequence("event", before)
     op.add_column("response", sa.Column("going_out", sa.Boolean(), server_default=sa.false(), nullable=False))
     op.create_table(
@@ -148,6 +151,8 @@ def downgrade() -> None:
             "SELECT count(*) FROM event WHERE decided_mode = 'dine_in'",
             "SELECT count(*) FROM proposal WHERE mode = 'dine_in'",
             "SELECT count(*) FROM feedback WHERE mode = 'dine_in'",
+            # The old code can't read a catalog item that can be had dine-in, so every catalog load would fail.
+            "SELECT count(*) FROM catalog_item WHERE modes LIKE '%dine_in%'",
         )
     )
     if left:
