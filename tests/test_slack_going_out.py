@@ -26,8 +26,8 @@ from dinnerbell.channels.slack.messages import (
 from dinnerbell.channels.slack.views import NO_PLACE, PICKS_AND_PLACE, PICKS_FOR_YOU, parse_nomination
 from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels
-from dinnerbell.domain.events import STALE_CALL, EventRuleViolation, EventState, GoingOut, Status
-from dinnerbell.services import calls, event_views
+from dinnerbell.domain.events import NO_ROLES_OUT, STALE_CALL, EventRuleViolation, EventState, GoingOut, Status
+from dinnerbell.services import call_admin, calls, event_views
 from tests.support.calls import House
 from tests.support.fake_slack import CHANNEL, state
 from tests.support.slack import SLACK_IDS, Slack, wire
@@ -123,9 +123,19 @@ def test_every_going_out_refusal_has_a_short_line_or_keeps_the_services(code: st
     assert elsewhere == (str(exc) if code in SHARED_CODES or line is None else line)
 
 
-def test_the_refusal_map_covers_exactly_the_going_out_codes() -> None:
-    assert set(GOING_OUT_REFUSALS) == BRIEF_CODES
-    assert SHARED_CODES <= BRIEF_CODES
+async def test_a_shared_code_from_another_action_keeps_the_services_words(slack: Slack, house: House) -> None:
+    """Assign roles on a decision to go out is refused with ``going_out``, as adding a home pick
+    while going out is; its own words, which say to re-run the call, reach the person."""
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await close_answers(house, event_id)
+    await slack.click("Alex", ids.ASSIGN_ROLES, ids.card_value(event_id, 1))  # Alex is an admin
+    assert not slack.fake.of("views.open")
+    assert slack.ephemerals("Alex")[-1] == NO_ROLES_OUT
+
+
+def test_a_refusal_without_a_going_out_code_keeps_its_words() -> None:
     assert going_out_refusal(EventRuleViolation("Something else.", code="stale_run")) == "Something else."
     assert going_out_refusal(ValueError("No code.")) == "No code."
     assert MAX_OWN_NOMINATIONS == going_out_rules.MAX_NOMINATIONS_PER_MEMBER
@@ -379,6 +389,34 @@ async def test_add_a_pick_is_refused_while_choosing(slack: Slack, house: House) 
     assert slack.ephemerals("Kim")[-1] == GOING_OUT_REFUSALS["choosing_going_out"]
 
 
+async def test_after_a_re_run_the_earlier_runs_going_out_buttons_change_nothing(slack: Slack, house: House) -> None:
+    event_id = await tied(house)
+    chooser = await coordinator_name(house, event_id)
+    await act(house, call_admin.rerun, house["Alex"], event_id)
+    event = await house.event(event_id)
+    assert (event.state, event.run) == (EventState.COLLECTING, 2)
+    before = [(n.id, n.member_id) for n in (await house.context(event_id)).nominations]
+    sams = next(n for n, by in before if by == house["Sam"].id)
+    old = ids.card_value(event_id, 1)
+
+    origin = ids.ViewOrigin(event_id, CHANNEL, run=1)
+    picks = state(dinnerbell_picks=PICKED)
+    await slack.submit("Kim", ids.NOMINATE_VIEW, picks, event_id, origin=origin)
+    assert slack.ephemerals("Kim")[-1] == STALE_CALL
+    await slack.click("Sam", TAKE_BACK, ids.nomination_value(event_id, 1, sams), home=True, channel=None)
+    assert STALE_CALL in text_of(slack.last_home("Sam"))
+    await slack.click(chooser, ids.CHOOSE_GO_OUT, old, channel=dm(chooser))
+    assert slack.ephemerals(chooser)[-1] == STALE_CALL
+    await slack.click("Kim", ids.SWITCH_GO_OUT, old, channel=dm("Kim"))
+    assert slack.ephemerals("Kim")[-1] == STALE_CALL
+
+    assert [(n.id, n.member_id) for n in (await house.context(event_id)).nominations] == before
+    event = await house.event(event_id)
+    assert (event.state, event.run, event.going_out) == (EventState.COLLECTING, 2, None)
+    kim = (await house.context(event_id)).response_of(house["Kim"].id)
+    assert kim is None or not kim.going_out
+
+
 # Going out: the picks and the decision ------------------------------------------------------------
 
 
@@ -398,7 +436,7 @@ async def test_while_going_out_the_picks_are_places_and_never_shuffle(slack: Sla
     assert "Taco Place" in text_of(view) and "Siam Garden" not in text_of(view)
 
 
-async def test_adjust_on_a_decision_to_go_out_changes_the_time(slack: Slack, house: House) -> None:
+async def test_adjust_on_a_decision_to_go_out_changes_the_time_and_hands_off(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
     await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
     await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
@@ -406,19 +444,40 @@ async def test_adjust_on_a_decision_to_go_out_changes_the_time(slack: Slack, hou
     assert (await house.event(event_id)).state is EventState.DECIDED
     lead = await coordinator_name(house, event_id)
     await slack.drain()
-    decided = text_of([c.args for c in slack.fake.of("chat.postMessage")])
-    assert "The household is going out for dinner" in decided and "I can cook" not in decided
+    (decision,) = [c.args for c in slack.fake.of("chat.postMessage") if "going out to Taco Place" in c.args["text"]]
+    assert "The household is going out for dinner" in text_of(decision) and ids.ASSIGN_ROLES not in text_of(decision)
+    assert ids.ADJUST in action_ids(decision["blocks"])
 
-    await slack.click(lead, ids.ADJUST, ids.card_value(event_id, 1))
-    (opened,) = slack.fake.of("views.open")
-    view = opened.args["view"]
-    fields = {b["block_id"] for b in view["blocks"] if b["type"] == "input"}
-    assert fields == {"meal_time", "coordinator"}
-    origin = ids.ViewOrigin.decode(view["private_metadata"])
+    async def open_adjust() -> dict[str, Any]:
+        slack.fake.clear()
+        await slack.click(lead, ids.ADJUST, ids.card_value(event_id, 1))
+        (opened,) = slack.fake.of("views.open")
+        view: dict[str, Any] = opened.args["view"]
+        assert view["callback_id"] == ids.ADJUST_VIEW
+        return view
+
+    view = await open_adjust()
+    fields = {b["block_id"]: b for b in view["blocks"] if b["type"] == "input"}
+    assert set(fields) == {"meal_time", "coordinator"}  # no roles, no way
+    people = {o["text"]["text"] for o in fields["coordinator"]["element"]["options"]}
+    assert people == {"Alex", "Sam", "Kim"}  # whoever is going
     lead_id = str(house[lead].id)
     values = state(meal_time={"selected_time": "19:15"}, coordinator={"selected_option": {"value": lead_id}})
-    response = await slack.submit(lead, ids.ADJUST_VIEW, values, event_id, origin=origin)
+    response = await slack.submit(
+        lead, ids.ADJUST_VIEW, values, event_id, origin=ids.ViewOrigin.decode(view["private_metadata"])
+    )
     assert not response.body
+    assert slack.ephemerals(lead)[-1] == "Saved. The meal time is 7:15 PM."
     view_now = await act(house, event_views.event_view, house[lead], event_id)
     assert view_now.decision is not None
     assert view_now.decision.meal_time.astimezone(ZoneInfo(view_now.info.timezone)).time() == time(19, 15)
+
+    # Handing off coordinating: the new coordinator owns the plan.
+    other = next(n for n in ("Alex", "Sam", "Kim") if n != lead)
+    view = await open_adjust()
+    handed = state(
+        meal_time={"selected_time": "19:15"}, coordinator={"selected_option": {"value": str(house[other].id)}}
+    )
+    await slack.submit(lead, ids.ADJUST_VIEW, handed, event_id, origin=ids.ViewOrigin.decode(view["private_metadata"]))
+    assert slack.ephemerals(lead)[-1] == f"Saved. {other} is coordinating now, and is told."
+    assert (await house.event(event_id)).coordinator_id == house[other].id
