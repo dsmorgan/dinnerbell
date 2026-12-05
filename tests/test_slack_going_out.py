@@ -25,6 +25,7 @@ from dinnerbell.channels.slack.messages import (
 )
 from dinnerbell.channels.slack.views import NO_PLACE, PICKS_AND_PLACE, PICKS_FOR_YOU, parse_nomination
 from dinnerbell.domain import going_out as going_out_rules
+from dinnerbell.domain import labels
 from dinnerbell.domain.events import STALE_CALL, EventRuleViolation, EventState, GoingOut, Status
 from dinnerbell.services import calls, event_views
 from tests.support.calls import House
@@ -130,8 +131,11 @@ def test_the_refusal_map_covers_exactly_the_going_out_codes() -> None:
     assert MAX_OWN_NOMINATIONS == going_out_rules.MAX_NOMINATIONS_PER_MEMBER
 
 
+PICKED = {"selected_options": [{"value": PICKS_FOR_YOU}]}
+
+
 def test_the_nominate_form_takes_exactly_one_way() -> None:
-    picks = {"selected_options": [{"value": PICKS_FOR_YOU}]}
+    picks = PICKED
     assert parse_nomination(state(dinnerbell_picks=picks)).dinnerbell_picks
     named = parse_nomination(state(free_text={"value": " Taco Place "}, cuisine={"selected_option": {"value": "4"}}))
     assert (named.free_text, named.cuisine_id, named.item_id) == ("Taco Place", 4, None)
@@ -194,10 +198,14 @@ async def test_nominate_opens_the_modal_and_saves_a_place(slack: Slack, house: H
     values = state(item={"selected_option": {"value": str(house.items["Noodle Bar"].id)}})
     response = await slack.submit("Kim", ids.NOMINATE_VIEW, values, event_id, origin=origin)
     assert not response.body
-    assert slack.ephemerals("Kim")[-1] == NOMINATED
-    assert [n.place for n in (await act(house, event_views.event_view, house["Kim"], event_id)).nominations] == [
-        "Noodle Bar"
-    ]
+    fresh = slack.cards("Kim")[-1]  # a new card, as after a tap on the call message
+    assert NOMINATED in text_of(fresh) and selected(fresh) == ["✓ Go out"]
+    assert "Take back Noodle Bar" in text_of(fresh)
+    home_origin = ids.ViewOrigin(event_id, None, home=True, run=1)
+    await slack.submit("Kim", ids.NOMINATE_VIEW, state(dinnerbell_picks=PICKED), event_id, origin=home_origin)
+    assert NOMINATED in text_of(slack.last_home("Kim"))  # from Home, Home says it
+    places = [n.place for n in (await act(house, event_views.event_view, house["Kim"], event_id)).nominations]
+    assert places == ["Noodle Bar", labels.DINNERBELL_PICKS]
     assert await going_out_of(house, event_id, "Kim") == (Status.IN, True)
 
     # The same place again: the service's own words, which name it.
@@ -271,6 +279,19 @@ async def test_the_old_in_on_a_card_keeps_go_out_and_says_so(slack: Slack, house
     await slack.click("Kim", CARD_IN, ids.card_value(event_id, 1), ephemeral=True)
     assert await going_out_of(house, event_id, "Kim") == (Status.IN, False)
     assert KEPT_GOING_OUT not in text_of(slack.cards("Kim")[-1])
+
+
+async def test_the_old_in_says_nothing_of_going_out_once_go_out_isnt_an_answer(slack: Slack, house: House) -> None:
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await act(house, calls.respond, house["Sam"], event_id, Status.OUT)  # the only nomination stops counting
+    view = await act(house, event_views.event_view, house["Kim"], event_id)
+    assert not view.can.go_out
+    await card_for(slack, "Kim", event_id)
+    await slack.click("Kim", CARD_IN, ids.card_value(event_id, 1), ephemeral=True)
+    card = slack.cards("Kim")[-1]
+    assert KEPT_GOING_OUT not in text_of(card) and selected(card) == ["✓ In"]
 
 
 # The message about a nomination ------------------------------------------------------------------
