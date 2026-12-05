@@ -138,7 +138,9 @@ NOT_THE_INVITER = (
 
 NEEDS_WHILE_OPEN = "Change a guest's dietary needs on a call while its answers are open."
 THEIR_OWN_NEEDS = "A guest with Slack changes their own dietary needs. An admin can change them on Admin > Members."
-"""Names no one, so the assistant's refusal tells the model nothing stored about the guest."""
+"""Names no one, but tells the member, and the model, that their own guest has Slack. The call
+page shows the inviter that too: they answer only for a guest without Slack (``can_answer_for``).
+The guest's stored needs stay unsaid."""
 
 
 def check_can_change_guest_needs(event: Event, actor: Member, guest: Member, inviter_id: int | None) -> None:
