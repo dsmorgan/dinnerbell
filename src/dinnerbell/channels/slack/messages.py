@@ -65,6 +65,7 @@ from dinnerbell.domain.events import (
     Status,
     Window,
 )
+from dinnerbell.domain.going_out import NOMINATE_ONE, NONE_NOMINATED
 from dinnerbell.domain.labels import OFFER_LABELS, OFFER_WORDS, OFFERED_LABELS, ROLE_TITLES
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import SLACK_USER_ID_PATTERN
@@ -209,6 +210,8 @@ def _render(notification: note.Notification, ctx: RenderContext) -> Message:
             return going_out_to_choose_message(notification, ctx)
         case note.GoingOutNoPlace():
             return going_out_no_place_message(notification, ctx)
+        case note.GoingOutAtHome():
+            return going_out_at_home_message(notification, ctx)
     raise TypeError(f"no Slack rendering for {type(notification).__name__}")  # pragma: no cover
 
 
@@ -1345,6 +1348,19 @@ def going_out_no_place_message(notification: note.GoingOutNoPlace, ctx: RenderCo
     slot, day = _slot(event), day_label(event.day)
     text = f"{slot.capitalize()} on {day} is at home after all."
     lines = [f"*{text}*", "No nominated place works for everyone who's in, so the call goes on at home."]
+    blocks = [section(join_lines(lines)), actions(_web_button(ctx, event), block_id="more")]
+    return _finish(text, blocks)
+
+
+def going_out_at_home_message(notification: note.GoingOutAtHome, ctx: RenderContext) -> Message:
+    """To a member whose Go out turned back into In, at home (#57): no live nomination is left.
+    While answers are open, they can nominate one themselves."""
+    event = notification.event
+    slot, day = _slot(event), day_label(event.day)
+    text = f"{slot.capitalize()} on {day}: {NONE_NOMINATED}"
+    lines = [f"*{escape(text)}*"]
+    if notification.open:
+        lines.append(NOMINATE_ONE)
     blocks = [section(join_lines(lines)), actions(_web_button(ctx, event), block_id="more")]
     return _finish(text, blocks)
 

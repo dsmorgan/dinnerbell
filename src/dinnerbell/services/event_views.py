@@ -432,9 +432,15 @@ def _member_permissions(
         and _allowed(lambda: rules.check_can_set_way(event, actor)),
         nominate=_allowed(lambda: _check_nominate(ctx, actor)),
         go_out=_allowed(lambda: rules.check_can_respond(event, actor, invited=ctx.invited(actor.id)))
-        and _allowed(lambda: going_out_rules.check_can_go_out(event, actor, ctx.live_nominations)),
+        and _allowed(lambda: going_out_rules.check_can_go_out(event, actor, _places_to_go(ctx, actor))),
         choose_going_out=_allowed(lambda: going_out_rules.check_can_choose(event, actor)),
     )
+
+
+def _places_to_go(ctx: CallContext, actor: Member) -> list[going_out_rules.Nomination]:
+    """The live nominations, and the viewer's own, which answering In brings back: the only
+    nominator, back from Maybe, still sees **Go out** (#57)."""
+    return [*ctx.live_nominations, *(n for n in ctx.nominations if n.member_id == actor.id)]
 
 
 def _check_nominate(ctx: CallContext, actor: Member) -> None:

@@ -181,9 +181,17 @@ def test_a_call_where_everyone_in_goes_out_closes_early_with_no_role_offered() -
     collecting = event(respond_deadline=FAR, vote_deadline=None)
     changed = NOW - timedelta(minutes=5)
     answers = [replace(answer(1, out=True), updated_at=changed), replace(answer(2, out=True), updated_at=changed)]
-    assert early_close_at(collecting, answers, [1, 2], Coverage()) == changed + EARLY_CLOSE_QUIET
+    assert early_close_at(collecting, answers, [1, 2], Coverage(), nominated=True) == changed + EARLY_CLOSE_QUIET
     one_home = [answers[0], replace(answers[1], going_out=False)]
-    assert early_close_at(collecting, one_home, [1, 2], Coverage()) is None
+    assert early_close_at(collecting, one_home, [1, 2], Coverage(), nominated=True) is None
+    # A Go out with no live nomination left has nowhere to go, so it covers nothing.
+    assert early_close_at(collecting, answers, [1, 2], Coverage()) is None
+    later = NOW + EARLY_CLOSE_QUIET
+    assert due_step(collecting, later, stale_after=FAR, responses=answers, active_member_ids=[1, 2]) is None
+    nominated = due_step(
+        collecting, later, stale_after=FAR, responses=answers, active_member_ids=[1, 2], nominated=True
+    )
+    assert nominated is Step.CLOSE_RESPONSES
 
 
 def test_while_tied_nobody_votes_or_shuffles() -> None:

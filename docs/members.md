@@ -23,7 +23,7 @@ Going out has no cook, pickup, or order roles; the coordinator owns the time, th
 Keep in mind:
 
 - A nomination counts only while you're in. Answer Out or Maybe, and it's out of play until you answer In again. You can take back your own with **Take back**.
-- If every nomination is taken back, every Go out answer turns back to In, at home, and the next nomination messages you again.
+- If no nomination is left in play, because it was taken back or its nominator answered Out or Maybe, every Go out answer turns back to In, at home. You get a message, and the next nomination messages you again.
 - After a tie settles into a vote, you get at least 15 minutes to vote, never past the meal time.
 - A place that doesn't fit everyone who's in, because of a veto or a dietary need, is refused, as an added pick is.
 - To make a restaurant nominable from the catalog, tick **Dine in** under **How we get it**, or add `dine_in` to its `modes` in a [catalog file](catalog-format.md).
