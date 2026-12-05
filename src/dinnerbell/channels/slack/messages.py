@@ -467,6 +467,8 @@ def call_message(
         section(status),
         section(_roster(event, notification.roster, notification.waiting_on, notification.head_count, ctx)),
     ]
+    if event.going_out_note:  # why the household is eating at home after all (#57)
+        blocks.append(context(escape(event.going_out_note)))
     if notification.nominations and event.state is EventState.COLLECTING:  # #57
         places = tuple((n.place, n.by.name) for n in notification.nominations)
         blocks.append(section(join_lines(going_out_lines(places, notification.at_home, notification.going_out))))
