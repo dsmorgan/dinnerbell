@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Security
+
+- **The image installs Debian's fixed OpenSSL** (CVE-2026-107493, high; DSA-6682-1). No `python:3.12-slim` digest has it yet, so the image installs `openssl`, `libssl3t64`, and `openssl-provider-legacy` 3.5.10-1~deb13u1 from Debian security until one does, beside the fixed zlib and glibc (#236). The bug is a use after free in `PEM_X509_INFO_read_bio_ex()` when a caller passes an existing stack and the read fails. OpenSSL's own callers, including TLS certificate loading, pass none, but every TLS connection in the image loads the library.
+
 ### Changed
 
 - **A proposal shows who voted as pills** (#401). On a call's card, each proposal listed its voters as plain text after the count, such as "2 votes: Kim, Sam · not counted: Alex (late)". Now the count comes first, then a pill for each voter that wraps on a phone. Your own pill is filled, bolder, and ringed, and a screen reader hears "(you)". A late vote that doesn't count is a dashed, muted outline that keeps "(late)", and a screen reader hears "not counted". Slack is unchanged.
