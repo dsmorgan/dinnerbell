@@ -50,6 +50,7 @@ from dinnerbell.channels.slack.blocks import (
     safe_url,
     section,
 )
+from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.catalog import Mode
@@ -1255,6 +1256,15 @@ GOING_OUT_REFUSALS: dict[str, str | None] = {
     "choosing_going_out": "First the coordinator chooses whether the household stays in or goes out.",
     "going_out": "The household is going out, so that doesn't apply. Add a place to eat at instead.",
     "not_going_out": "The household is eating at home now. Tap Add proposal again to add a way to eat at home.",
+    "already_chosen": "That's settled already. The call shows whether the household is going out.",
+    "nominated_enough": (
+        f"You've nominated {going_out_rules.MAX_NOMINATIONS_PER_MEMBER} places already. Take one back to "
+        "nominate another."
+    ),
+    "too_many_nominations": (
+        f"This call has {going_out_rules.MAX_NOMINATIONS} nominations already. Tap Go out to back one of them."
+    ),
+    "no_place_fits": "No nominated place works for everyone who's in now, so choose Stay in.",
 }
 """A short line for each refusal of going out (#57), by the service's code. None keeps the
 service's own words, which name the place."""
