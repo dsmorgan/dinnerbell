@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """An inviter changes their guest's dietary needs on the call's page (FR-57, #400): only whoever
-invited the guest, only while answers are open, and audited as an admin's change is, with ``by``
-``inviter``. An admin still changes any guest's on Admin > Members."""
+invited the guest, only for a guest without Slack, only while answers are open, and audited as an
+admin's change is, with ``by`` ``inviter``. An admin still changes any guest's on Admin > Members."""
 
 from __future__ import annotations
 
@@ -122,3 +122,45 @@ def test_an_admin_still_changes_any_guests_needs_on_admin_members(
     assert jo(migrated).dietary_needs == [tags["Vegan"]]
     [saved] = [a for a in rows(migrated, AuditRow) if a.action == "guest.updated"]
     assert "by" not in saved.payload
+
+
+def test_the_inviter_is_refused_for_a_guest_with_slack_and_sees_no_form(
+    admin: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    """A guest with Slack keeps sole control of their own needs."""
+    tags = tag_ids(migrated)
+    assert submit(admin, "/admin/guests", {"display_name": "Pat"}).status_code == 303
+    pat = next(m for m in rows(migrated, MemberRow) if m.display_name == "Pat").id
+    assert submit(admin, f"/admin/guests/{pat}/slack", {"slack_user_id": "U07PAT"}).status_code == 303
+    event_id = start(admin)
+    sign_in_as(admin, provider, SAM)
+    response = htmx(admin, f"/events/{event_id}/guests", {"guest_id": str(pat), "run": "1", "from": "event"})
+    assert response.status_code == 200, page(response)
+    assert "Change Pat's dietary needs" not in page(admin.get(f"/events/{event_id}"))
+    refused = submit(admin, needs_path(event_id, pat), {"needs": [str(tags["Vegan"])], "run": "1"})
+    assert refused.status_code == 409 and "A guest with Slack changes their own dietary needs" in page(refused)
+    assert not [a for a in rows(migrated, AuditRow) if a.action == "guest.updated"]
+
+
+def test_a_change_from_an_earlier_run_of_the_call_is_refused(
+    admin: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    tags = tag_ids(migrated)
+    event_id = start(admin)
+    sign_in_as(admin, provider, SAM)
+    guest_id = invite_jo(admin, event_id)
+    refused = submit(admin, needs_path(event_id, guest_id), {"needs": [str(tags["Vegan"])], "run": "2"})
+    assert refused.status_code == 409 and "can&#39;t happen anymore" in refused.text, page(refused)
+    assert jo(migrated).dietary_needs == []
+
+
+def test_a_guest_no_longer_invited_is_not_found(admin: TestClient, provider: FakeProvider, migrated: Settings) -> None:
+    tags = tag_ids(migrated)
+    event_id = start(admin)
+    sign_in_as(admin, provider, SAM)
+    guest_id = invite_jo(admin, event_id)
+    removed = submit(admin, f"/events/{event_id}/guests/{guest_id}/remove", {"run": "1", "from": "event"})
+    assert removed.status_code in (200, 303), page(removed)
+    refused = submit(admin, needs_path(event_id, guest_id), {"needs": [str(tags["Vegan"])], "run": "1"})
+    assert refused.status_code == 404 and "No such guest" in refused.text, page(refused)
+    assert jo(migrated).dietary_needs == []

@@ -765,7 +765,9 @@ async def confirm(
                 raise _stale("The decision time moved since the draft. Ask the assistant again.")
             moved = await coordinator.move_decision_time(db, actor, event.id, int(payload["minutes"]), run=run, now=now)
             at = _wall(await load(db, event), moved)
-            return ActionConfirmed(event.id, f"Confirmed. The decision time for {when}'s {slot.value} is {clock(at)}.")
+            return ActionConfirmed(
+                event.id, f"Confirmed. The decision time for {when}'s {slot.value} call is {clock(at)}."
+            )
         if event.state.value != payload["state"]:
             raise _stale()
         if draft.kind is DraftKind.MARK_DONE:

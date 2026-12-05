@@ -1099,8 +1099,9 @@ async def draft_post_call_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
 DRAFT_POST_CALL = Tool(
     name="draft_post_call",
     description=(
-        "Draft posting a scheduled call now instead of at its usual time, such as tomorrow's lunch tonight. Answers "
-        "open at once; the deadlines keep that day's times. For a call that isn't scheduled, use draft_call." + DRAFTS
+        "Draft posting a call now instead of at its usual time, such as tomorrow's lunch tonight. With no call for "
+        "that day yet, the draft starts one and posts it. Answers open at once; the deadlines keep that day's "
+        "times. To start a call that opens at the usual time, or one called off again, use draft_call." + DRAFTS
     ),
     input_schema={
         "type": "object",
@@ -1157,8 +1158,8 @@ DRAFT_GUEST_NEEDS = Tool(
     description=(
         "Draft adding dietary needs to a guest the member invited to a call, or taking some off, while answers are "
         "open, by the names of the household's dietary tags. Only the member's own guests, by the name the member "
-        "wrote. It changes the saved guest's needs for every call they're in. You never see a guest's needs, so "
-        "don't guess at them." + DRAFTS
+        "wrote. A guest with Slack changes their own. It changes the saved guest's needs for every call they're "
+        "in. You never see a guest's needs, so don't guess at them." + DRAFTS
     ),
     input_schema={
         "type": "object",

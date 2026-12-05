@@ -517,7 +517,7 @@ def _guest_views(ctx: CallContext, actor: Member) -> tuple[GuestView, ...]:
     collecting = ctx.event.state is EventState.COLLECTING
     for guest in ctx.guests:
         inviter = ctx.invitations.get(guest.id)
-        editable = _allowed(functools.partial(check_can_change_guest_needs, ctx.event, actor, inviter))
+        editable = _allowed(functools.partial(check_can_change_guest_needs, ctx.event, actor, guest, inviter))
         shows_needs = editable or can_answer_for(guest, actor, inviter)
         found.append(
             GuestView(

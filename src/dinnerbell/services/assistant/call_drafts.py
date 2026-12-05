@@ -111,7 +111,7 @@ NOT_YOUR_GUEST = (
 )
 """The same for a guest nobody invited and a housemate's guest: the model never learns who's invited."""
 TWO_GUESTS = "The member invited more than one guest by that name to this call. Ask them to do that on the call's page."
-NO_CALL_TO_POST = "There's no scheduled {slot} call on {day} to post early. To start one, use draft_call."
+CALLED_OFF_TO_POST = "That call was called off. To start it again, use draft_call."
 POSTED_ALREADY = "That call is posted already, so there's nothing to draft. Say so."
 COOKING_OFFER = "A cooking offer stands in for that call, so there's no call to start. Say so."
 """Not ``check_no_cooking_offer``'s words, which name the cook."""
@@ -547,7 +547,7 @@ async def guest_needs(
     ctx = await load(db, event)
     event = ctx.event
     guest, typed = _own_guest(ctx, actor, name), " ".join(name.split())
-    check_can_change_guest_needs(event, actor, ctx.invitations.get(guest.id))
+    check_can_change_guest_needs(event, actor, guest, ctx.invitations.get(guest.id))
     added, removed = await _needs(db, actor, add), await _needs(db, actor, remove)
     if not added and not removed:
         raise ToolRefusal("Name at least one dietary need to add or take off.")
@@ -575,22 +575,37 @@ async def coordinate(db: AsyncSession, actor: Member, event: Event, *, today: da
     event = ctx.event
     if is_coordinator(event, actor):
         raise ToolRefusal(NOTHING_TO_DO)
-    mine = ctx.response_of(actor.id)
-    check_claim_coordinator(event, actor, mine=mine)
-    joins = ""
-    if mine is None or not mine.is_in:
-        joins = JOINS_LATE if event.state is EventState.VOTING else JOINS_IN
+    check_claim_coordinator(event, actor, mine=ctx.response_of(actor.id))
+    joins = _coordinate_joins(ctx, actor)
     when, slot = _call_words(event, today)
     lines = coordinate_lines(slot=event.slot, when=when, joins=joins)
-    return DraftSpec(DraftKind.COORDINATE, {}, f"Coordinate {when}'s {slot} call", lines, event)
+    payload = {"state": event.state.value, "joins": joins}
+    return DraftSpec(DraftKind.COORDINATE, payload, f"Coordinate {when}'s {slot} call", lines, event)
+
+
+def _coordinate_joins(ctx: CallContext, actor: Member) -> str:
+    """How claiming coordinating puts the member in, as the card says: not at all when they're
+    in already, by answering In while answers are open, or by joining late while voting."""
+    mine = ctx.response_of(actor.id)
+    if mine is not None and mine.is_in:
+        return ""
+    return JOINS_LATE if ctx.event.state is EventState.VOTING else JOINS_IN
 
 
 async def post_call(db: AsyncSession, actor: Member, slot: Slot, day: date, *, today: date, now: datetime) -> DraftSpec:
-    """Posting a scheduled call early (``calls.post_now``, #59), such as tomorrow's lunch the
-    evening before. Always a draft: it posts to the channel."""
+    """Posting a call early (``calls.post_now``, #59), such as tomorrow's lunch the evening
+    before. With no call for that day yet, the draft starts one and posts it at once, as the
+    web's **Post now** and Slack's ``/dinnerbell call ... now`` do (``start_call``'s rules,
+    then ``post_now``). Always a draft: it posts to the channel."""
     event = await EventRepository(db).call_for(actor.household_id, slot, day)
     if event is None:
-        raise ToolRefusal(NO_CALL_TO_POST.format(slot=slot.value, day=f"{day.isoformat()} ({day_words(day, today)})"))
+        spec = await start_call(db, actor, slot, day, today=today, now=now)
+        when = day_words(day, today)
+        lines = call_lines(slot=slot, when=when, now=day == today, restart=False, post_now=True)
+        payload = {**spec.payload, "post_now": True}
+        return DraftSpec(DraftKind.CALL, payload, f"Start and post {when}'s {slot.value} call now", lines, None)
+    if event.state is EventState.CANCELLED:
+        raise ToolRefusal(CALLED_OFF_TO_POST)
     if not check_can_post_now(event, actor, now=now):
         raise ToolRefusal(POSTED_ALREADY)
     when = day_words(day, today)
@@ -654,7 +669,12 @@ async def confirm_call(
         await use()
 
     event = await calls.start_call(db, actor, slot, day, now=now, expect=expect, instance_label=instance_label)
-    return ActionConfirmed(event.id, f"Confirmed. The {slot.value} call for {day_words(day, today)} is started.")
+    when = day_words(day, today)
+    if draft.payload.get("post_now"):
+        # The call exists now, as on the web: a refusal to post leaves it started, and says why.
+        await calls.post_now(db, actor, event.id, run=event.run, now=now)
+        return ActionConfirmed(event.id, f"Confirmed. The {slot.value} call for {when} is started and posted.")
+    return ActionConfirmed(event.id, f"Confirmed. The {slot.value} call for {when} is started.")
 
 
 CHANGED_SINCE = "That changed since the draft. Ask the assistant for a new draft."
@@ -768,6 +788,9 @@ async def confirm(db: AsyncSession, actor: Member, draft: Draft, *, today: date,
     if draft.kind is DraftKind.GUEST_NEEDS:
         return await _confirm_guest_needs(db, actor, event, payload, now=now)
     if draft.kind is DraftKind.COORDINATE:
+        ctx = await load(db, event)
+        if (ctx.event.state.value, _coordinate_joins(ctx, actor)) != (payload["state"], payload["joins"]):
+            raise EventRuleViolation(CHANGED_SINCE, code="stale_draft")
         await calls.claim_coordinator(db, actor, event.id, run=run, now=now)
         return ActionConfirmed(event.id, f"Confirmed. You coordinate {when}'s {slot} call.")
     if draft.kind is DraftKind.POST_NOW:

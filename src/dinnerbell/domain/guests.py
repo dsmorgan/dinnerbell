@@ -137,15 +137,21 @@ NOT_THE_INVITER = (
 
 
 NEEDS_WHILE_OPEN = "Change a guest's dietary needs on a call while its answers are open."
+THEIR_OWN_NEEDS = "A guest with Slack changes their own dietary needs. An admin can change them on Admin > Members."
+"""Names no one, so the assistant's refusal tells the model nothing stored about the guest."""
 
 
-def check_can_change_guest_needs(event: Event, actor: Member, inviter_id: int | None) -> None:
-    """FR-57 (#400): whoever invited a guest to a call changes that guest's dietary needs while
-    the call's answers are open. An admin changes any guest's on Admin > Members instead."""
+def check_can_change_guest_needs(event: Event, actor: Member, guest: Member, inviter_id: int | None) -> None:
+    """FR-57 (#400): whoever invited a guest without Slack to a call changes that guest's
+    dietary needs while the call's answers are open. A guest with Slack changes their own, as
+    ``can_answer_for`` leaves them their own answers. An admin changes any guest's on Admin >
+    Members instead."""
     if not actor.is_member:
         raise EventRuleViolation(REFUSED[GuestAction.INVITE], code="guests_dont")
     if event.kind is not EventKind.CALL or event.state is not EventState.COLLECTING:
         raise EventRuleViolation(NEEDS_WHILE_OPEN, code="responses_closed")
+    if guest.is_registered_guest:
+        raise EventRuleViolation(THEIR_OWN_NEEDS, code="own_needs")
     if inviter_id is None or actor.id != inviter_id:
         raise EventRuleViolation(NOT_THE_INVITER, code="not_inviter")
 
