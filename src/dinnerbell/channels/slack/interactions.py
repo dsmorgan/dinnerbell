@@ -1259,12 +1259,15 @@ class Interactions:
 
     async def _kept_going_out(self, db: AsyncSession, member: Member, event_id: int, action_id: str) -> str | None:
         """After **In** from before the split (#57): ``KEPT_GOING_OUT`` when it kept the member
-        going out, so the tap says what it did. None otherwise."""
+        going out, so the tap says what it did. None otherwise, and whenever Go out isn't an answer
+        now (``can.go_out``), such as with no place nominated: then In is In, at home, as the card
+        it draws shows."""
         if ids.RESPOND.get(action_id, ids.CARD_RESPOND.get(action_id)) is not Status.IN:
             return None
         view = await event_views.event_view(db, member, event_id, now=self.clock())
         mine = view.mine
-        return KEPT_GOING_OUT if mine is not None and mine.is_in and mine.going_out else None
+        going = view.can.go_out and mine is not None and mine.is_in and mine.going_out
+        return KEPT_GOING_OUT if going else None
 
     async def _answer(self, member: Member, source: Source, value: object, tap: Tap) -> None:
         """**Answer** on the call message: post the tapper's card for the run the message showed.
@@ -1629,7 +1632,11 @@ class Interactions:
         await self.api.open_view(trigger, nominate_modal(view, origin))
         return None
 
-    async def _nominate(self, member: Member, event_id: int, form: NominationInput, run: int | None) -> str:
+    async def _nominate(
+        self, member: Member, source: Source, event_id: int, form: NominationInput, run: int | None
+    ) -> str | None:
+        """The nominate modal's save. Opened from a card, a fresh card shows the new answer, Go
+        out, with ``NOMINATED``, as ``_confirm`` does; from Home, Home is drawn again with it."""
         async with self.sessionmaker() as db:
             with _going_out_words():
                 await going_out.nominate(
@@ -1643,6 +1650,9 @@ class Interactions:
                     run=run,
                     now=self.clock(),
                 )
+            if self._on_call_message(source):
+                await self._post_card(db, member, source, event_id, notice=NOMINATED)
+                return None
         return NOMINATED
 
     async def _withdraw_nomination(self, member: Member, source: Source, value: object, tap: Tap) -> Done:
@@ -2060,7 +2070,7 @@ class Interactions:
             if kind == "away":
                 return await self._away(member, event_id, form)
             if kind == "nominate":
-                return await self._nominate(member, event_id, form, origin.run)
+                return await self._nominate(member, source, event_id, form, origin.run)
             if kind in CHOOSES_GOING_OUT:
                 return await self._choose_going_out(member, event_id, form, origin.run)
             async with self.sessionmaker() as db:
