@@ -130,6 +130,26 @@ def check_can_invite(event: Event, actor: Member) -> None:
         raise EventRuleViolation("Invite guests while answers are open.", code="responses_closed")
 
 
+NOT_THE_INVITER = (
+    "Only whoever invited them changes a guest's dietary needs on the call. An admin can change them on Admin > "
+    "Members."
+)
+
+
+NEEDS_WHILE_OPEN = "Change a guest's dietary needs on a call while its answers are open."
+
+
+def check_can_change_guest_needs(event: Event, actor: Member, inviter_id: int | None) -> None:
+    """FR-57 (#400): whoever invited a guest to a call changes that guest's dietary needs while
+    the call's answers are open. An admin changes any guest's on Admin > Members instead."""
+    if not actor.is_member:
+        raise EventRuleViolation(REFUSED[GuestAction.INVITE], code="guests_dont")
+    if event.kind is not EventKind.CALL or event.state is not EventState.COLLECTING:
+        raise EventRuleViolation(NEEDS_WHILE_OPEN, code="responses_closed")
+    if inviter_id is None or actor.id != inviter_id:
+        raise EventRuleViolation(NOT_THE_INVITER, code="not_inviter")
+
+
 def can_answer_for(guest: Member, actor: Member, inviter_id: int | None) -> bool:
     """Who answers for an unregistered guest: whoever invited them, or an admin."""
     return (

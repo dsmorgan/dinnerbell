@@ -49,6 +49,7 @@ from dinnerbell.domain.guests import (
     GuestAction,
     GuestInput,
     can_answer_for,
+    check_can_change_guest_needs,
     check_can_invite,
     check_dietary_needs,
     check_guest,
@@ -377,6 +378,41 @@ async def set_member_needs(
         check_dietary_needs(needs, dietary_tag_ids=await _dietary_tag_ids(db, member.household_id))
         return member
     return await _set_needs(db, actor, member, needs, "member.needs_updated", now=now)
+
+
+async def set_invited_guest_needs(
+    db: AsyncSession,
+    actor: Member,
+    event_id: int,
+    guest_id: int,
+    needs: frozenset[int],
+    *,
+    run: int | None = None,
+    now: datetime,
+) -> Member:
+    """Whoever invited a guest to a call changes the guest's dietary needs while its answers are
+    open (FR-57, #400): the saved guest's needs, which hold on every call they're in. A call the
+    guest is in that's voting refuses it, as a member's own change is refused (``_check_needs``).
+    Audited as ``guest.updated``, as an admin's change is, with ``by`` the inviter, unless they
+    were those already. An admin changes any guest's on Admin > Members (``update_guest``)."""
+    async with locked_event(db, actor.household_id, event_id, now) as event:
+        check_run(event, run)
+        ctx = await load(db, event)
+        guest = ctx.members.get(guest_id)
+        if guest is None or not guest.is_guest or guest_id not in ctx.invitations:
+            raise NotFound(NO_SUCH_GUEST)
+        check_can_change_guest_needs(event, actor, ctx.invitations[guest_id])
+        if needs == guest.dietary_needs:
+            check_dietary_needs(needs, dietary_tag_ids=await _dietary_tag_ids(db, actor.household_id))
+            return guest
+        await _check_needs(db, actor, guest, needs)
+        updated = await MemberRepository(db).update(actor.household_id, guest.id, now, dietary_needs=needs)
+        payload = {"name": updated.display_name, "dietary_needs": sorted(needs), "by": "inviter"}
+        await audit(db, actor.household_id, actor, "guest.updated", f"member:{guest.id}", payload, now)
+        ctx = await load(db, event)
+        await publish(db, ctx, cc.call_updated(ctx), now=now)
+        activity.action(db, "guest_needs", event, actor, guest_id=guest.id)
+        return updated
 
 
 async def check_my_needs(db: AsyncSession, actor: Member, needs: frozenset[int]) -> None:

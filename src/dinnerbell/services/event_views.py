@@ -37,7 +37,13 @@ from dinnerbell.domain.events import (
     default_roles,
     late_vote_counts,
 )
-from dinnerbell.domain.guests import GuestAction, can_answer_for, check_can_invite, check_guest
+from dinnerbell.domain.guests import (
+    GuestAction,
+    can_answer_for,
+    check_can_change_guest_needs,
+    check_can_invite,
+    check_guest,
+)
 from dinnerbell.domain.labels import ROLE_WHO
 from dinnerbell.domain.meals import MealLog, Slot
 from dinnerbell.domain.members import Member
@@ -179,7 +185,11 @@ class GuestView:
     answerable: bool
     removable: bool
     needs: tuple[str, ...] = ()
-    """The guest's dietary needs, by name: only for whoever answers for them."""
+    """The guest's dietary needs, by name: only for whoever answers for them or invited them."""
+    needs_editable: bool = False
+    """The viewer invited them and answers are open, so they can change the needs (FR-57, #400)."""
+    need_ids: frozenset[int] = frozenset()
+    """The guest's dietary needs, by tag ID, for the form that changes them."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -507,6 +517,8 @@ def _guest_views(ctx: CallContext, actor: Member) -> tuple[GuestView, ...]:
     collecting = ctx.event.state is EventState.COLLECTING
     for guest in ctx.guests:
         inviter = ctx.invitations.get(guest.id)
+        editable = _allowed(functools.partial(check_can_change_guest_needs, ctx.event, actor, inviter))
+        shows_needs = editable or can_answer_for(guest, actor, inviter)
         found.append(
             GuestView(
                 person=ctx.person(guest.id),
@@ -515,7 +527,9 @@ def _guest_views(ctx: CallContext, actor: Member) -> tuple[GuestView, ...]:
                 answer=ctx.response_of(guest.id),
                 answerable=collecting and can_answer_for(guest, actor, inviter),
                 removable=collecting and actor.is_member and (actor.is_admin or inviter == actor.id),
-                needs=_needs(ctx, guest) if can_answer_for(guest, actor, inviter) else (),
+                needs=_needs(ctx, guest) if shows_needs else (),
+                needs_editable=editable,
+                need_ids=guest.dietary_needs if editable else frozenset(),
             )
         )
     return tuple(found)

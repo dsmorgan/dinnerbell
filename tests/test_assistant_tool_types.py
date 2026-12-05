@@ -199,6 +199,18 @@ async def with_dietary_tags(house: House) -> None:
     await house.tag("Vegetarian", TagKind.DIETARY)
 
 
+async def with_a_guest_and_tags(house: House) -> None:
+    """As ``with_a_guest``, and the household has a Vegetarian dietary tag."""
+    await with_a_guest(house)
+    await with_dietary_tags(house)
+
+
+async def scheduled(house: House) -> None:
+    """Kim started tomorrow's lunch call, which opens at the usual time."""
+    tomorrow = house.clock().date() + timedelta(days=1)
+    await act(house, calls.start_call, house["Kim"], Slot.LUNCH, tomorrow)
+
+
 @dataclass(frozen=True)
 class Baseline:
     """Input the tool accepts once ``stage`` has run. A stage may return values for the fields
@@ -259,6 +271,12 @@ BASELINES: dict[str, tuple[Baseline, ...]] = {
         Baseline(with_a_guest, CALL | {"name": "Gwendolyn", "answer": "out", "role": "", "offer": False}),
     ),
     "draft_call": (Baseline(nothing, {"slot": "lunch", "day": "tomorrow"}),),
+    "draft_post_call": (Baseline(scheduled, {"slot": "lunch", "day": "tomorrow"}),),
+    "draft_coordinate": (Baseline(answering, CALL),),
+    "draft_uninvite_guest": (Baseline(with_a_guest, CALL | {"name": "Gwendolyn"}),),
+    "draft_guest_needs": (
+        Baseline(with_a_guest_and_tags, CALL | {"name": "Gwendolyn", "add": ["Vegetarian"], "remove": []}),
+    ),
     "look_up_my_preferences": (Baseline(nothing, {"name": ""}),),
     "look_up_housemates_preferences": (Baseline(nothing, {"member": "", "name": ""}),),
     "draft_preference": (Baseline(nothing, {"what": "", "name": "Taqueria", "level": "veto"}),),
@@ -296,6 +314,8 @@ BASELINES: dict[str, tuple[Baseline, ...]] = {
     "draft_hand_off": (Baseline(voting, DINNER | {"to": "Member 3"}),),
     "draft_mark_done": (Baseline(decided, DINNER),),
     "draft_call_off": (Baseline(voting, DINNER | {"reason": ""}),),
+    "draft_close_window": (Baseline(voting, DINNER),),
+    "draft_decision_time": (Baseline(voting, DINNER | {"move": "plus15"}),),
     "draft_catalog_edit": (
         Baseline(nothing, NO_EDIT | {"name": "Taqueria", "meals": ["dinner"], "notes": "Cash only."}),
     ),

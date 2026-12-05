@@ -45,6 +45,22 @@
   {% endfor %}
 </div>
 {% endif %}
+{% if g.needs_editable and v.dietary_tags %}
+<details class="details-form">
+  <summary class="small">Change {{ g.person.name }}'s dietary needs</summary>
+  <form method="post" autocomplete="off" action="{{ base }}/guests/{{ g.person.id }}/needs" hx-post="{{ base }}/guests/{{ g.person.id }}/needs" hx-target="#event-{{ e.id }}" hx-swap="outerHTML" class="stack">
+    {{ hidden() }}
+    <input type="hidden" name="run" value="{{ e.run }}">
+    <p class="small muted">Their needs hold on every call they're in.</p>
+    <fieldset class="field"><legend>Dietary needs</legend>
+      <div class="chip-picker">
+        {% for tag in v.dietary_tags %}<label class="chip-toggle"><input type="checkbox" name="needs" value="{{ tag.id }}"{% if tag.id in g.need_ids %} checked{% endif %}><span>{{ tag.name }}</span></label>{% endfor %}
+      </div>
+    </fieldset>
+    <button type="submit" class="button small">Save needs</button>
+  </form>
+</details>
+{% endif %}
 {% if g.removable %}<div class="button-row">{{ act(e.id, base ~ "/guests/" ~ g.person.id ~ "/remove", "Take off the call", "button small danger", confirm="Take " ~ g.person.name ~ " off this call?") }}</div>{% endif %}
 {%- endmacro %}
 {% set e = v.event %}{% set tz = v.info.timezone %}{% set base = "/events/" ~ e.id %}
