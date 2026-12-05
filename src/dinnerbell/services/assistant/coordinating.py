@@ -76,9 +76,11 @@ from dinnerbell.domain.events import (
     check_can_mark_done,
     check_can_shuffle,
     check_handoff,
+    check_has_roles,
     check_run,
     clean_cancel_note,
     is_coordinator,
+    lead_role,
 )
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
@@ -220,8 +222,9 @@ def _named(ctx: CallContext, mode: Mode, lead: int | None, pickup: int | None) -
         return A_GUEST if ctx.is_guest(member_id) else person(member_id)
 
     named: dict[AssignmentRole, str] = {}
-    if lead is not None:
-        named[LEAD_ROLE[mode]] = who(lead)
+    role = lead_role(mode)
+    if lead is not None and role is not None:
+        named[role] = who(lead)
     if pickup is not None and mode is Mode.PICKUP:
         named[AssignmentRole.PICKUP] = who(pickup)
     return named
@@ -396,9 +399,10 @@ def as_opened(ctx: CallContext) -> Adjustment:
     event = ctx.event
     mode = event.decided_mode
     holders = {a.role: a.member_id for a in ctx.assignments}
+    role = lead_role(mode)
     return Adjustment(
         meal_time=_wall(ctx, event.meal_time) if event.meal_time is not None else None,
-        assignee_id=holders.get(LEAD_ROLE[mode]) if mode is not None else None,
+        assignee_id=holders.get(role) if role is not None else None,
         coordinator_id=event.coordinator_id,
         mode=mode,
         pickup_id=holders.get(AssignmentRole.PICKUP) if mode is Mode.PICKUP else None,
@@ -482,6 +486,8 @@ async def plan(
     event = ctx.event
     check_can_adjust(event, actor)
     opened = as_opened(ctx)
+    if opened.mode is Mode.DINE_IN and (request.place or request.way or request.lead or request.pickup):
+        check_has_roles(event)  # going out changes only its time and coordinator (#57)
     current = ctx.items.get(event.decided_item_id) if event.decided_item_id is not None else None
     if current is None or opened.mode is None:  # pragma: no cover - a decided call has both
         raise EventRuleViolation("There's no decision to change.", code="not_decided")
@@ -629,8 +635,8 @@ def _decided_text(draft: Draft, when: str, slot: Slot) -> str:
     text = f"Confirmed. {when.capitalize()}'s {slot.value} call is decided on {plain(str(payload['name']))}."
     lead, pickup, way = payload.get("lead"), payload.get("pickup"), payload.get("way")
     mode = Mode(str(way or payload["mode"]))
-    for who, role in ((lead, LEAD_ROLE[mode]), (pickup, AssignmentRole.PICKUP)):
-        if who is not None:
+    for who, role in ((lead, lead_role(mode)), (pickup, AssignmentRole.PICKUP)):
+        if who is not None and role is not None:
             text += f" {person(int(who))} {ROLE_DOES[role]}."
     return text
 

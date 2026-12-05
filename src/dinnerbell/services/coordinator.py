@@ -35,6 +35,7 @@ from dinnerbell.domain.catalog import (
 )
 from dinnerbell.domain.events import (
     AFTER_DECISION_RANK,
+    HOME_PICKS,
     LEAD_ROLE,
     MODE_ROLES,
     WORK_ROLES,
@@ -59,9 +60,11 @@ from dinnerbell.domain.events import (
     check_can_set_way,
     check_can_shuffle,
     check_expected_shuffles,
+    check_has_roles,
     check_run,
     default_roles,
     friendly,
+    lead_role,
     ranked_places,
     takeout_ways,
 )
@@ -279,7 +282,7 @@ async def set_way(
             raise NotFound("No such proposal.")
         activity.about(**activity.pick(ctx.items, proposal))
         item = ctx.items.get(proposal.item_id) if proposal.item_id is not None else None
-        ways = takeout_ways(item.modes) if item is not None else ()
+        ways = takeout_ways(item.modes) if item is not None and proposal.mode.home else ()
         if (
             item is None
             or not ways
@@ -383,7 +386,10 @@ def check_assignee(ctx: CallContext, item: CatalogItem, mode: Mode, who: int) ->
 
 
 def check_mode(item: CatalogItem, mode: Mode) -> None:
-    """The decided place can be had ``mode``'s way (FR-61): the catalog says it supports it."""
+    """The decided place can be had ``mode``'s way (FR-61): the catalog says it supports it. Going
+    out comes only from the answers (#57), never from a switch after the decision."""
+    if not mode.home:
+        raise EventRuleViolation(HOME_PICKS, code="not_going_out")
     if mode not in item.modes:
         raise EventRuleViolation(f"{item.name} isn't available by {mode.label.lower()}.", code="unavailable")
 
@@ -526,14 +532,14 @@ async def choose_roles(
         ctx = await cc.load(db, event)
         told, held = _role_messages(ctx, actor, roles, offered, made, lost, was_pending=was_pending, tell=tell, now=now)
         await publish(db, ctx, *cc.decision_updated(ctx), cc.message_updated(ctx), *told, now=now)
-        lead_role = LEAD_ROLE[chosen_mode]
-        lead = roles[lead_role]
+        role_led = LEAD_ROLE[chosen_mode]
+        lead = roles[role_led]
         payload = {
-            "role": lead_role.value,
+            "role": role_led.value,
             "member_id": lead,
             "mode": chosen_mode.value,
             "switched_from": current.value if chosen_mode is not current else None,
-            "volunteered": lead in offered[lead_role],
+            "volunteered": lead in offered[role_led],
             "assignments": {role.value: who for role, who in roles.items()},
             "dropped": [role.value for role in before if role not in roles],
         }
@@ -544,12 +550,12 @@ async def choose_roles(
             "assign_roles",
             event,
             actor,
-            role=lead_role.value,
+            role=role_led.value,
             to_member_id=lead,
-            to_member=targets[lead_role].display_name,
+            to_member=targets[role_led].display_name,
             pickup_member_id=pickup,
             switched=chosen_mode is not current,
-            volunteered=lead in offered[lead_role],
+            volunteered=lead in offered[role_led],
             item=item,
             item_id=item.id,
             mode=chosen_mode,
@@ -669,7 +675,8 @@ def _role_now(ctx: CallContext) -> tuple[Mode | None, int | None, int | None]:
     """The decided pick's way of getting it, who cooks or orders it, and who picks it up."""
     mode = ctx.event.decided_mode
     holders = {a.role: a.member_id for a in ctx.assignments}
-    lead = holders.get(LEAD_ROLE[mode]) if mode is not None else None
+    role = lead_role(mode)
+    lead = holders.get(role) if role is not None else None
     pickup = holders.get(AssignmentRole.PICKUP) if mode is Mode.PICKUP else None
     return mode, lead, pickup
 
@@ -742,6 +749,14 @@ async def _plan(
     if item is None or current is None or event.meal_time is None:  # pragma: no cover - a decided call has all three
         raise EventRuleViolation("There's no decision to change.", code="not_decided")
     meal = wanted.meal_time
+    if current is Mode.DINE_IN and (
+        (wanted.item_id is not None and wanted.item_id != opened.item_id)
+        or wanted.new_place
+        or (wanted.mode is not None and wanted.mode != opened.mode)
+        or (wanted.assignee_id is not None and wanted.assignee_id != opened.assignee_id)
+        or (wanted.pickup_id is not None and wanted.pickup_id != opened.pickup_id)
+    ):
+        check_has_roles(event)  # going out keeps its place; only the time and hand-off change (#57)
     if _asked("meal_time", meal, opened.meal_time, _meal_now(ctx)) and meal is not None:
         at: time = meal
         _part("meal_time", lambda: meal_at(ctx, at))

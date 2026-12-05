@@ -138,7 +138,7 @@
     },
     "RestaurantEntry": {
       "additionalProperties": false,
-      "description": "A place the household orders from or picks up at.",
+      "description": "A place the household orders from, picks up at, or eats at.",
       "properties": {
         "name": {
           "description": "Display name. Unique among restaurants, ignoring case.",
@@ -180,11 +180,12 @@
           "default": [
             "pickup"
           ],
-          "description": "pickup, delivery, or both.",
+          "description": "pickup, delivery, dine_in, or any of them. dine_in marks a place you can go out to eat at.",
           "items": {
             "enum": [
               "pickup",
-              "delivery"
+              "delivery",
+              "dine_in"
             ],
             "type": "string"
           },

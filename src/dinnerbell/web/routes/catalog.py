@@ -307,7 +307,7 @@ async def _item_page(
             "tag_groups": tags_by_kind(data.tags),
             "tag_kinds": list(TagKind),
             "cooks": cooks,
-            "restaurant_modes": [Mode.PICKUP, Mode.DELIVERY],
+            "restaurant_modes": [Mode.PICKUP, Mode.DELIVERY, Mode.DINE_IN],
             "meals": MEAL_ORDER,
             "hint": hints.get(item.id) if item else None,
         },

@@ -1,10 +1,31 @@
 # Members and guests
 
-Admins manage the household on **Admin** > **Members**. This page covers guests, joining from the channel, [linking Slack accounts](#link-slack-accounts), editing a member's preferences, the [web app](#the-web-app), [adding a member without Slack](#add-a-member-without-slack), [Dinnerbone's weather](#dinnerbones-weather), and the [Assistant page](#the-assistant-page).
+Admins manage the household on **Admin** > **Members**. This page covers guests, [going out to eat](#go-out-to-eat), joining from the channel, [linking Slack accounts](#link-slack-accounts), editing a member's preferences, the [web app](#the-web-app), [adding a member without Slack](#add-a-member-without-slack), [Dinnerbone's weather](#dinnerbones-weather), and the [Assistant page](#the-assistant-page).
 
 ## Guests
 
 A guest eats with the household when a member invites them to a call. Guests answer In or Out, offer to cook, pick up, or order, and can be assigned those roles. They don't vote, suggest, coordinate, mark a meal done, or give feedback ([spec](spec.md) sections 3 and 5.5). To let a guest do those, make them a member.
+
+## Go out to eat
+
+Any call can end with the household going out to eat ([spec](spec.md) FR-65, [ADR 0013](adr/0013-going-out.md)).
+
+1. While answers are open, answer **In**, then open **Nominate a place to go out** on the call. Choose a restaurant marked dine-in, type a place's name and choose its cuisine, or select **Let Dinnerbell pick**. Nominating answers you **Go out**.
+2. Once anyone nominates, **In** splits into **In, at home** and **Go out**. If you answered In already, you get a message about each new nomination, so you can switch.
+3. When answers close, members who are in count, at home against going out. Guests and anyone who joins late count toward the head count only.
+   - More at home: the call goes on as usual.
+   - More going out: the whole household goes out. With one place, it's decided at once. With more, you vote among the places.
+   - A tie: the coordinator, or any admin, selects **Go out** or **Stay in** on the call. If nobody does within the household's role-choice wait (**Admin** > **Ranking**), the household goes out.
+
+Going out has no cook, pickup, or order roles; the coordinator owns the time, the reservation, and who drives. History logs it as eaten out, and feedback works as for any meal.
+
+Keep in mind:
+
+- A nomination counts only while you're in. Answer Out or Maybe, and it's out of play until you answer In again. You can take back your own with **Take back**.
+- A place that doesn't fit everyone who's in, because of a veto or a dietary need, is refused, as an added pick is.
+- To make a restaurant nominable from the catalog, tick **Dine in** under **How we get it**, or add `dine_in` to its `modes` in a [catalog file](catalog-format.md).
+- A re-run keeps the nominations and counts again when answers close.
+- Slack shows the two new messages now; the split answer and nominating come to Slack in a later release. Until then, use the web app.
 
 ## Join from the channel
 

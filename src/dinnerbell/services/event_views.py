@@ -18,10 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dinnerbell.db.events import EventRepository
 from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain import events as rules
+from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels, offers
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.away import Away
-from dinnerbell.domain.catalog import CatalogItem, Mode, Tag, TagKind, for_meal_first, meal_hint
+from dinnerbell.domain.catalog import MODE_ORDER, CatalogItem, Mode, Tag, TagKind, for_meal_first, meal_hint
 from dinnerbell.domain.events import (
     LEAD_ROLE,
     MODE_ROLES,
@@ -30,6 +31,7 @@ from dinnerbell.domain.events import (
     Event,
     EventRuleViolation,
     EventState,
+    GoingOut,
     Response,
     Window,
     default_roles,
@@ -40,6 +42,7 @@ from dinnerbell.domain.labels import ROLE_WHO
 from dinnerbell.domain.meals import MealLog, Slot
 from dinnerbell.domain.members import Member
 from dinnerbell.services import call_context as cc
+from dinnerbell.services import going_out as going_out_service
 from dinnerbell.services import guests as guest_rules
 from dinnerbell.services import lifecycle
 from dinnerbell.services.call_context import CallContext, load
@@ -108,6 +111,14 @@ class Permissions:
     adjust: bool = False
     """**Adjust** in Slack (spec 5.7): the meal time, who does the role, and handing off, for the
     coordinator only: ``coordinator.adjust``."""
+    nominate: bool = False
+    """Nominate a place to go out to (#57): ``going_out.nominate``. A member who's in, while
+    answers are open and the call has room."""
+    go_out: bool = False
+    """Answer **Go out** instead of **In, at home** (#57): ``calls.respond`` with ``going_out``,
+    once the call has a nomination."""
+    choose_going_out: bool = False
+    """Choose stay in or go out after a tie (#57): ``going_out.choose``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +139,8 @@ class RolesChoice:
 
     @property
     def lead(self) -> AssignmentRole:
-        """The role "Who cooks" or "Who orders" names: the same for every way a place allows."""
+        """The role "Who cooks" or "Who orders" names: the same for every way a place allows. A
+        ``RolesChoice`` is only for a home way (``_roles_choice``)."""
         return LEAD_ROLE[self.mode]
 
     @property
@@ -168,6 +180,17 @@ class GuestView:
     removable: bool
     needs: tuple[str, ...] = ()
     """The guest's dietary needs, by name: only for whoever answers for them."""
+
+
+@dataclass(frozen=True, slots=True)
+class NominationView:
+    """A place someone nominated to go out to (#57), as the viewer sees it."""
+
+    id: int
+    place: str
+    by: note.PersonInfo
+    mine: bool
+    dinnerbell_picks: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +251,20 @@ class EventView:
     """Its status line, such as "Away until Wed, Nov 12" (``labels.away_status``)."""
     away_end: str | None = None
     """The button that ends it: **I'm back**, or **Clear** before it starts."""
+    nominations: tuple[NominationView, ...] = ()
+    """The places nominated to go out to that count now: their nominators are in (#57)."""
+    dine_in_items: tuple[CatalogItem, ...] = ()
+    """Active restaurants marked dine-in, for **Nominate a place** (#57)."""
+
+    @property
+    def going_out(self) -> bool:
+        """The answers said the household goes out (#57): the vote is among places to eat at."""
+        return self.event.going_out is GoingOut.OUT
+
+    @property
+    def choosing_going_out(self) -> bool:
+        """The answers tied on going out, and the coordinator or an admin is choosing (#57)."""
+        return self.event.choosing_going_out and self.event.state is EventState.VOTING
 
     @property
     def late_vote_counts(self) -> bool:
@@ -393,6 +430,29 @@ def _member_permissions(
         set_way=event.state is EventState.VOTING
         and any(p.ways for p in cc.proposals(ctx))
         and _allowed(lambda: rules.check_can_set_way(event, actor)),
+        nominate=_allowed(lambda: _check_nominate(ctx, actor)),
+        go_out=_allowed(lambda: rules.check_can_respond(event, actor, invited=ctx.invited(actor.id)))
+        and _allowed(lambda: going_out_rules.check_can_go_out(event, actor, ctx.live_nominations)),
+        choose_going_out=_allowed(lambda: going_out_rules.check_can_choose(event, actor)),
+    )
+
+
+def _check_nominate(ctx: CallContext, actor: Member) -> None:
+    """What ``going_out.nominate`` checks before the place itself."""
+    going_out_rules.check_can_nominate(ctx.event, actor, ctx.response_of(actor.id))
+    going_out_rules.check_nomination_room(ctx.live_nominations, actor)
+
+
+def _nominations(ctx: CallContext, actor: Member) -> tuple[NominationView, ...]:
+    return tuple(
+        NominationView(
+            n.id,
+            going_out_service.place_name(ctx, n),
+            ctx.person(n.member_id),
+            mine=n.member_id == actor.id,
+            dinnerbell_picks=n.dinnerbell_picks,
+        )
+        for n in ctx.live_nominations
     )
 
 
@@ -457,9 +517,9 @@ def _roles_choice(ctx: CallContext) -> RolesChoice | None:
     """The decided pick's ways of getting it and the people to assign, for **Assign roles**."""
     event = ctx.event
     item = ctx.items.get(event.decided_item_id) if event.decided_item_id is not None else None
-    if event.is_offer or item is None or event.decided_mode is None:
+    if event.is_offer or item is None or event.decided_mode is None or not event.decided_mode.home:
         return None
-    modes = tuple(m for m in Mode if m in item.modes)
+    modes = tuple(m for m in MODE_ORDER if m in item.modes)
     people = [ctx.members[r.member_id] for r in ctx.participants if r.member_id in ctx.members]
     holders = {a.role: a.member_id for a in ctx.assignments}
     chosen: dict[Mode, dict[AssignmentRole, int]] = {}
@@ -517,6 +577,8 @@ def view(ctx: CallContext, actor: Member, today: date, now: datetime, *, any_tim
         shuffles_left=cc.shuffles_left(ctx),
         roles=_roles_choice(ctx) if ctx.event.state is EventState.DECIDED else None,
         meal=ctx.meal,
+        nominations=_nominations(ctx, actor) if not ctx.event.is_offer else (),
+        dine_in_items=tuple(i for i in active if Mode.DINE_IN in i.modes),
         # The viewer as the call read them, so a window they just set or ended shows (FR-63).
         **_away(ctx.members.get(actor.id, actor), today),
     )

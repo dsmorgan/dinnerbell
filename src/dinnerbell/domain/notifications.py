@@ -764,6 +764,48 @@ class CoordinatorPicked(_Notification):
 
 
 @dataclass(frozen=True, slots=True)
+class GoingOutNominated(_Notification):
+    """Someone nominated a place to go out to (#57): one direct message per nomination to each
+    member who answered **In, at home**, so they can switch to **Go out**. ``place`` is the
+    place's name, or "Let Dinnerbell pick"."""
+
+    kind: ClassVar[str] = "going_out_nominated"
+    event: EventInfo
+    member: PersonInfo
+    by: PersonInfo
+    place: str
+    nomination_id: int
+
+    @property
+    def idempotency_key(self) -> str:
+        return f"{self.event.key}:{self.kind}:{self.nomination_id}:member{self.member.id}"
+
+    @property
+    def recipient_id(self) -> int | None:
+        return self.member.id
+
+
+@dataclass(frozen=True, slots=True)
+class GoingOutToChoose(_Notification):
+    """The answers tied on going out (#57): one direct message to the coordinator, who chooses
+    stay in or go out by ``due_at``. Otherwise the household goes out."""
+
+    kind: ClassVar[str] = "going_out_to_choose"
+    event: EventInfo
+    member: PersonInfo
+    due_at: datetime
+    each_way: int
+
+    @property
+    def idempotency_key(self) -> str:
+        return f"{self.event.key}:{self.kind}:member{self.member.id}"
+
+    @property
+    def recipient_id(self) -> int | None:
+        return self.member.id
+
+
+@dataclass(frozen=True, slots=True)
 class PlaceChanged(_Notification):
     """The coordinator, or an admin (``by``), changed the place after the decision, before the
     meal time (#219): one direct message to each person who's in and has no new role, whose
@@ -1100,6 +1142,8 @@ Notification = Union[  # noqa: UP007 - a runtime union, used for isinstance chec
     PicksShuffled,
     BadgesEarned,
     MonthlyRecap,
+    GoingOutNominated,
+    GoingOutToChoose,
 ]
 NOTIFICATION_TYPES: dict[str, type[Notification]] = {cls.kind: cls for cls in get_args(Notification)}
 UPDATE_KINDS = frozenset(kind for kind, cls in NOTIFICATION_TYPES.items() if cls.is_update)
@@ -1115,6 +1159,8 @@ CALL_OFF_SUPERSEDES = frozenset(
         CoordinatorPicked.kind,
         AssignmentEnded.kind,
         PlaceChanged.kind,
+        GoingOutNominated.kind,
+        GoingOutToChoose.kind,
     }
 )
 """Direct messages a call-off makes wrong: "You're cooking" or "Are you in?" must never arrive
@@ -1128,6 +1174,8 @@ STEP_BOUND: dict[str, frozenset[EventState]] = {
     ResponseReminder.kind: frozenset({EventState.COLLECTING}),
     RolesToChoose.kind: frozenset({EventState.DECIDED}),
     CoordinatorPicked.kind: frozenset({EventState.VOTING, EventState.DECIDED}),
+    GoingOutNominated.kind: frozenset({EventState.COLLECTING}),
+    GoingOutToChoose.kind: frozenset({EventState.VOTING}),
 }
 """Direct messages that only make sense in one step of the call, and the states that step is:
 "Are you in?" once the call went to a vote, or "Assign roles" once it's done, is only confusing.

@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
-from dinnerbell.domain.catalog import DEFAULT_MEALS, MODE_ORDER, Meal, Mode, meal_words
+from dinnerbell.domain.catalog import DEFAULT_MEALS, ITEM_MODE_ORDER, MODE_ORDER, Meal, Mode, meal_words
 from dinnerbell.domain.events import Coverage
 from dinnerbell.domain.schedule import DEFAULT_TEMPERATURE, Weights
 
@@ -117,6 +117,9 @@ class RankingSnapshot:
     hints: Mapping[int, str] = field(default_factory=dict)
     """The household's hint for each item, such as "Mixed reviews · recently late" (FR-55). It's
     the first reason on a proposal and never changes a score."""
+    modes: tuple[Mode, ...] = MODE_ORDER
+    """The ways ranking may propose, in order: the ways a meal comes home, or only dine-in for a
+    household going out that asked Dinnerbell to pick (#57)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +156,7 @@ def _eligible(snapshot: RankingSnapshot) -> list[tuple[RankItem, Mode]]:
         if item.id not in snapshot.taken
         and not snapshot.preferences.vetoes(item)
         and snapshot.guest_needs <= item.tag_ids
-        for mode in MODE_ORDER
+        for mode in snapshot.modes
         if mode in item.modes and snapshot.coverage.covers(mode, item.cook_ids)
     ]
     fresh = [(item, mode) for item, mode in pairs if item.id not in snapshot.recent_items]
@@ -199,7 +202,7 @@ def components(item: RankItem, mode: Mode, snapshot: RankingSnapshot) -> dict[Co
 def _mode_key(mode: Mode, parts: Mapping[Component, float]) -> tuple[float, int]:
     """Step 4: how one way of getting an item compares with another, by the mode's own components,
     best first, then ``MODE_ORDER``."""
-    return (-round(sum(parts[c] for c in MODE_COMPONENTS), SCORE_PLACES), MODE_ORDER.index(mode))
+    return (-round(sum(parts[c] for c in MODE_COMPONENTS), SCORE_PLACES), ITEM_MODE_ORDER.index(mode))
 
 
 _Scored = tuple[RankItem, Ranked]

@@ -10,9 +10,17 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - **The image installs Debian's fixed OpenSSL** (CVE-2026-107493, high; DSA-6682-1). No `python:3.12-slim` digest has it yet, so the image installs `openssl`, `libssl3t64`, and `openssl-provider-legacy` 3.5.10-1~deb13u1 from Debian security until one does, beside the fixed zlib and glibc (#236). The bug is a use after free in `PEM_X509_INFO_read_bio_ex()` when a caller passes an existing stack and the read fails. OpenSSL's own callers, including TLS certificate loading, pass none, but every TLS connection in the image loads the library.
 
+### Added
+
+- **Go out to eat** (#57, `docs/adr/0013-going-out.md`). While answers are open, any member who's in can nominate a place to go out to on the web: a restaurant marked dine-in, a place by name with its cuisine, or **Let Dinnerbell pick**. Nominating answers you **Go out**, and from then on **In** on the call is **In, at home** or **Go out**. Each member who answered In at home gets one message, in Slack and as a push, about each new nomination. When answers close, members who are in on time count, at home against going out; guests and late joiners count toward the head count only. More at home: the call goes on as usual. More going out: the whole household goes out, decided at once with one place, or with a vote among the places. A tie goes to the coordinator, or any admin, who selects **Go out** or **Stay in** within the role-choice wait on **Admin** > **Ranking**; if nobody does, the household goes out. Vetoes and dietary needs filter nominations as they filter picks. Going out has no cook, pickup, or order roles: the coordinator owns it, history logs it as eaten out, and feedback works as for any meal. Restaurants gain a **Dine in** way, on the catalog form and as `dine_in` in catalog files. Slack shows the two new messages now; the split answer, nominating, and the tie choice come to Slack in a later release. See [Go out to eat](docs/members.md#go-out-to-eat).
+
 ### Changed
 
 - **A proposal shows who voted as pills** (#401). On a call's card, each proposal listed its voters as plain text after the count, such as "2 votes: Kim, Sam · not counted: Alex (late)". Now the count comes first, then a pill for each voter that wraps on a phone. Your own pill is filled, bolder, and ringed, and a screen reader hears "(you)". A late vote that doesn't count is a dashed, muted outline that keeps "(late)", and a screen reader hears "not counted". Slack is unchanged.
+
+### Upgrade notes
+
+- Upgrading runs migration 0049. It rebuilds the `event`, `proposal`, and `feedback` tables so their mode checks take `dine_in`, adds what the answers said about going out to `event`, adds `response.going_out`, false for every answer so far, and adds the empty `nomination` table. `dinnerbell serve` and `dinnerbell migrate` run it with foreign keys off, as they run every migration, and take a `pre-migrate-*` backup first; the rebuild keeps every row and ID. A large install can take a few seconds longer to start. To roll back, restore that backup: a downgrade refuses while any dine-in call, pick, or feedback exists.
 
 ## [0.21.0] - 2026-12-02
 

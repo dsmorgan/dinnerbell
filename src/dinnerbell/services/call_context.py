@@ -29,6 +29,7 @@ from dinnerbell.db.events import (
     AssignmentRepository,
     EventRepository,
     InvitationRepository,
+    NominationRepository,
     ProposalRepository,
     ResponseRepository,
     SuggestionRepository,
@@ -70,6 +71,8 @@ from dinnerbell.domain.events import (
     tied_leaders,
     veto_participants,
 )
+from dinnerbell.domain.going_out import Nomination
+from dinnerbell.domain.going_out import live as live_nominations
 from dinnerbell.domain.household import Household
 from dinnerbell.domain.meals import MealLog
 from dinnerbell.domain.members import Member
@@ -126,6 +129,13 @@ class CallContext:
     that late joiner may see what they rule out (``fits_late_joiner``, FR-29)."""
     meal: MealLog | None = None
     """The meal a done call logged: None before done, and once an admin deletes it from History."""
+    nominations: list[Nomination] = field(default_factory=list)
+    """Places members nominated to go out to (#57), live or not (``going_out.live``)."""
+
+    @property
+    def live_nominations(self) -> list[Nomination]:
+        """The nominations that count now: their nominator is in (#57)."""
+        return live_nominations(self.nominations, self.responses)
 
     def invited(self, member_id: int) -> bool:
         return member_id in self.invitations
@@ -262,6 +272,7 @@ async def load(db: AsyncSession, event: Event) -> CallContext:
         invitations=await InvitationRepository(db).for_event(household_id, event.id),
         late_preferences={m: await group_preferences(db, household_id, frozenset({m})) for m in late},
         meal=meal,
+        nominations=await NominationRepository(db).for_event(household_id, event.id),
     )
 
 
@@ -434,7 +445,7 @@ def proposal_info(ctx: CallContext, proposal: Proposal) -> note.ProposalInfo:
         uncounted=tuple(m for m in voters if m not in counted),
         warnings=late_warnings(ctx, proposal) if ctx.event.state in WARNING_STATES else (),
         tied=proposal.id in tied_ids(ctx),
-        ways=takeout_ways(item.modes) if item is not None else (),
+        ways=takeout_ways(item.modes) if item is not None and proposal.mode.home else (),
         mode_chosen=proposal.mode_chosen,
     )
 

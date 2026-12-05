@@ -16,3 +16,4 @@ Each ADR records one decision and the reasoning behind it, in under about 1,000 
 | [0010](0010-optional-web-app.md) | An optional web app with push notifications, beside Slack | Accepted |
 | [0011](0011-local-weather.md) | Local weather for Dinnerbone's Den, from Open-Meteo, only if an admin turns it on | Accepted |
 | [0012](0012-assistant-memory.md) | The assistant keeps a short, shared memory of each member's tastes, filled in the background | Accepted |
+| [0013](0013-going-out.md) | Going out to eat is part of the answer, and the majority decides for the whole household | Accepted |

@@ -62,6 +62,7 @@ from dinnerbell.services import (
     event_views,
     feedback,
     fun,
+    going_out,
     guests,
     offers,
 )
@@ -104,6 +105,9 @@ GUEST_ANSWERED = {Status.IN.value: "The guest is in.", Status.OUT.value: "The gu
 WINDOW_CLOSED = {Window.RESPOND.value: "Answers closed.", Window.VOTE.value: "Voting closed."}
 WINDOW_CLOSES = {Window.RESPOND.value: "Answers close", Window.VOTE.value: "Voting closes"}
 SAVED = "Saved."
+GOING_OUT_ANSWERED = "You're in, and you'd go out."
+NOMINATED = "Place nominated. You're in, and you'd go out."
+CHOSEN_WAYS = {"out": "The household is going out.", "home": "The household is eating at home."}
 
 
 def _offered(who: str, role: str, on: bool) -> str:
@@ -384,15 +388,109 @@ async def respond(
     db: Database,
     event_id: RowId,
     status: Field = "",
+    going_out: Field = "",
     came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
 ) -> Response:
+    """In, Maybe, or Out. Once the call has a nomination, In is **In, at home** or, with
+    ``going_out`` "1", **Go out** (#57)."""
+    out = going_out == "1"
+
     async def action() -> None:
         chosen = choice(Status, status)
         if chosen is None:
             raise BadFormValue("Pick in, out, or maybe.")
-        await calls.respond(db, principal.member, event_id, chosen, now=context.clock())
+        await calls.respond(db, principal.member, event_id, chosen, going_out=out, now=context.clock())
 
-    return await _run(request, principal, context, db, event_id, came_from, action, said=ANSWERED.get(status, SAVED))
+    said = GOING_OUT_ANSWERED if out and status == Status.IN.value else ANSWERED.get(status, SAVED)
+    return await _run(request, principal, context, db, event_id, came_from, action, said=said)
+
+
+# Going out (#57) --------------------------------------------------------------------------------
+
+
+@router.post("/events/{event_id}/nominate")
+async def nominate(
+    request: Request,
+    principal: CSRFChecked,
+    context: Context,
+    db: Database,
+    event_id: RowId,
+    item_id: Field = "",
+    free_text: Field = "",
+    cuisine_id: Field = "",
+    dinnerbell_picks: Field = "",
+    run: Run = "",
+    came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
+) -> Response:
+    """Nominate a place to go out to: a dine-in restaurant from the catalog, a place by name with
+    its cuisine, or **Let Dinnerbell pick**. It answers you **Go out**."""
+    seen = parse_id(run)
+    if seen is None:
+        return await _malformed(request, principal, context, db, event_id, came_from)
+    picks = dinnerbell_picks == "1"
+
+    async def action() -> None:
+        item = parse_id(item_id)
+        if not picks and item is None and not free_text.strip():
+            raise BadFormValue("Pick a place from the catalog, type a name, or let Dinnerbell pick.")
+        await going_out.nominate(
+            db,
+            principal.member,
+            event_id,
+            item_id=None if picks else item,
+            free_text=None if picks or item is not None else free_text,
+            cuisine_id=parse_id(cuisine_id),
+            dinnerbell_picks=picks,
+            run=seen,
+            now=context.clock(),
+        )
+
+    return await _run(request, principal, context, db, event_id, came_from, action, said=NOMINATED)
+
+
+@router.post("/events/{event_id}/nominations/{nomination_id}/withdraw")
+async def withdraw_nomination(
+    request: Request,
+    principal: CSRFChecked,
+    context: Context,
+    db: Database,
+    event_id: RowId,
+    nomination_id: RowId,
+    run: Run = "",
+    came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
+) -> Response:
+    """Take back your own nomination while answers are open. Your answer stays."""
+    seen = parse_id(run)
+    if seen is None:
+        return await _malformed(request, principal, context, db, event_id, came_from)
+
+    async def action() -> None:
+        await going_out.withdraw(db, principal.member, event_id, nomination_id, run=seen, now=context.clock())
+
+    return await _run(request, principal, context, db, event_id, came_from, action, said="Nomination taken back.")
+
+
+@router.post("/events/{event_id}/going-out")
+async def choose_going_out(
+    request: Request,
+    principal: CSRFChecked,
+    context: Context,
+    db: Database,
+    event_id: RowId,
+    way: Field = "",
+    run: Run = "",
+    came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
+) -> Response:
+    """After a tie, the coordinator or an admin chooses: ``way`` is "out" or "home"."""
+    seen = parse_id(run)
+    if seen is None or way not in CHOSEN_WAYS:
+        return await _malformed(request, principal, context, db, event_id, came_from)
+    out = way == "out"
+
+    async def action() -> None:
+        await going_out.choose(db, principal.member, event_id, out=out, run=seen, now=context.clock())
+
+    return await _run(request, principal, context, db, event_id, came_from, action, said=CHOSEN_WAYS[way])
 
 
 @router.post("/events/{event_id}/offer")

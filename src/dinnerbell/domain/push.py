@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import AssignmentRole, EndReason, EventState
+from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL
 from dinnerbell.domain.members import Member, NotifyVia
 
 # What pushes ----------------------------------------------------------------------------------
@@ -30,6 +31,8 @@ DIRECT_PUSHES = frozenset(
         note.AssignmentMade.kind,  # assignments
         note.CoordinatorPicked.kind,
         note.CoordinatingGiven.kind,  # hand-offs
+        note.GoingOutNominated.kind,  # going out (#57)
+        note.GoingOutToChoose.kind,
         note.AssignmentEnded.kind,
         note.ResponseReminder.kind,  # reminders
         note.FeedbackReminder.kind,
@@ -342,7 +345,12 @@ def _roles(roles: tuple[AssignmentRole, ...]) -> str:
     return " and ".join(words) if len(words) <= 2 else ", ".join(words[:-1]) + ", and " + words[-1]
 
 
-_WAYS = {Mode.COOK: "Cooked at home", Mode.PICKUP: "Picked up", Mode.DELIVERY: "Ordered for delivery"}
+_WAYS = {
+    Mode.COOK: "Cooked at home",
+    Mode.PICKUP: "Picked up",
+    Mode.DELIVERY: "Ordered for delivery",
+    Mode.DINE_IN: "Eating out",
+}
 _ABANDONED = {
     EndReason.TOO_FEW: "Not enough people were in.",
     EndReason.NO_COVERAGE: "Nobody was free to cook or fetch any of the picks.",
@@ -421,6 +429,13 @@ def message(notification: note.Notification, now: datetime) -> PushMessage:
         title, body = f"{meal}: a role needs someone", f"Pick someone else for {_roles(notification.roles)}."
     elif isinstance(notification, note.CoordinatorPicked | note.CoordinatingGiven):
         title, body = f"{meal}: you're coordinating", "You can hand it off on the call's page."
+    elif isinstance(notification, note.GoingOutNominated):
+        title = f"{meal}: going out?"
+        body = f"Someone nominated {notification.place}. Answer Go out if you'd rather eat there."
+        if notification.place == DINNERBELL_PICKS_LABEL:
+            body = "Someone asked Dinnerbell to pick a place to go out to. Answer Go out if you'd rather."
+    elif isinstance(notification, note.GoingOutToChoose):
+        title, body = f"{meal}: stay in or go out?", f"It's a tie. Choose by {at(notification.due_at)}, or it's out."
     elif isinstance(notification, note.AssignmentEnded):
         title = f"{meal}: plans changed"
         body = f"{whose(notification.via).capitalize()} no longer {_roles(notification.roles)}."
