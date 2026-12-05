@@ -2438,6 +2438,10 @@ SAMPLES: dict[str, list[dict[str, Any]]] = {
         ANY_CALL | {"name": "Gwendolyn", "answer": "", "role": "cook", "offer": True},
     ],
     "draft_call": [{"slot": "lunch", "day": "tomorrow"}, {"slot": "dinner", "day": "today"}],
+    "draft_post_call": [{"slot": "lunch", "day": "tomorrow"}, {"slot": "dinner", "day": "today"}],
+    "draft_coordinate": [ANY_CALL, DINNER],
+    "draft_uninvite_guest": [ANY_CALL | {"name": "Gwen"}],
+    "draft_guest_needs": [ANY_CALL | {"name": "Gwen", "add": ["Vegetarian"], "remove": []}],
     "look_up_my_preferences": [{"name": ""}, {"name": "banned"}],
     "look_up_housemates_preferences": [{"member": "", "name": ""}, {"member": "Member 2", "name": "banned"}],
     "draft_preference": [
@@ -2474,6 +2478,8 @@ SAMPLES: dict[str, list[dict[str, Any]]] = {
     "draft_hand_off": [DINNER | {"to": "Member 1"}, DINNER | {"to": "Member 2"}],
     "draft_mark_done": [DINNER],
     "draft_call_off": [ANY_CALL | {"reason": ""}, DINNER | {"reason": "Rain"}],
+    "draft_close_window": [ANY_CALL, DINNER],
+    "draft_decision_time": [DINNER | {"move": "plus15"}, DINNER | {"move": "minus15"}],
     "draft_catalog_edit": [
         edit_item("Siam Garden", modes=["delivery"]),
         edit_item("Pasta Night", add_cooks=["Member 1"]),

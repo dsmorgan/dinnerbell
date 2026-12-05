@@ -69,6 +69,8 @@ COORDINATING_TOOLS = {
     "draft_hand_off",
     "draft_mark_done",
     "draft_call_off",
+    "draft_close_window",
+    "draft_decision_time",
 }
 
 
@@ -88,6 +90,8 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "draft_hand_off": DINNER | {"to": "Member 2"},
     "draft_mark_done": DINNER,
     "draft_call_off": DINNER | {"reason": ""},
+    "draft_close_window": DINNER,
+    "draft_decision_time": DINNER | {"move": "plus15"},
 }
 
 
@@ -401,7 +405,8 @@ async def test_exactly_these_tools_are_coordinating_and_private_only() -> None:
     assert all(by_name[n].private_only for n in COORDINATING_TOOLS)
     assert {t.name for t in tools.tools_for(False)}.isdisjoint(COORDINATING_TOOLS)
     assert {t.name for t in tools.tools_for(True)} >= COORDINATING_TOOLS
-    assert {k.value for k in COORDINATING} == {"decide", "shuffle", "plan", "hand_off", "mark_done", "call_off"}
+    kinds = {"decide", "shuffle", "plan", "hand_off", "mark_done", "call_off", "close", "decision_time"}
+    assert {k.value for k in COORDINATING} == kinds
 
 
 @pytest.mark.parametrize("name", sorted(COORDINATING_TOOLS))

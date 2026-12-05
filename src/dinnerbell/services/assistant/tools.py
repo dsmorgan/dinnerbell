@@ -20,8 +20,11 @@ coordinating (#252, ``coordinating``): look up a call the member coordinates, an
 a pick, a shuffle, a change of plan, a hand-off, marking done, or calling off. Catalog edits and
 the meal log (#254, ``catalog_edits``) work in any conversation: draft an edit of a catalog item,
 or taking one off the catalog or putting it back; look up the meals the member logged; and draft
-logging a meal, or editing or deleting one they logged. A draft changes nothing until its member
-confirms it (``drafts.confirm_draft``).
+logging a meal, or editing or deleting one they logged. #400 adds, in any conversation, taking on
+coordinating, posting a scheduled call early, and, for a guest the member invited, taking them off
+the call or changing their dietary needs; and, in private, for the coordinator, closing a window
+now and moving the decision time. A draft changes nothing until its member confirms it
+(``drafts.confirm_draft``).
 
 In a private conversation, a draft that ``acts_directly`` allows acts at once instead (#374,
 ``direct``): an answer, a vote, a role, a suggestion, an answer for a guest, and the member's own
@@ -56,6 +59,7 @@ from dinnerbell.domain.catalog import (
 )
 from dinnerbell.domain.events import EventRuleViolation, EventState, InvalidResponse, RoleOffer, Status
 from dinnerbell.domain.feedback import COOK_NOTE_MAX, ISSUE_NOTE_MAX, FeedbackInput, InvalidFeedback, PlaceIssue, Rating
+from dinnerbell.domain.labels import DECISION_TIME_SHIFTS
 from dinnerbell.domain.meals import InvalidMeal, Slot
 from dinnerbell.domain.members import InvalidMemberInput, Member
 from dinnerbell.domain.offers import DEFAULT_CAPACITY
@@ -1055,6 +1059,126 @@ DRAFT_CALL = Tool(
 )
 
 
+# Gaps #400 fills, in any conversation: claiming coordinating, posting a call early, and the
+# member's own guests -----------------------------------------------------------------------------
+
+DRAFTS = " Dinnerbell shows the member the draft with Confirm and Cancel, and nothing changes until they confirm."
+
+
+async def draft_coordinate_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _fields(raw, "slot", "day")
+    today = await _today(ctx)
+    event = await _call(ctx, raw, today)
+    return await _keep_action(ctx, await call_drafts.coordinate(ctx.db, ctx.actor, event, today=today))
+
+
+DRAFT_COORDINATE = Tool(
+    name="draft_coordinate",
+    description=(
+        "Draft the member taking on coordinating a call nobody coordinates, as I'll coordinate does, while "
+        "answers or the vote are open. It puts them in, or, while voting, joins them late first." + DRAFTS
+    ),
+    input_schema={
+        "type": "object",
+        "properties": dict(CALL_PROPERTIES),
+        "required": ["slot", "day"],
+        "additionalProperties": False,
+    },
+    run=draft_coordinate_tool,
+)
+
+
+async def draft_post_call_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _fields(raw, "slot", "day")
+    today = await _today(ctx)
+    slot = Slot(_enum(raw, "slot", [s.value for s in Slot]))
+    day = _day(raw, "day", today, required=True) or today
+    return await _keep_action(ctx, await call_drafts.post_call(ctx.db, ctx.actor, slot, day, today=today, now=ctx.now))
+
+
+DRAFT_POST_CALL = Tool(
+    name="draft_post_call",
+    description=(
+        "Draft posting a scheduled call now instead of at its usual time, such as tomorrow's lunch tonight. Answers "
+        "open at once; the deadlines keep that day's times. For a call that isn't scheduled, use draft_call." + DRAFTS
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "slot": {"type": "string", "enum": [s.value for s in Slot], "description": "The meal."},
+            "day": {"type": "string", "description": "today, tomorrow, or YYYY-MM-DD."},
+        },
+        "required": ["slot", "day"],
+        "additionalProperties": False,
+    },
+    run=draft_post_call_tool,
+)
+
+
+async def draft_uninvite_guest_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _fields(raw, "slot", "day", "name")
+    today = await _today(ctx)
+    event = await _call(ctx, raw, today)
+    spec = await call_drafts.uninvite_guest(ctx.db, ctx.actor, event, _text(raw, "name", empty=False), today=today)
+    return await _keep_action(ctx, spec)
+
+
+DRAFT_UNINVITE_GUEST = Tool(
+    name="draft_uninvite_guest",
+    description=(
+        "Draft taking a guest the member invited off a call while answers are open. Only the member's own guests, "
+        "by the name the member wrote." + DRAFTS
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            **CALL_PROPERTIES,
+            "name": {"type": "string", "description": "The guest's name, as the member wrote it."},
+        },
+        "required": ["slot", "day", "name"],
+        "additionalProperties": False,
+    },
+    run=draft_uninvite_guest_tool,
+)
+
+
+async def draft_guest_needs_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _fields(raw, "slot", "day", "name", "add", "remove")
+    today = await _today(ctx)
+    event = await _call(ctx, raw, today)
+    name = _text(raw, "name", empty=False)
+    add, remove = _names(raw, "add"), _names(raw, "remove")
+    spec = await call_drafts.guest_needs(ctx.db, ctx.actor, event, name, add, remove, today=today)
+    return await _keep_action(ctx, spec)
+
+
+DRAFT_GUEST_NEEDS = Tool(
+    name="draft_guest_needs",
+    description=(
+        "Draft adding dietary needs to a guest the member invited to a call, or taking some off, while answers are "
+        "open, by the names of the household's dietary tags. Only the member's own guests, by the name the member "
+        "wrote. It changes the saved guest's needs for every call they're in. You never see a guest's needs, so "
+        "don't guess at them." + DRAFTS
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            **CALL_PROPERTIES,
+            "name": {"type": "string", "description": "The guest's name, as the member wrote it."},
+            "add": {"type": "array", "items": {"type": "string"}, "description": "Needs to add. Empty for none."},
+            "remove": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Needs to take off. Empty for none.",
+            },
+        },
+        "required": ["slot", "day", "name", "add", "remove"],
+        "additionalProperties": False,
+    },
+    run=draft_guest_needs_tool,
+)
+
+
 # The member's own data, in private only (#253) --------------------------------------------------
 
 PRIVATE_ONLY = (
@@ -1661,6 +1785,64 @@ DRAFT_CALL_OFF = Tool(
 )
 
 
+async def draft_close_window_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _private(ctx)
+    _fields(raw, "slot", "day")
+    today = await _today(ctx)
+    event = await _coordinated(ctx, raw, today)
+    return await _keep_action(ctx, await coordinating.close_window(ctx.db, ctx.actor, event, today=today, now=ctx.now))
+
+
+DRAFT_CLOSE_WINDOW = Tool(
+    name="draft_close_window",
+    description=(
+        COORDINATOR + "Draft closing a call's open window now: while answers are open, Start the vote now, which "
+        "closes answers and opens voting, or, with fewer than two in, ends the call; while voting, Decide now, "
+        "which closes voting so the votes so far decide. Everyone sees it." + CONFIRMS
+    ),
+    input_schema={
+        "type": "object",
+        "properties": dict(CALL_PROPERTIES),
+        "required": ["slot", "day"],
+        "additionalProperties": False,
+    },
+    run=draft_close_window_tool,
+    private_only=True,
+)
+DECISION_MOVES = list(DECISION_TIME_SHIFTS)
+
+
+async def draft_decision_time_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _private(ctx)
+    _fields(raw, "slot", "day", "move")
+    today = await _today(ctx)
+    event = await _coordinated(ctx, raw, today)
+    move = _enum(raw, "move", DECISION_MOVES)
+    spec = await coordinating.decision_time(ctx.db, ctx.actor, event, move, today=today, now=ctx.now)
+    return await _keep_action(ctx, spec)
+
+
+DRAFT_DECISION_TIME = Tool(
+    name="draft_decision_time",
+    description=(
+        COORDINATOR + "Draft moving a voting call's decision time: plus15 or plus30 minutes later, or minus15 "
+        "minutes earlier, one move at a time, never past 23:59. Earlier can close voting at once. To close it now, "
+        "use draft_close_window." + CONFIRMS
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            **CALL_PROPERTIES,
+            "move": {"type": "string", "enum": DECISION_MOVES, "description": "How far to move it."},
+        },
+        "required": ["slot", "day", "move"],
+        "additionalProperties": False,
+    },
+    run=draft_decision_time_tool,
+    private_only=True,
+)
+
+
 # Catalog edits and the meal log, in any conversation (#254) ---------------------------------------
 
 ITEM_KINDS = ["", ItemKind.RESTAURANT.value, ItemKind.HOME.value]
@@ -1917,6 +2099,10 @@ TOOLS: tuple[Tool, ...] = (
     DRAFT_INVITE_GUEST,
     DRAFT_GUEST_ANSWER,
     DRAFT_CALL,
+    DRAFT_POST_CALL,
+    DRAFT_COORDINATE,
+    DRAFT_UNINVITE_GUEST,
+    DRAFT_GUEST_NEEDS,
     LOOK_UP_MY_PREFERENCES,
     DRAFT_PREFERENCE,
     LOOK_UP_MY_FEEDBACK,
@@ -1932,6 +2118,8 @@ TOOLS: tuple[Tool, ...] = (
     DRAFT_HAND_OFF,
     DRAFT_MARK_DONE,
     DRAFT_CALL_OFF,
+    DRAFT_CLOSE_WINDOW,
+    DRAFT_DECISION_TIME,
     DRAFT_CATALOG_EDIT,
     LOOK_UP_MY_MEALS,
     DRAFT_MEAL,

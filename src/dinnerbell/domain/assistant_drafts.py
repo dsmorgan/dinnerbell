@@ -83,6 +83,12 @@ class DraftKind(StrEnum):
     AWAY = "away"
     NEEDS = "needs"
     CAN_USUALLY = "can_usually"
+    CLOSE = "close"
+    DECISION_TIME = "decision_time"
+    COORDINATE = "coordinate"
+    POST_NOW = "post_now"
+    GUEST_OFF = "guest_off"
+    GUEST_NEEDS = "guest_needs"
     DECIDE = "decide"
     SHUFFLE = "shuffle"
     PLAN = "plan"
@@ -106,10 +112,15 @@ CALL_ACTIONS = frozenset(
         DraftKind.GUEST,
         DraftKind.GUEST_ANSWER,
         DraftKind.CALL,
+        DraftKind.COORDINATE,
+        DraftKind.POST_NOW,
+        DraftKind.GUEST_OFF,
+        DraftKind.GUEST_NEEDS,
     }
 )
-"""The call actions (#251): each confirms through one call use case, on the draft's call, or
-for ``CALL``, the slot and day it starts."""
+"""The call actions (#251, and #400's claiming coordinating, posting a call early, and taking a
+guest off or changing their needs): each confirms through one call use case, on the draft's
+call, or for ``CALL``, the slot and day it starts."""
 
 OWN_DATA = frozenset({DraftKind.PREFERENCE, DraftKind.FEEDBACK, DraftKind.AWAY, DraftKind.NEEDS, DraftKind.CAN_USUALLY})
 """The member's own data (#253, #278): drafted only in a private conversation, and each confirms
@@ -123,10 +134,13 @@ COORDINATING = frozenset(
         DraftKind.HAND_OFF,
         DraftKind.MARK_DONE,
         DraftKind.CALL_OFF,
+        DraftKind.CLOSE,
+        DraftKind.DECISION_TIME,
     }
 )
-"""Coordinating (#252): drafted only in a private conversation, and each confirms through the
-use case the call page or Slack's button runs, whose own checks say who may."""
+"""Coordinating (#252, and #400's closing a window now and moving the decision time): drafted
+only in a private conversation, and each confirms through the use case the call page or Slack's
+button runs, whose own checks say who may."""
 
 CATALOG_AND_MEALS = frozenset(
     {DraftKind.ITEM_EDIT, DraftKind.ITEM_ACTIVE, DraftKind.MEAL_LOG, DraftKind.MEAL_EDIT, DraftKind.MEAL_DELETE}
@@ -578,6 +592,54 @@ def call_lines(*, slot: Slot, when: str, now: bool, restart: bool) -> tuple[str,
     else:
         first = f"It starts a {slot.value} call for {when}, which opens at the usual time."
     return (first, "You'll be its starter, so you can call it off until it's decided.")
+
+
+# Claiming coordinating, posting early, and guests on a call (#400) -----------------------------
+
+JOINS_IN = "in"
+JOINS_LATE = "late"
+
+
+def coordinate_lines(*, slot: Slot, when: str, joins: str) -> tuple[str, ...]:
+    """What confirming **I'll coordinate** does (``calls.claim_coordinator``, #154): the member
+    coordinates, which puts them in, or, while voting, joins them late first (``joins``)."""
+    lines = [f"You coordinate {when}'s {slot.value} call from then on, and the call's messages say so."]
+    if joins == JOINS_IN:
+        lines.append("Coordinating puts you in.")
+    elif joins == JOINS_LATE:
+        lines.append("You're not in, so it joins you late first.")
+    lines.append("You can hand it off later, but nobody can take it from you.")
+    return tuple(lines)
+
+
+def post_now_lines(*, slot: Slot, when: str) -> tuple[str, ...]:
+    """What confirming posting a scheduled call early does (``calls.post_now``, #59)."""
+    return (
+        f"It posts {when}'s {slot.value} call now, and answers open at once.",
+        "The answer deadline, the reminder, and voting keep that day's usual times.",
+    )
+
+
+def guest_off_lines(name: str, *, slot: Slot, when: str) -> tuple[str, ...]:
+    """What confirming taking a guest off a call does (``guests.uninvite``)."""
+    return (
+        f"It takes {name} off {when}'s {slot.value} call.",
+        "Their answer, and any roles offered for them, go with the invitation.",
+    )
+
+
+def guest_needs_lines(name: str, *, add: Iterable[str], remove: Iterable[str]) -> tuple[str, ...]:
+    """What confirming a change to a guest's dietary needs does (``guests.set_invited_guest_needs``,
+    FR-57): the saved guest's needs change, and they hold on every call the guest is in or maybe
+    for. Only what the member asked to change: the guest's stored needs never go to the model."""
+    added, removed = list(add), list(remove)
+    lines = []
+    if added:
+        lines.append(f"It adds {_list(added)} to {name}'s dietary needs. A need they have already stays.")
+    if removed:
+        lines.append(f"It takes {_list(removed)} off {name}'s dietary needs, where they have it.")
+    lines.append(f"Every meal {name} is in or maybe for has to fit their needs, on this call and every later one.")
+    return tuple(lines)
 
 
 # Candidates --------------------------------------------------------------------------------------

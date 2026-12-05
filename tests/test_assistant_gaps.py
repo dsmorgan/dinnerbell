@@ -1,0 +1,391 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The tools #400 adds, each through the use case the call page runs, as the member with a
+member's role, and each a draft with **Confirm**, never an action at once:
+
+- In private only, for the coordinator: **Start the vote now** and **Decide now**
+  (``draft_close_window``, FR-56), and moving the decision time (``draft_decision_time``, #198).
+- In any conversation: **I'll coordinate** (``draft_coordinate``), posting a scheduled call early
+  (``draft_post_call``, #59), and, for the guest's inviter only, taking a guest off the call
+  (``draft_uninvite_guest``) and changing the guest's dietary needs (``draft_guest_needs``, FR-57).
+
+For each: the member who may gets a draft and Confirm does it, someone who may not is refused
+(an admin included), and Confirm writes the use case's audit row with the member as the actor.
+
+The household is the usual one (``tests.support.calls.furnish``): Alex (the admin), Sam, Kim, and
+Lee. The assistant is on.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from dinnerbell.config import Settings
+from dinnerbell.db.models import AssistantDraftRow
+from dinnerbell.domain.assistant import AssistantSettings, Pseudonyms, slack_key
+from dinnerbell.domain.catalog import TagKind
+from dinnerbell.domain.events import EventRuleViolation, EventState, RoleOffer, Status, WindowMoved
+from dinnerbell.domain.guests import NEEDS_WHILE_OPEN, NOT_THE_INVITER, GuestInput
+from dinnerbell.domain.meals import Slot
+from dinnerbell.services import call_admin, calls, coordinator, guests
+from dinnerbell.services.assistant import admin, call_drafts, drafts, tools
+from dinnerbell.services.assistant.runtime import AssistantConfig
+from dinnerbell.services.assistant.tools import ToolResult, ToolSession
+from dinnerbell.services.database import Database, open_database
+from tests.support.calls import OPENS, RESPOND_BY, House, dinner_id, furnish, make_house
+from tests.support.clock import FakeClock
+
+pytestmark = pytest.mark.anyio
+
+CONFIGURED = AssistantConfig(key_set=True)
+DINNER = {"slot": "dinner", "day": "today"}
+DM = slack_key("D0KIM", "1790000000.000100")
+THREAD = slack_key("C0HOUSE", "1790000000.000200")
+
+
+@pytest.fixture
+def settings_overrides() -> dict[str, Any]:
+    return {"anthropic_api_key": "sk-ant-test-not-a-real-key"}
+
+
+@pytest.fixture
+async def database(migrated: Settings) -> AsyncIterator[Database]:
+    database = open_database(migrated.async_database_url)
+    yield database
+    await database.close()
+
+
+@pytest.fixture
+async def house(database: Database, clock: FakeClock, migrated: Settings) -> AsyncIterator[House]:
+    house = await furnish(await make_house(database.sessionmaker, clock, migrated.admin_email))
+    async with house.sessionmaker() as db:
+        await admin.update_assistant(db, CONFIGURED, house["Alex"], AssistantSettings(enabled=True), now=house.clock())
+    yield house
+    await house.close()
+
+
+async def act(house: House, use_case: Any, *args: Any, **kwargs: Any) -> Any:
+    async with house.sessionmaker() as db:
+        return await use_case(db, *args, now=house.clock(), **kwargs)
+
+
+async def tool(house: House, name: str, args: dict[str, Any], *, who: str, private: bool = True) -> ToolResult:
+    member = house[who]
+    session = ToolSession(key=DM if private else THREAD, pseudonyms=Pseudonyms().with_member(member.id))
+    async with house.sessionmaker() as db:
+        return await tools.run_tool(
+            name, args, db=db, member=member, private=private, now=house.clock(), session=session
+        )
+
+
+def draft_id(result: ToolResult) -> int:
+    assert not result.is_error, result.content
+    assert result.content.startswith("Draft "), result.content  # a draft, never done at once
+    return int(result.content.split()[1])
+
+
+async def row(house: House, draft: int) -> AssistantDraftRow:
+    async with house.sessionmaker() as db:
+        found = await db.get(AssistantDraftRow, draft)
+    assert found is not None
+    return found
+
+
+async def confirm(house: House, who: str, draft: int) -> Any:
+    async with house.sessionmaker() as db:
+        return await drafts.confirm_draft(db, house.clock, CONFIGURED, house[who], draft)
+
+
+async def collecting(house: House, *, coordinator_name: str | None = "Kim") -> int:
+    """Dinner is open for answers: Kim, Sam, and Lee are in, Sam offers to pick up, Alex hasn't
+    answered, and Kim coordinates."""
+    house.clock.now = OPENS
+    await house.tick()
+    event_id = await dinner_id(house)
+    for name in ("Kim", "Sam", "Lee"):
+        await act(house, calls.respond, house[name], event_id, Status.IN)
+    await act(house, calls.offer_role, house["Sam"], event_id, RoleOffer.PICKUP, True)
+    if coordinator_name is not None:
+        await act(house, calls.claim_coordinator, house[coordinator_name], event_id)
+    assert (await house.event(event_id)).state is EventState.COLLECTING
+    return event_id
+
+
+async def voting(house: House) -> int:
+    """Alex, Sam, Kim, and Lee are in; it's voting, and Kim coordinates."""
+    house.clock.now = OPENS
+    await house.tick()
+    event_id = await dinner_id(house)
+    for name in ("Alex", "Sam", "Kim", "Lee"):
+        await act(house, calls.respond, house[name], event_id, Status.IN)
+    house.clock.now = RESPOND_BY
+    await house.tick()
+    assert (await house.event(event_id)).state is EventState.VOTING
+    await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house["Kim"].id)
+    return event_id
+
+
+async def audited(house: House, action: str, prefix: str = "event.") -> Any:
+    found = [a for a in await house.audits(prefix) if a.action == action]
+    assert found, action
+    return found[-1]
+
+
+# Start the vote now, and Decide now (FR-56) ----------------------------------------------------
+
+
+async def test_the_coordinator_drafts_start_the_vote_now_and_confirm_opens_voting(house: House) -> None:
+    event_id = await collecting(house)
+    draft = draft_id(await tool(house, "draft_close_window", DINNER, who="Kim"))
+    stored = await row(house, draft)
+    assert (stored.kind, stored.title, stored.direct) == ("close", "Start the vote now: today's dinner call", False)
+    assert stored.lines[0].startswith("Responses close for everyone now, and the vote on the proposals starts.")
+    assert (await house.event(event_id)).state is EventState.COLLECTING  # nothing until Confirm
+
+    done = await confirm(house, "Kim", draft)
+    assert done.text == "Confirmed. Answers are closed for today's dinner call."
+    assert (await house.event(event_id)).state is EventState.VOTING
+    closed = await audited(house, "event.window_closed")
+    assert closed.actor_member_id == house["Kim"].id
+    assert closed.payload["window"] == "respond" and closed.payload["as"] == "coordinator"
+
+
+async def test_the_coordinator_drafts_decide_now_and_confirm_decides(house: House) -> None:
+    event_id = await voting(house)
+    draft = draft_id(await tool(house, "draft_close_window", DINNER, who="Kim"))
+    assert (await row(house, draft)).title == "Decide now: today's dinner call"
+    await confirm(house, "Kim", draft)
+    assert (await house.event(event_id)).state is EventState.DECIDED
+    assert (await audited(house, "event.window_closed")).payload["window"] == "vote"
+
+
+@pytest.mark.parametrize("who", ["Sam", "Alex"])
+async def test_only_the_coordinator_closes_a_window_never_an_admin_through_the_assistant(
+    house: House, who: str
+) -> None:
+    event_id = await collecting(house)
+    result = await tool(house, "draft_close_window", DINNER, who=who)
+    assert result == ToolResult("Only the coordinator or an admin can close it now.", is_error=True)
+    assert (await house.event(event_id)).state is EventState.COLLECTING
+
+
+async def test_a_close_drafted_before_the_deadline_never_closes_the_next_window(house: House) -> None:
+    """Answers closed after the draft, here by an admin's Close now, so Confirm would close the vote
+    instead: the window drafted goes to the use case, which refuses."""
+    event_id = await collecting(house)
+    draft = draft_id(await tool(house, "draft_close_window", DINNER, who="Kim"))
+    await act(house, calls.close_window, house["Alex"], event_id)
+    assert (await house.event(event_id)).state is EventState.VOTING
+    with pytest.raises(WindowMoved):
+        await confirm(house, "Kim", draft)
+    assert (await house.event(event_id)).state is EventState.VOTING
+
+
+# Moving the decision time (#198) ---------------------------------------------------------------
+
+
+async def test_the_coordinator_drafts_moving_the_decision_time_and_confirm_moves_it(house: House) -> None:
+    event_id = await voting(house)
+    before = (await house.event(event_id)).vote_deadline
+    assert before is not None
+    draft = draft_id(await tool(house, "draft_decision_time", DINNER | {"move": "plus15"}, who="Kim"))
+    stored = await row(house, draft)
+    assert stored.kind == "decision_time"
+    assert stored.title == "Move the decision time for today's dinner 15 minutes later"
+    assert stored.lines == ["The decision time moves from 5:15 PM to 5:30 PM, and the call's messages show it."]
+    assert (await house.event(event_id)).vote_deadline == before
+
+    done = await confirm(house, "Kim", draft)
+    assert done.text == "Confirmed. The decision time for today's dinner is 5:30 PM."
+    assert (await house.event(event_id)).vote_deadline == before + timedelta(minutes=15)
+    moved = await audited(house, "event.deadline_moved")
+    assert moved.actor_member_id == house["Kim"].id and moved.payload["as"] == "coordinator"
+
+
+async def test_an_earlier_decision_time_says_it_can_close_voting(house: House) -> None:
+    await voting(house)
+    draft = draft_id(await tool(house, "draft_decision_time", DINNER | {"move": "minus15"}, who="Kim"))
+    assert (await row(house, draft)).lines[-1].startswith("If the new time has already passed, voting closes now")
+
+
+@pytest.mark.parametrize("who", ["Sam", "Alex"])
+async def test_only_the_coordinator_moves_the_decision_time(house: House, who: str) -> None:
+    await voting(house)
+    result = await tool(house, "draft_decision_time", DINNER | {"move": "plus30"}, who=who)
+    assert result.is_error and "coordinator" in result.content
+
+
+async def test_a_decision_time_moved_since_the_draft_is_refused(house: House) -> None:
+    event_id = await voting(house)
+    draft = draft_id(await tool(house, "draft_decision_time", DINNER | {"move": "plus15"}, who="Kim"))
+    await act(house, coordinator.move_decision_time, house["Kim"], event_id, 30)
+    moved = (await house.event(event_id)).vote_deadline
+    with pytest.raises(EventRuleViolation, match="moved since the draft"):
+        await confirm(house, "Kim", draft)
+    assert (await house.event(event_id)).vote_deadline == moved
+
+
+# I'll coordinate ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("private", [True, False])
+async def test_a_member_drafts_taking_on_coordinating_and_confirm_puts_them_in(house: House, private: bool) -> None:
+    """Alex, an admin, hasn't answered, and gets a member's rights. Even in private it's a draft:
+    it tells everyone, and has no undo."""
+    event_id = await collecting(house, coordinator_name=None)
+    draft = draft_id(await tool(house, "draft_coordinate", DINNER, who="Alex", private=private))
+    stored = await row(house, draft)
+    assert (stored.kind, stored.direct) == ("coordinate", False)
+    assert "Coordinating puts you in." in stored.lines
+    assert (await house.event(event_id)).coordinator_id is None
+
+    done = await confirm(house, "Alex", draft)
+    assert done.text == "Confirmed. You coordinate today's dinner call."
+    assert (await house.event(event_id)).coordinator_id == house["Alex"].id
+    mine = (await house.context(event_id)).response_of(house["Alex"].id)
+    assert mine is not None and mine.is_in
+    assert (await audited(house, "event.coordinator_claimed")).actor_member_id == house["Alex"].id
+
+
+async def test_taking_on_coordinating_is_refused_while_someone_coordinates(house: House) -> None:
+    await collecting(house)
+    result = await tool(house, "draft_coordinate", DINNER, who="Lee")
+    assert result == ToolResult("Someone is already coordinating. They can hand it off to you.", is_error=True)
+    assert (await tool(house, "draft_coordinate", DINNER, who="Kim")) == ToolResult(
+        call_drafts.NOTHING_TO_DO, is_error=True
+    )
+
+
+# Posting a call early (#59) ------------------------------------------------------------------
+
+
+async def test_a_member_drafts_posting_tomorrows_call_now_and_confirm_posts_it(house: House) -> None:
+    tomorrow = house.clock().date() + timedelta(days=1)
+    event = await act(house, calls.start_call, house["Kim"], Slot.LUNCH, tomorrow)
+    assert event.state is EventState.SCHEDULED
+    args = {"slot": "lunch", "day": "tomorrow"}
+    draft = draft_id(await tool(house, "draft_post_call", args, who="Sam", private=False))
+    stored = await row(house, draft)
+    assert (stored.kind, stored.title) == ("post_now", "Post tomorrow's lunch call now")
+    assert (await house.event(event.id)).state is EventState.SCHEDULED
+
+    done = await confirm(house, "Sam", draft)
+    assert done.text == "Confirmed. Tomorrow's lunch call is posted."
+    assert (await house.event(event.id)).state is EventState.COLLECTING
+    opened = await audited(house, "event.opened")
+    assert opened.actor_member_id == house["Sam"].id and "scheduled_for" in opened.payload
+    again = await tool(house, "draft_post_call", args, who="Sam")
+    assert again == ToolResult(call_drafts.POSTED_ALREADY, is_error=True)
+
+
+async def test_posting_a_call_that_isnt_scheduled_points_to_draft_call(house: House) -> None:
+    result = await tool(house, "draft_post_call", {"slot": "lunch", "day": "tomorrow"}, who="Sam")
+    assert result.is_error and "use draft_call" in result.content
+
+
+# A guest the member invited ---------------------------------------------------------------------
+
+
+async def invited(house: House, who: str = "Kim", needs: frozenset[int] = frozenset()) -> tuple[int, int]:
+    """``who`` invites Jo, a new guest without Slack, to dinner while answers are open."""
+    event_id = await collecting(house)
+    found = await act(house, guests.invite, house[who], event_id, new_guest=GuestInput("Jo", needs))
+    return event_id, found.guest.id
+
+
+async def test_the_inviter_drafts_taking_their_guest_off_and_confirm_does(house: House) -> None:
+    event_id, jo = await invited(house)
+    draft = draft_id(await tool(house, "draft_uninvite_guest", DINNER | {"name": "jo"}, who="Kim", private=False))
+    stored = await row(house, draft)
+    assert (stored.kind, stored.title) == ("guest_off", "Take jo off today's dinner call")  # as Kim wrote it
+    assert jo in (await house.context(event_id)).invitations
+
+    done = await confirm(house, "Kim", draft)
+    assert done.text == "Confirmed. jo is off today's dinner call."
+    assert jo not in (await house.context(event_id)).invitations
+    off = await audited(house, "event.guest_uninvited")
+    assert off.actor_member_id == house["Kim"].id and off.payload == {"guest_id": jo}
+
+
+@pytest.mark.parametrize("who", ["Sam", "Alex"])
+async def test_only_the_inviter_takes_a_guest_off_never_an_admin_through_the_assistant(house: House, who: str) -> None:
+    event_id, jo = await invited(house)
+    result = await tool(house, "draft_uninvite_guest", DINNER | {"name": "Jo"}, who=who)
+    assert result == ToolResult(call_drafts.NOT_YOUR_GUEST, is_error=True)  # as for a guest nobody invited
+    assert jo in (await house.context(event_id)).invitations
+
+
+async def test_the_inviter_drafts_a_guests_dietary_needs_and_confirm_saves_them(house: House) -> None:
+    """Even in private it's a draft: needs are hard constraints. Jo's stored needs never go to the
+    model: the result names only what Kim asked to add."""
+    vegan = await house.tag("Vegan", TagKind.DIETARY)
+    veg = await house.tag("Vegetarian", TagKind.DIETARY)
+    event_id, jo = await invited(house, needs=frozenset({vegan.id}))
+    args = DINNER | {"name": "Jo", "add": ["vegetarian"], "remove": []}
+    result = await tool(house, "draft_guest_needs", args, who="Kim")
+    draft = draft_id(result)
+    assert "Vegan" not in result.content and "Vegetarian" in result.content
+    stored = await row(house, draft)
+    assert (stored.kind, stored.title, stored.direct) == ("guest_needs", "Change Jo's dietary needs", False)
+    assert stored.lines[0] == "It adds Vegetarian to Jo's dietary needs. A need they have already stays."
+
+    done = await confirm(house, "Kim", draft)
+    assert done.text == "Confirmed. Jo's dietary needs are saved."
+    guest = (await house.context(event_id)).members[jo]
+    assert guest.dietary_needs == {vegan.id, veg.id}
+    saved = await audited(house, "guest.updated", prefix="guest.")
+    assert saved.actor_member_id == house["Kim"].id and saved.target == f"member:{jo}"
+    assert saved.payload == {"name": "Jo", "dietary_needs": sorted([vegan.id, veg.id]), "by": "inviter"}
+
+
+@pytest.mark.parametrize("who", ["Sam", "Alex"])
+async def test_only_the_inviter_changes_a_guests_needs_never_an_admin_through_the_assistant(
+    house: House, who: str
+) -> None:
+    await house.tag("Vegetarian", TagKind.DIETARY)
+    await invited(house)
+    args = DINNER | {"name": "Jo", "add": ["Vegetarian"], "remove": []}
+    result = await tool(house, "draft_guest_needs", args, who=who)
+    assert result == ToolResult(call_drafts.NOT_YOUR_GUEST, is_error=True)
+
+
+async def test_a_guests_needs_are_refused_once_answers_close(house: House) -> None:
+    veg = await house.tag("Vegetarian", TagKind.DIETARY)
+    event_id, jo = await invited(house)
+    args = DINNER | {"name": "Jo", "add": ["Vegetarian"], "remove": []}
+    draft = draft_id(await tool(house, "draft_guest_needs", args, who="Kim"))
+    await act(house, calls.close_window, house["Kim"], event_id)
+    assert (await house.event(event_id)).state is EventState.VOTING
+    assert await tool(house, "draft_guest_needs", args, who="Kim") == ToolResult(NEEDS_WHILE_OPEN, is_error=True)
+    with pytest.raises(EventRuleViolation):  # the draft from before is refused by the use case
+        await confirm(house, "Kim", draft)
+    assert veg.id not in (await house.context(event_id)).members[jo].dietary_needs
+
+
+async def test_a_guests_needs_changed_since_the_draft_are_refused(house: House) -> None:
+    veg = await house.tag("Vegetarian", TagKind.DIETARY)
+    vegan = await house.tag("Vegan", TagKind.DIETARY)
+    event_id, jo = await invited(house)
+    args = DINNER | {"name": "Jo", "add": ["Vegetarian"], "remove": []}
+    draft = draft_id(await tool(house, "draft_guest_needs", args, who="Kim"))
+    await act(house, guests.update_guest, house["Alex"], jo, GuestInput("Jo", frozenset({vegan.id})))
+    with pytest.raises(EventRuleViolation, match="changed since the draft"):
+        await confirm(house, "Kim", draft)
+    assert (await house.context(event_id)).members[jo].dietary_needs == {vegan.id}
+    assert veg.id not in (await house.context(event_id)).members[jo].dietary_needs
+
+
+async def test_the_service_refuses_a_member_who_didnt_invite_the_guest(house: House) -> None:
+    """``guests.set_invited_guest_needs`` itself, as the call page calls it: an admin who didn't
+    invite the guest is refused there too, and changes them on Admin > Members instead."""
+    veg = await house.tag("Vegetarian", TagKind.DIETARY)
+    event_id, jo = await invited(house)
+    for who in ("Sam", "Alex"):
+        with pytest.raises(EventRuleViolation) as refused:
+            await act(house, guests.set_invited_guest_needs, house[who], event_id, jo, frozenset({veg.id}))
+        assert str(refused.value) == NOT_THE_INVITER
+    await act(house, guests.set_invited_guest_needs, house["Kim"], event_id, jo, frozenset({veg.id}))
+    assert (await house.context(event_id)).members[jo].dietary_needs == {veg.id}

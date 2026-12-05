@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from datetime import time
 
 from dinnerbell.domain.catalog import Mode
-from dinnerbell.domain.events import AssignmentRole
+from dinnerbell.domain.events import AssignmentRole, Window
+from dinnerbell.domain.labels import CLOSE_EFFECT, CLOSE_LABELS, EARLIER_CLOSES
 from dinnerbell.domain.meals import Slot
 
 ROLE_DOES = {AssignmentRole.COOK: "cooks it", AssignmentRole.ORDER: "orders it", AssignmentRole.PICKUP: "picks it up"}
@@ -216,3 +217,31 @@ def call_off_lines(*, slot: Slot, when: str, posted: bool, decided: bool, note: 
         lines.append("Anyone assigned to cook, pick up, or order gets a direct message.")
     lines.append("Anyone can start it again later the same way as a new call.")
     return tuple(_capital(line) for line in lines)
+
+
+# Closing a window now (FR-56) and moving the decision time (#198) -------------------------------
+
+
+def close_title(window: Window, *, slot: Slot, when: str) -> str:
+    return f"{CLOSE_LABELS[window]}: {when}'s {slot.value} call"
+
+
+def close_lines(window: Window) -> tuple[str, ...]:
+    """What ``calls.close_window`` does, in the words the call page's confirmation uses."""
+    lines = [CLOSE_EFFECT[window]]
+    if window is Window.RESPOND:
+        lines.append("Anyone still a maybe turns out, as at the deadline, and can join late.")
+    return tuple(lines)
+
+
+def decision_time_title(shift: str, *, slot: Slot, when: str) -> str:
+    return f"Move the decision time for {when}'s {slot.value} {shift}"
+
+
+def decision_time_lines(was: time, to: time, *, earlier: bool) -> tuple[str, ...]:
+    """What ``coordinator.move_decision_time`` does: the Vote by time moves, on every message
+    that shows it. Earlier can land in the past, which closes voting at once."""
+    lines = [f"The decision time moves from {clock(was)} to {clock(to)}, and the call's messages show it."]
+    if earlier:
+        lines.append(EARLIER_CLOSES)
+    return tuple(lines)

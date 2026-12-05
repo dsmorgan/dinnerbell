@@ -29,15 +29,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dinnerbell.db.catalog import CatalogRepository
 from dinnerbell.db.events import EventRepository
 from dinnerbell.domain.assistant_drafts import (
+    JOINS_IN,
+    JOINS_LATE,
     ROLE_DOING,
     Draft,
     DraftKind,
     answer_lines,
     call_lines,
+    coordinate_lines,
     day_words,
     guest_answer_lines,
+    guest_needs_lines,
+    guest_off_lines,
     invite_lines,
     offer_off_lines,
+    post_now_lines,
     role_lines,
     suggestion_lines,
     vote_lines,
@@ -56,8 +62,10 @@ from dinnerbell.domain.events import (
     check_can_cancel,
     check_can_join_late,
     check_can_offer_role,
+    check_can_post_now,
     check_can_respond,
     check_can_vote,
+    check_claim_coordinator,
     check_details,
     check_restart,
     check_run,
@@ -70,7 +78,13 @@ from dinnerbell.domain.events import (
     with_status,
     with_usual_offers,
 )
-from dinnerbell.domain.guests import GuestInput, can_answer_for, check_can_invite, check_guest_input
+from dinnerbell.domain.guests import (
+    GuestInput,
+    can_answer_for,
+    check_can_change_guest_needs,
+    check_can_invite,
+    check_guest_input,
+)
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import InvalidMemberInput, Member
 from dinnerbell.services import call_context as cc
@@ -92,6 +106,13 @@ TWO_OF_YOURS = (
 """Only about the member's own guests, so it tells the model nothing about anyone else's."""
 SAME_NAME = "More than one saved guest has that name, so invite them on the call's page."
 """Shown on the card at Confirm, never to the model."""
+NOT_YOUR_GUEST = (
+    "The member invited no guest by that name to this call. Say so, and don't guess at who else is invited."
+)
+"""The same for a guest nobody invited and a housemate's guest: the model never learns who's invited."""
+TWO_GUESTS = "The member invited more than one guest by that name to this call. Ask them to do that on the call's page."
+NO_CALL_TO_POST = "There's no scheduled {slot} call on {day} to post early. To start one, use draft_call."
+POSTED_ALREADY = "That call is posted already, so there's nothing to draft. Say so."
 COOKING_OFFER = "A cooking offer stands in for that call, so there's no call to start. Say so."
 """Not ``check_no_cooking_offer``'s words, which name the cook."""
 
@@ -489,6 +510,94 @@ async def guest_answer(
     return DraftSpec(DraftKind.GUEST_ANSWER, payload, title, lines, event)
 
 
+def _own_guest(ctx: CallContext, actor: Member, name: str) -> Member:
+    """The one guest the member invited to this call by ``name``. Every other guest, invited by a
+    housemate or by nobody, reads as ``NOT_YOUR_GUEST``."""
+    typed = " ".join(name.split()).casefold()
+    found = [g for g in _invited_by(ctx, actor) if g.display_name.casefold() == typed]
+    if not found:
+        raise ToolRefusal(NOT_YOUR_GUEST)
+    if len(found) > 1:
+        raise ToolRefusal(TWO_GUESTS)
+    return found[0]
+
+
+async def uninvite_guest(db: AsyncSession, actor: Member, event: Event, name: str, *, today: date) -> DraftSpec:
+    """Taking a guest the member invited off the call while answers are open (``guests.uninvite``).
+    Only the inviter: an admin's power to take off anyone's guest is never a tool's."""
+    ctx = await load(db, event)
+    event = ctx.event
+    check_can_invite(event, actor)
+    guest, typed = _own_guest(ctx, actor, name), " ".join(name.split())
+    when, slot = _call_words(event, today)
+    lines = guest_off_lines(typed, slot=event.slot, when=when)
+    payload = {"guest_id": guest.id, "name": typed}
+    return DraftSpec(DraftKind.GUEST_OFF, payload, f"Take {typed} off {when}'s {slot} call", lines, event)
+
+
+async def guest_needs(
+    db: AsyncSession, actor: Member, event: Event, name: str, add: Sequence[str], remove: Sequence[str], *, today: date
+) -> DraftSpec:
+    """Changing the dietary needs of a guest the member invited, while answers are open
+    (``guests.set_invited_guest_needs``, FR-57, #400): needs to add and to take off, by the
+    household's dietary tags. Always a draft: needs are hard constraints, and they change the
+    saved guest for every call. Nothing the model reads holds the guest's stored needs (ADR
+    0009): the lines say only what the member asked to change, and the payload, which keeps the
+    needs as they were for Confirm's check, never goes to the model."""
+    ctx = await load(db, event)
+    event = ctx.event
+    guest, typed = _own_guest(ctx, actor, name), " ".join(name.split())
+    check_can_change_guest_needs(event, actor, ctx.invitations.get(guest.id))
+    added, removed = await _needs(db, actor, add), await _needs(db, actor, remove)
+    if not added and not removed:
+        raise ToolRefusal("Name at least one dietary need to add or take off.")
+    if set(added) & set(removed):
+        raise ToolRefusal("A need can't be both added and taken off. Ask which the member means.")
+    lines = guest_needs_lines(typed, add=added.values(), remove=removed.values())
+    payload = {
+        "guest_id": guest.id,
+        "name": typed,
+        "before": sorted(guest.dietary_needs),
+        "add": sorted(added),
+        "remove": sorted(removed),
+    }
+    return DraftSpec(DraftKind.GUEST_NEEDS, payload, f"Change {typed}'s dietary needs", lines, event)
+
+
+# Claiming coordinating, and posting a call early (#400) ------------------------------------------
+
+
+async def coordinate(db: AsyncSession, actor: Member, event: Event, *, today: date) -> DraftSpec:
+    """**I'll coordinate** (``calls.claim_coordinator``): the member coordinates the call, which
+    puts them in, or, while voting, joins them late first. Always a draft: the call's messages
+    tell everyone, and nothing takes it back but a hand-off."""
+    ctx = await load(db, event)
+    event = ctx.event
+    if is_coordinator(event, actor):
+        raise ToolRefusal(NOTHING_TO_DO)
+    mine = ctx.response_of(actor.id)
+    check_claim_coordinator(event, actor, mine=mine)
+    joins = ""
+    if mine is None or not mine.is_in:
+        joins = JOINS_LATE if event.state is EventState.VOTING else JOINS_IN
+    when, slot = _call_words(event, today)
+    lines = coordinate_lines(slot=event.slot, when=when, joins=joins)
+    return DraftSpec(DraftKind.COORDINATE, {}, f"Coordinate {when}'s {slot} call", lines, event)
+
+
+async def post_call(db: AsyncSession, actor: Member, slot: Slot, day: date, *, today: date, now: datetime) -> DraftSpec:
+    """Posting a scheduled call early (``calls.post_now``, #59), such as tomorrow's lunch the
+    evening before. Always a draft: it posts to the channel."""
+    event = await EventRepository(db).call_for(actor.household_id, slot, day)
+    if event is None:
+        raise ToolRefusal(NO_CALL_TO_POST.format(slot=slot.value, day=f"{day.isoformat()} ({day_words(day, today)})"))
+    if not check_can_post_now(event, actor, now=now):
+        raise ToolRefusal(POSTED_ALREADY)
+    when = day_words(day, today)
+    lines = post_now_lines(slot=slot, when=when)
+    return DraftSpec(DraftKind.POST_NOW, {}, f"Post {when}'s {slot.value} call now", lines, event)
+
+
 # Ad-hoc calls (FR-3) -----------------------------------------------------------------------------
 
 
@@ -546,6 +655,26 @@ async def confirm_call(
 
     event = await calls.start_call(db, actor, slot, day, now=now, expect=expect, instance_label=instance_label)
     return ActionConfirmed(event.id, f"Confirmed. The {slot.value} call for {day_words(day, today)} is started.")
+
+
+CHANGED_SINCE = "That changed since the draft. Ask the assistant for a new draft."
+
+
+async def _confirm_guest_needs(
+    db: AsyncSession, actor: Member, event: Event, payload: Mapping[str, Any], *, now: datetime
+) -> ActionConfirmed:
+    """A guest's needs, only while they're as the draft showed them: someone else may have
+    changed them since, such as the guest or an admin, and the card's "from" would be wrong."""
+    guest_id, name = int(payload["guest_id"]), str(payload["name"])
+    guest = (await load(db, event)).members.get(guest_id)
+    if guest is None or sorted(guest.dietary_needs) != list(payload["before"]):
+        raise EventRuleViolation(CHANGED_SINCE, code="stale_draft")
+    needs = (guest.dietary_needs | {int(n) for n in payload["add"]}) - {int(n) for n in payload["remove"]}
+    try:
+        await guest_service.set_invited_guest_needs(db, actor, event.id, guest_id, needs, now=now)
+    except InvalidMemberInput as exc:  # such as a dietary tag deleted since: the card shows it
+        raise EventRuleViolation(str(exc), code="invalid_guest") from None
+    return ActionConfirmed(event.id, f"Confirmed. {name}'s dietary needs are saved.")
 
 
 # Confirm -----------------------------------------------------------------------------------------
@@ -633,4 +762,17 @@ async def confirm(db: AsyncSession, actor: Member, draft: Draft, *, today: date,
             now=now,
         )
         return ActionConfirmed(event.id, f"Confirmed. {name}'s answer for {when}'s {slot} call is saved.")
+    if draft.kind is DraftKind.GUEST_OFF:
+        await guest_service.uninvite(db, actor, event.id, int(payload["guest_id"]), now=now)
+        return ActionConfirmed(event.id, f"Confirmed. {payload['name']} is off {when}'s {slot} call.")
+    if draft.kind is DraftKind.GUEST_NEEDS:
+        return await _confirm_guest_needs(db, actor, event, payload, now=now)
+    if draft.kind is DraftKind.COORDINATE:
+        await calls.claim_coordinator(db, actor, event.id, run=run, now=now)
+        return ActionConfirmed(event.id, f"Confirmed. You coordinate {when}'s {slot} call.")
+    if draft.kind is DraftKind.POST_NOW:
+        posted = await calls.post_now(db, actor, event.id, run=run, now=now)
+        if posted.state is EventState.SCHEDULED:  # pragma: no cover - post_now opens it or refuses
+            raise EventRuleViolation(CHANGED_SINCE, code="stale_draft")
+        return ActionConfirmed(event.id, f"Confirmed. {when.capitalize()}'s {slot} call is posted.")
     raise NotFound(cc.NO_SUCH_CALL)  # pragma: no cover - CALL_ACTIONS names every kind above

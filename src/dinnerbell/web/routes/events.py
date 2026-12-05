@@ -1351,6 +1351,31 @@ async def answer_for_guest(
     return await _run(request, principal, context, db, event_id, came_from, action, said=said)
 
 
+@router.post("/events/{event_id}/guests/{guest_id}/needs")
+async def guest_needs(
+    request: Request,
+    principal: CSRFChecked,
+    context: Context,
+    db: Database,
+    event_id: RowId,
+    guest_id: RowId,
+    needs: GuestNeeds = None,
+    run: Run = "",
+    came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
+) -> Response:
+    """A guest's dietary needs, changed by whoever invited them while answers are open (FR-57,
+    #400). An admin changes any guest's on Admin > Members."""
+    seen = parse_id(run)
+    if seen is None:
+        return await _malformed(request, principal, context, db, event_id, came_from)
+
+    async def action() -> None:
+        member = principal.member
+        await guests.set_invited_guest_needs(db, member, event_id, guest_id, _ids(needs), run=seen, now=context.clock())
+
+    return await _run(request, principal, context, db, event_id, came_from, action, said="Dietary needs saved.")
+
+
 @router.post("/events/{event_id}/guests/{guest_id}/remove")
 async def uninvite_guest(
     request: Request,

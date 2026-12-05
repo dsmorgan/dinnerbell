@@ -44,8 +44,13 @@ from dinnerbell.domain.assistant_coordinating import (
     ROLE_DOES,
     PlanChange,
     call_off_lines,
+    clock,
+    close_lines,
+    close_title,
     decide_lines,
     decide_title,
+    decision_time_lines,
+    decision_time_title,
     done_lines,
     hand_off_lines,
     person,
@@ -67,20 +72,27 @@ from dinnerbell.domain.events import (
     EventState,
     NamedRoles,
     RoleOffer,
+    Window,
+    call_ends_at,
     can_do,
     check_can_adjust,
     check_can_break_tie,
     check_can_cancel,
+    check_can_close_window,
     check_can_lock,
     check_can_mark_done,
+    check_can_move_decision_time,
     check_can_shuffle,
+    check_expected_window,
     check_handoff,
     check_has_roles,
     check_run,
     clean_cancel_note,
     is_coordinator,
     lead_role,
+    shifted_deadline,
 )
+from dinnerbell.domain.labels import DECISION_TIME_SHIFTS, SHIFT_WORDS
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
 from dinnerbell.services import call_context as cc
@@ -607,6 +619,48 @@ async def call_off(db: AsyncSession, actor: Member, event: Event, note: str, *, 
     return DraftSpec(DraftKind.CALL_OFF, payload, f"Call off {when}'s {slot.value} call", lines, event)
 
 
+# Closing a window now (FR-56) and moving the decision time (#198) -------------------------------
+
+
+async def close_window(db: AsyncSession, actor: Member, event: Event, *, today: date, now: datetime) -> DraftSpec:
+    """**Start the vote now** while collecting, or **Decide now** while voting (``calls.close_window``),
+    as ``check_can_close_window`` checks: the coordinator's say. A window whose deadline has passed
+    is the scheduler's to close, as ``check_expected_window`` says."""
+    if event.is_offer:
+        raise ToolRefusal(OFFER_NOT_A_CALL)
+    window = check_can_close_window(event, actor)
+    check_expected_window(event, window, window, now=now)
+    when, slot = _words(event, today)
+    title = close_title(window, slot=slot, when=when)
+    return DraftSpec(DraftKind.CLOSE, {"window": window.value}, title, close_lines(window), event)
+
+
+async def decision_time(
+    db: AsyncSession, actor: Member, event: Event, shift: str, *, today: date, now: datetime
+) -> DraftSpec:
+    """Move the decision time while voting (``coordinator.move_decision_time``), by one of the
+    call page's moves (``DECISION_TIME_SHIFTS``), as ``check_can_move_decision_time`` checks: the
+    coordinator's say, and a time still ahead. The new time is worked out as the move works it out,
+    stopping at 23:59 on the call's day."""
+    if event.is_offer:
+        raise ToolRefusal(OFFER_NOT_A_CALL)
+    check_can_move_decision_time(event, actor, now=now)
+    ctx = await load(db, event)
+    current = event.vote_deadline
+    if current is None:  # pragma: no cover - check_can_move_decision_time refuses a call with none
+        raise _stale()
+    minutes = DECISION_TIME_SHIFTS[shift]
+    moved = shifted_deadline(current, minutes, now, latest=call_ends_at(event.day, ctx.zone))
+    if moved == current:
+        raise ToolRefusal(NOTHING_TO_DO)
+    when, slot = _words(event, today)
+    lines = decision_time_lines(_wall(ctx, current), _wall(ctx, moved), earlier=minutes < 0)
+    payload = {"minutes": minutes, "from": current.isoformat()}
+    return DraftSpec(
+        DraftKind.DECISION_TIME, payload, decision_time_title(SHIFT_WORDS[shift], slot=slot, when=when), lines, event
+    )
+
+
 # Confirm ----------------------------------------------------------------------------------------
 
 
@@ -701,6 +755,17 @@ async def confirm(
             to = int(payload["to"])
             await calls.hand_off(db, actor, event.id, to, run=run, now=now)
             return await _naming(db, actor, event.id, f"Confirmed. {person(to)} coordinates {when}'s {slot.value} now.")
+        if draft.kind is DraftKind.CLOSE:
+            window = Window(str(payload["window"]))
+            await calls.close_window(db, actor, event.id, run=run, expected_window=window, now=now)
+            closed = "Answers are closed" if window is Window.RESPOND else "Voting is closed"
+            return ActionConfirmed(event.id, f"Confirmed. {closed} for {when}'s {slot.value} call.")
+        if draft.kind is DraftKind.DECISION_TIME:
+            if event.vote_deadline is None or event.vote_deadline.isoformat() != payload["from"]:
+                raise _stale("The decision time moved since the draft. Ask the assistant again.")
+            moved = await coordinator.move_decision_time(db, actor, event.id, int(payload["minutes"]), run=run, now=now)
+            at = _wall(await load(db, event), moved)
+            return ActionConfirmed(event.id, f"Confirmed. The decision time for {when}'s {slot.value} is {clock(at)}.")
         if event.state.value != payload["state"]:
             raise _stale()
         if draft.kind is DraftKind.MARK_DONE:
