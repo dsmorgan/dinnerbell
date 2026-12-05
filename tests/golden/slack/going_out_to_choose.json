@@ -2,7 +2,7 @@
   "blocks": [
     {
       "text": {
-        "text": "*Dinner on Thursday, Oct 22 is a tie: stay in or go out?*\n2 each way. Choose on the call's page by *6:00 PM*.\nIf nobody chooses, the household goes out.",
+        "text": "*Dinner on Thursday, Oct 22 is a tie: stay in or go out?*\n2 each way. Choose by *6:00 PM*.\nIf nobody chooses, the household goes out.",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -10,6 +10,70 @@
     {
       "block_id": "more",
       "elements": [
+        {
+          "action_id": "choose_go_out",
+          "confirm": {
+            "confirm": {
+              "emoji": true,
+              "text": "Go out",
+              "type": "plain_text"
+            },
+            "deny": {
+              "emoji": true,
+              "text": "Not yet",
+              "type": "plain_text"
+            },
+            "text": {
+              "emoji": true,
+              "text": "The household is going out to eat. The vote is among places to eat at.",
+              "type": "plain_text"
+            },
+            "title": {
+              "emoji": true,
+              "text": "Go out for dinner?",
+              "type": "plain_text"
+            }
+          },
+          "text": {
+            "emoji": true,
+            "text": "Go out",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "choose_stay_in",
+          "confirm": {
+            "confirm": {
+              "emoji": true,
+              "text": "Stay in",
+              "type": "plain_text"
+            },
+            "deny": {
+              "emoji": true,
+              "text": "Not yet",
+              "type": "plain_text"
+            },
+            "text": {
+              "emoji": true,
+              "text": "The household eats at home, and the vote is among the home picks.",
+              "type": "plain_text"
+            },
+            "title": {
+              "emoji": true,
+              "text": "Stay in for dinner?",
+              "type": "plain_text"
+            }
+          },
+          "text": {
+            "emoji": true,
+            "text": "Stay in",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
         {
           "action_id": "link_event",
           "text": {

@@ -2,7 +2,7 @@
   "blocks": [
     {
       "text": {
-        "text": "*Kim nominated Taco Place for dinner on Thursday, Oct 22.*\nYou're in at home. To go out instead, answer Go out on the call's page.",
+        "text": "*Kim nominated Taco Place for dinner on Thursday, Oct 22.*\nYou're in at home. To go out instead, tap *Go out* before answers close at *4:30 PM*.",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -10,6 +10,17 @@
     {
       "block_id": "more",
       "elements": [
+        {
+          "action_id": "switch_go_out",
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "Go out",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
         {
           "action_id": "link_event",
           "text": {

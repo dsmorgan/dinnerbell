@@ -49,4 +49,4 @@ The owner's decisions left these open. Each follows suggestions and added picks.
 - One answer carries both questions, so the count needs no new window.
 - Going out records the meal, so variety, history, and contributions stay whole.
 - The `event`, `proposal`, and `feedback` mode checks change, so migration 0049 rebuilds those tables with foreign keys off.
-- Slack carries the new answer, nominations, and the tie choice in a later change; until then, it shows In, Maybe, Out, and the new messages.
+- Slack carries the new answer, nominations, and the tie choice on the Your answer card, the reminder, and the Home tab, so Slack and the web offer the same choices.

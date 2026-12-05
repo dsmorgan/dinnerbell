@@ -17,6 +17,7 @@ from dinnerbell.channels.slack import ids
 from dinnerbell.channels.slack.blocks import Directory, with_version_footer
 from dinnerbell.channels.slack.messages import (
     CardGuest,
+    GoingOutCard,
     RenderContext,
     posted_reply,
     reminder_message,
@@ -36,9 +37,11 @@ from dinnerbell.channels.slack.views import (
     decision_time_modal,
     details_modal,
     feedback_modal,
+    going_out_modal,
     home_view,
     invite_modal,
     log_modal,
+    nominate_modal,
     offer_modal,
     pick_modal,
     proposal_modal,
@@ -65,6 +68,7 @@ from dinnerbell.domain.events import (
     Event,
     EventKind,
     EventState,
+    GoingOut,
     ProposalSource,
     Response,
     RoleOffer,
@@ -72,11 +76,19 @@ from dinnerbell.domain.events import (
     Window,
 )
 from dinnerbell.domain.feedback import FeedbackInput, MealFacts, PlaceIssue, Rating
+from dinnerbell.domain.going_out import GoingOutCount
 from dinnerbell.domain.meals import MemberRef, Slot
 from dinnerbell.domain.members import Capabilities, Member, Role
 from dinnerbell.domain.schedule import DEFAULT_SLOTS
 from dinnerbell.services.announcements import MAX_BADGES
-from dinnerbell.services.event_views import EventView, Permissions, ProposalView, RolesChoice, TodayView
+from dinnerbell.services.event_views import (
+    EventView,
+    NominationView,
+    Permissions,
+    ProposalView,
+    RolesChoice,
+    TodayView,
+)
 from dinnerbell.services.feedback import Awaiting, FeedbackForm
 from dinnerbell.services.meals import LogForm
 from dinnerbell.services.offers import OfferForm, SlotDefaults
@@ -247,6 +259,34 @@ PICKUP_DECISION = replace(DECISION, proposal=replace(PROPOSALS[0], mode=Mode.PIC
 WAY_OPEN_DECISION = replace(
     PENDING_DECISION,
     proposal=replace(PROPOSALS[0], mode=Mode.PICKUP, ways=(Mode.PICKUP, Mode.DELIVERY)),
+)
+
+# Going out to eat (#57): Sam nominated Taco Place, and Kim asked Dinnerbell to pick.
+TACO_PLACE = note.ItemInfo(14, "Taco Place", ItemKind.RESTAURANT, cuisines=("Mexican",))
+NOMINATIONS = (
+    note.NominationInfo(61, "Taco Place", SAM),
+    note.NominationInfo(62, labels.DINNERBELL_PICKS, KIM, dinnerbell_picks=True),
+)
+TIED = replace(VOTING, going_out=GoingOut.TIED, going_out_due_at=ROLES_DUE)
+"""The answers tied between eating at home and going out: Alex chooses by 6:00 PM."""
+GOING_OUT = replace(VOTING, going_out=GoingOut.OUT)
+OUT_PROPOSALS = (
+    note.ProposalInfo(
+        24, 1, TACO_PLACE, Mode.DINE_IN, ("Nominated by Sam.",), ProposalSource.MEMBER, proposed_by=SAM, voters=(ALEX,)
+    ),
+    note.ProposalInfo(25, 2, SIAM, Mode.DINE_IN, ("Picked for Kim.",), ProposalSource.SYSTEM),
+)
+OUT_DECISION = note.DecisionInfo(
+    proposal=OUT_PROPOSALS[0],
+    meal_time=DECISION.meal_time,
+    head_count=3,
+    participants=DECISION.participants,
+    assignments=(note.AssignmentInfo(AssignmentRole.COORDINATOR, ALEX),),
+)
+OUT_DECIDED = replace(
+    event(EventState.DECIDED, coordinator=ALEX),
+    going_out=GoingOut.OUT,
+    plan=note.PlanInfo("Taco Place", Mode.DINE_IN, DECISION.meal_time),
 )
 
 DINNER_SCHEDULE = note.SlotScheduleInfo(
@@ -515,6 +555,16 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
     "going_out_no_place": lambda: note.GoingOutNoPlace(VOTING, SAM),
     "going_out_at_home": lambda: note.GoingOutAtHome(event(), SAM, ROLES_DUE),
     "going_out_to_choose": lambda: note.GoingOutToChoose(replace(VOTING, coordinator=KIM), KIM, ROLES_DUE, 2),
+    "call_updated_going_out": lambda: note.CallUpdated(
+        event(), ROSTER, (LEE,), head_count=3, nominations=NOMINATIONS, at_home=1, going_out=2
+    ),
+    "call_updated_going_out_tied": lambda: note.CallUpdated(TIED, ROSTER, (), head_count=3),
+    "call_updated_going_out_voting": lambda: note.CallUpdated(GOING_OUT, ROSTER, (), head_count=3),
+    "call_updated_going_out_decided": lambda: note.CallUpdated(OUT_DECIDED, ROSTER, (), head_count=3),
+    "response_reminder_going_out": lambda: note.ResponseReminder(event(), KIM, going_out=True),
+    "proposals_updated_going_out": lambda: note.ProposalsUpdated(GOING_OUT, OUT_PROPOSALS, 3, participants=(ALEX,)),
+    "decision_made_going_out": lambda: note.DecisionMade(OUT_DECIDED, OUT_DECISION),
+    "decision_updated_going_out": lambda: note.DecisionUpdated(OUT_DECIDED, OUT_DECISION, locked_by=ALEX),
     "assignment_ended": lambda: note.AssignmentEnded(DECIDED, SAM, (AssignmentRole.COOK,), ALEX, ROLES_DUE),
     "assignment_ended_for_guest": lambda: note.AssignmentEnded(
         DECIDED, PAT, (AssignmentRole.PICKUP,), ALEX, ROLES_DUE, via=KIM
@@ -743,6 +793,47 @@ def left_over(days_ago: int) -> EventView:
     )
 
 
+TACO_PLACE_ITEM = CatalogItem(
+    14, 1, ItemKind.RESTAURANT, "Taco Place", frozenset({Mode.DINE_IN, Mode.PICKUP}), frozenset({43}), frozenset()
+)
+NOMINATING_VIEW = replace(
+    COLLECTING_VIEW,
+    mine=replace(SAM_RESPONSE, going_out=True),
+    can=Permissions(respond=True, claim=False, nominate=True, go_out=True),
+    nominations=(
+        NominationView(61, "Taco Place", SAM, mine=True),
+        NominationView(62, labels.DINNERBELL_PICKS, KIM, mine=False, dinnerbell_picks=True),
+    ),
+    dine_in_items=(TACO_PLACE_ITEM,),
+    going_out_count=GoingOutCount(home=1, out=2),
+)
+"""Sam nominated Taco Place and answered **Go out**; Kim asked Dinnerbell to pick (#57)."""
+TIED_VIEW = replace(
+    VOTING_VIEW,
+    event=replace(VOTING_VIEW.event, going_out=GoingOut.TIED, going_out_due_at=ROLES_DUE),
+    info=TIED,
+    can=Permissions(choose_going_out=True, cancel=True),
+    proposals=(),
+)
+"""The answers tied between eating at home and going out, and Sam, an admin, may choose (#57)."""
+OUT_VOTING_VIEW = replace(
+    VOTING_VIEW,
+    event=replace(VOTING_VIEW.event, going_out=GoingOut.OUT),
+    info=GOING_OUT,
+    proposals=tuple(ProposalView(p, voted=False) for p in OUT_PROPOSALS),
+    dine_in_items=(TACO_PLACE_ITEM,),
+)
+"""The household is going out, and the vote is among places to eat at (#57)."""
+OUT_ADJUST_VIEW = replace(
+    DECIDED_VIEW,
+    event=replace(DECIDED_VIEW.event, decided_item_id=TACO_PLACE.id, going_out=GoingOut.OUT),
+    info=OUT_DECIDED,
+    can=Permissions(adjust=True, cancel=True),
+    roles=None,
+    decision=OUT_DECISION,
+)
+"""Going out to Taco Place, which Alex coordinates: Adjust changes only the time and who coordinates."""
+
 VOTED_VIEW = replace(
     VOTING_VIEW,
     proposals=(ProposalView(PROPOSALS[0], voted=True), *(ProposalView(p, voted=False) for p in PROPOSALS[1:])),
@@ -801,6 +892,19 @@ VIEWS: dict[str, Callable[[], dict[str, Any]]] = {
     "adjust_modal_nobody_in": lambda: adjust_modal(
         NOBODY_IN_VIEW, replace(CALL_OFF_ORIGIN, opened=adjust_opened(NOBODY_IN_VIEW))
     ),
+    "nominate_modal": lambda: nominate_modal(NOMINATING_VIEW, CALL_OFF_ORIGIN),
+    "go_out_modal": lambda: going_out_modal(TIED_VIEW, True, CALL_OFF_ORIGIN),
+    "stay_in_modal": lambda: going_out_modal(TIED_VIEW, False, CALL_OFF_ORIGIN),
+    "proposal_modal_going_out": lambda: proposal_modal(OUT_VOTING_VIEW, ORIGIN),
+    "adjust_modal_going_out": lambda: adjust_modal(
+        OUT_ADJUST_VIEW, replace(CALL_OFF_ORIGIN, opened=adjust_opened(OUT_ADJUST_VIEW))
+    ),
+    "home_going_out": lambda: home_view(
+        TodayView(DAY, [NOMINATING_VIEW], tuple(Slot)), HomeLinks(BASE_URL), member_id=SAM.id
+    ),
+    "home_going_out_tied": lambda: home_view(TodayView(DAY, [TIED_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
+    "home_going_out_voting": lambda: home_view(TodayView(DAY, [OUT_VOTING_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
+    "home_decided_going_out": lambda: home_view(TodayView(DAY, [OUT_ADJUST_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
     "cancel_modal": lambda: cancel_modal(COLLECTING_VIEW, CALL_OFF_ORIGIN),
     "away_modal": lambda: away_modal(COLLECTING_VIEW, CALL_OFF_ORIGIN),
     "home_away": lambda: home_view(TodayView(DAY, [AWAY_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
@@ -949,6 +1053,27 @@ CARDS: dict[str, CardSample] = {
         run=1,
         away_line=labels.away_status(AWAY, DAY),
         away_end=labels.away_end(AWAY, DAY),
+    ).payload(),
+    "your_answer_going_out": lambda ctx: your_answer(
+        event(),
+        replace(KIM_IN, going_out=True),
+        KIM.id,
+        ctx,
+        run=1,
+        going_out=GoingOutCard(
+            split=True,
+            can_nominate=True,
+            places=(("Taco Place", "Sam"), (labels.DINNERBELL_PICKS, "Kim")),
+            yours=((62, labels.DINNERBELL_PICKS),),
+            at_home=1,
+            going_out=2,
+        ),
+    ).payload(),
+    "your_answer_going_out_hint": lambda ctx: your_answer(
+        event(), KIM_IN, KIM.id, ctx, run=1, going_out=GoingOutCard(can_nominate=True)
+    ).payload(),
+    "response_reminder_going_out_answered": lambda ctx: reminder_message(
+        note.ResponseReminder(event(), KIM, going_out=True), ctx, mine=replace(KIM_IN, going_out=True), run=1
     ).payload(),
     "response_reminder_answered": _reminder(event(), replace(KIM_IN, status=Status.MAYBE), run=1),
     "response_reminder_moved_on": _reminder(VOTING, KIM_IN, run=1),

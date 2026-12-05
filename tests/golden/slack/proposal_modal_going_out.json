@@ -1,0 +1,152 @@
+{
+  "blocks": [
+    {
+      "elements": [
+        {
+          "text": "*Dinner · Thursday, Oct 22*",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    },
+    {
+      "elements": [
+        {
+          "text": "The household is going out, so add a place to eat at.",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    },
+    {
+      "block_id": "item",
+      "element": {
+        "action_id": "value",
+        "option_groups": [
+          {
+            "label": {
+              "emoji": true,
+              "text": "Take back a pick",
+              "type": "plain_text"
+            },
+            "options": [
+              {
+                "text": {
+                  "emoji": true,
+                  "text": "[Nothing from the catalog]",
+                  "type": "plain_text"
+                },
+                "value": "none"
+              }
+            ]
+          },
+          {
+            "label": {
+              "emoji": true,
+              "text": "Restaurants",
+              "type": "plain_text"
+            },
+            "options": [
+              {
+                "text": {
+                  "emoji": true,
+                  "text": "Taco Place (already proposed)",
+                  "type": "plain_text"
+                },
+                "value": "14"
+              }
+            ]
+          }
+        ],
+        "placeholder": {
+          "emoji": true,
+          "text": "[Nothing from the catalog]",
+          "type": "plain_text"
+        },
+        "type": "static_select"
+      },
+      "label": {
+        "emoji": true,
+        "text": "From the catalog",
+        "type": "plain_text"
+      },
+      "optional": true,
+      "type": "input"
+    },
+    {
+      "block_id": "free_text",
+      "element": {
+        "action_id": "value",
+        "max_length": 100,
+        "type": "plain_text_input"
+      },
+      "label": {
+        "emoji": true,
+        "text": "Or something new",
+        "type": "plain_text"
+      },
+      "optional": true,
+      "type": "input"
+    },
+    {
+      "block_id": "cuisine",
+      "element": {
+        "action_id": "value",
+        "options": [
+          {
+            "text": {
+              "emoji": true,
+              "text": "Mexican",
+              "type": "plain_text"
+            },
+            "value": "43"
+          },
+          {
+            "text": {
+              "emoji": true,
+              "text": "Thai",
+              "type": "plain_text"
+            },
+            "value": "44"
+          }
+        ],
+        "placeholder": {
+          "emoji": true,
+          "text": "[Choose a cuisine]",
+          "type": "plain_text"
+        },
+        "type": "static_select"
+      },
+      "hint": {
+        "emoji": true,
+        "text": "Needed for something new, so variety and vetoes still work.",
+        "type": "plain_text"
+      },
+      "label": {
+        "emoji": true,
+        "text": "Cuisine",
+        "type": "plain_text"
+      },
+      "optional": true,
+      "type": "input"
+    }
+  ],
+  "callback_id": "proposal_modal",
+  "close": {
+    "emoji": true,
+    "text": "Cancel",
+    "type": "plain_text"
+  },
+  "private_metadata": "{\"event\":7,\"channel\":\"C0DINNER\",\"home\":false}",
+  "submit": {
+    "emoji": true,
+    "text": "Add",
+    "type": "plain_text"
+  },
+  "title": {
+    "emoji": true,
+    "text": "Add a place",
+    "type": "plain_text"
+  },
+  "type": "modal"
+}

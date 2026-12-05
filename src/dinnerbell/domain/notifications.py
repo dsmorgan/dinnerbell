@@ -22,7 +22,16 @@ from enum import Enum
 from typing import Any, ClassVar, Protocol, Union, get_args, get_origin, get_type_hints
 
 from dinnerbell.domain.catalog import ItemKind, Mode
-from dinnerbell.domain.events import AssignmentRole, EndReason, EventKind, EventState, ProposalSource, RoleOffer, Status
+from dinnerbell.domain.events import (
+    AssignmentRole,
+    EndReason,
+    EventKind,
+    EventState,
+    GoingOut,
+    ProposalSource,
+    RoleOffer,
+    Status,
+)
 from dinnerbell.domain.meals import Slot
 
 # Building blocks ------------------------------------------------------------------------------
@@ -79,10 +88,27 @@ class EventInfo:
     """An admin re-ran the call from voting or decided (FR-6), so this run's messages are
     replaced by the next run's: they say so, with no buttons, and an ``AssignmentCancelled``
     says the role is off because the call starts over."""
+    going_out: GoingOut | None = None
+    """What the answers said about going out (#57), once they closed on a call with nominations:
+    the household goes out (the picks are places to eat at), stays in, or tied while the
+    coordinator or an admin chooses."""
+    going_out_due_at: datetime | None = None
+    """While tied on going out, when the wait to choose ends and the household goes out."""
 
     @property
     def key(self) -> str:
         return f"event:{self.id}:run{self.run}"
+
+
+@dataclass(frozen=True, slots=True)
+class NominationInfo:
+    """A place someone nominated to go out to (#57), while its nominator is in: a catalog
+    restaurant's name, a place by name, or "Let Dinnerbell pick"."""
+
+    id: int
+    place: str
+    by: PersonInfo
+    dinnerbell_picks: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +307,13 @@ class CallOpened(_Notification):
     roster: tuple[RosterEntry, ...] = ()
     waiting_on: tuple[PersonInfo, ...] = ()
     head_count: int = 0
+    nominations: tuple[NominationInfo, ...] = ()
+    """While answers are open, the places nominated to go out to that count now (#57)."""
+    at_home: int = 0
+    """While answers are open on a call with a nomination, members in on time who answered
+    **In, at home** (#57); guests and late joiners don't count."""
+    going_out: int = 0
+    """As ``at_home``, for **Go out**."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,6 +327,13 @@ class CallUpdated(_Notification):
     roster: tuple[RosterEntry, ...] = ()
     waiting_on: tuple[PersonInfo, ...] = ()
     head_count: int = 0
+    nominations: tuple[NominationInfo, ...] = ()
+    """While answers are open, the places nominated to go out to that count now (#57)."""
+    at_home: int = 0
+    """While answers are open on a call with a nomination, members in on time who answered
+    **In, at home** (#57); guests and late joiners don't count."""
+    going_out: int = 0
+    """As ``at_home``, for **Go out**."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +345,9 @@ class ResponseReminder(_Notification):
     member: PersonInfo
     guest: bool = False
     """The member is a guest invited to the call (#38): In and Out only."""
+    going_out: bool = False
+    """The call has a nomination, so **In** is **In, at home** or **Go out** (#57). Never for a
+    guest."""
 
     @property
     def idempotency_key(self) -> str:

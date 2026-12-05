@@ -408,8 +408,9 @@ async def _remind(db: AsyncSession, event: Event, now: datetime) -> None:
     # Members, and registered guests invited to the call (#38); guests' reminders have In and Out only.
     people = [*ctx.active_members, *(g for g in ctx.guests if g.is_registered_guest)]
     members = sorted(people, key=lambda m: m.display_name.casefold())
+    nominated = bool(ctx.live_nominations)  # In splits into In, at home and Go out (#57)
     reminders = [
-        note.ResponseReminder(info, ctx.person(m.id), m.is_guest)
+        note.ResponseReminder(info, ctx.person(m.id), m.is_guest, going_out=nominated and not m.is_guest)
         for m in members
         if needs_reminder(m, ctx.response_of(m.id))
     ]

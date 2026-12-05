@@ -66,7 +66,30 @@ is a ``card_value``; the window starts on that call's day."""
 AWAY_BACK = "away_back"
 """**I'm back**, or **Clear**, in place of **Away until…** while the tapper has a window: ends it
 now. A card button, so the card, reminder, or Home it's on shows the change. A ``card_value``."""
-CARD_ACTIONS = frozenset({*CARD_RESPOND, *CARD_OFFER, *CARD_WITHDRAW, CARD_COORDINATE, CARD_DETAILS, AWAY_BACK})
+CARD_IN_HOME = "card_in_home"
+CARD_GO_OUT = "card_go_out"
+"""**In, at home** and **Go out** on a card, a reminder, and Home, once the call has a nomination
+(#57), in place of **In**. **In** (``card_in``) on a card drawn before the split still works: it
+keeps a member who answered Go out going out. Each a ``card_value``."""
+CARD_GOING_OUT = {CARD_IN_HOME: False, CARD_GO_OUT: True}
+"""Each split In button, and whether it answers Go out."""
+CARD_ACTIONS = frozenset(
+    {*CARD_RESPOND, *CARD_OFFER, *CARD_WITHDRAW, CARD_COORDINATE, CARD_DETAILS, AWAY_BACK, *CARD_GOING_OUT}
+)
+NOMINATE = "nominate"
+"""**Nominate a place** on a member's card and Home while answers are open (#57): opens the
+nominate modal for the run it names. A ``card_value``."""
+WITHDRAW_NOMINATION = "withdraw_nomination"
+"""**Take back** beside your own nomination on your card and Home (#57). A ``nomination_value``."""
+SWITCH_GO_OUT = "switch_go_out"
+"""**Go out** on the direct message about a new nomination (#57): answers you Go out on the run
+the message named. A ``card_value``."""
+CHOOSE_GO_OUT = "choose_go_out"
+CHOOSE_STAY_IN = "choose_stay_in"
+"""**Go out** and **Stay in** after a tie (#57): on the coordinator's direct message and on Home,
+for the coordinator or an admin, with Slack's confirm. Each a ``card_value``."""
+CHOOSE_GOING_OUT = {CHOOSE_GO_OUT: True, CHOOSE_STAY_IN: False}
+"""Each choice after a tie, and whether it goes out."""
 ANSWER = "answer"
 """**Answer** on the call message while responses are open: posts the tapper's Your answer card.
 Its value is a ``card_value``, naming the run the message showed."""
@@ -189,12 +212,16 @@ AWAY_VIEW = "away_modal"
 DECISION_TIME_VIEW = "decision_time_modal"
 LOCK_VIEW = "lock_modal"
 BREAK_TIE_VIEW = "break_tie_modal"
+NOMINATE_VIEW = "nominate_modal"
+GO_OUT_VIEW = "go_out_modal"
+STAY_IN_VIEW = "stay_in_modal"
+"""The confirmations of **Go out** and **Stay in** from the call's ⋯ after a tie (#57)."""
 
 MAX_ID = 2**63 - 1
 _DIGITS = re.compile(r"^[0-9]{1,19}$")
 _DRAFT = re.compile(r"[1-9][0-9]{0,18}")
 _PAIR = re.compile(r"^([0-9]{1,19}):([0-9]{1,19})$")
-_MENU = re.compile(r"(cancel|close|move):([1-9][0-9]{0,18}):([1-9][0-9]{0,18})")
+_MENU = re.compile(r"(cancel|close|move|out|home):([1-9][0-9]{0,18}):([1-9][0-9]{0,18})")
 _WINDOW = re.compile(r"(respond|vote):([1-9][0-9]{0,18}):([1-9][0-9]{0,18})")
 _CARD = re.compile(r"([1-9][0-9]{0,18}):([1-9][0-9]{0,18})")
 _SHUFFLE = re.compile(r"([1-9][0-9]{0,18}):([1-9][0-9]{0,18})(?::(0|[1-9][0-9]{0,2}))?")
@@ -260,18 +287,22 @@ class MenuChoice(StrEnum):
     CLOSE = "close"
     MOVE = "move"
     """Move the decision time, while voting (#198)."""
+    GO_OUT = "out"
+    """Go out, after a tie on going out (#57)."""
+    STAY_IN = "home"
+    """Stay in, after a tie on going out (#57)."""
 
 
 def menu_value(choice: MenuChoice, event_id: int, run: int) -> str:
-    """``cancel:<id>:<run>``, ``close:<id>:<run>``, or ``move:<id>:<run>``. The run is the one
+    """``cancel:<id>:<run>``, ``close:<id>:<run>``, ``move:<id>:<run>``, ``out:<id>:<run>``, or
+    ``home:<id>:<run>``. The run is the one
     the message shows, so a message left over from before a re-run or a restart can't act on the
     newer run."""
     return f"{choice.value}:{event_id}:{run}"
 
 
 def parse_menu(value: object) -> tuple[MenuChoice, int, int]:
-    """``cancel:<id>:<run>``, ``close:<id>:<run>``, or ``move:<id>:<run>``, exactly as
-    ``menu_value`` writes them: the choice, the event ID, and the run."""
+    """A ``menu_value``, exactly as ``menu_value`` writes it: the choice, the event ID, and the run."""
     match = _MENU.fullmatch(value) if isinstance(value, str) else None
     if match is None:
         raise BadValue("not a menu value")
@@ -402,6 +433,19 @@ def parse_guest(value: object) -> tuple[int, int, int]:
     match = _GUEST.fullmatch(value) if isinstance(value, str) else None
     if match is None:
         raise BadValue("not a guest value")
+    return _row_id(match.group(1)), _row_id(match.group(2)), _row_id(match.group(3))
+
+
+def nomination_value(event_id: int, run: int, nomination_id: int) -> str:
+    """``<id>:<run>:<nomination>``: **Take back** for a nomination, on that call's run (#57)."""
+    return f"{event_id}:{run}:{nomination_id}"
+
+
+def parse_nomination(value: object) -> tuple[int, int, int]:
+    """``<id>:<run>:<nomination>``, exactly as ``nomination_value`` writes it."""
+    match = _GUEST.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise BadValue("not a nomination value")
     return _row_id(match.group(1)), _row_id(match.group(2)), _row_id(match.group(3))
 
 

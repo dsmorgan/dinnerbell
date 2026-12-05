@@ -582,17 +582,13 @@ async def test_home_shows_call_it_off_and_close_now_only_to_who_can(slack: Slack
         await slack.open_home(who)
     # Sam coordinates, so nobody is offered I'll coordinate (#84).
     common = ["card_in", "card_maybe", "card_out", "away", "card_offer_cook", "card_offer_pickup", "card_offer_order"]
-    common += ["card_details", "invite_guest"]
+    rest = ["card_details", "invite_guest"]
     starts = ["make_offer", "start_call_lunch", "start_call_breakfast"]
-    assert home_actions(slack, "Kim") == [*common, "link_event", *starts]
-    for who in ("Alex", "Sam"):  # an admin, and the coordinator
-        assert home_actions(slack, who) == [
-            *common,
-            "close_window",
-            "cancel_call",
-            "link_event",
-            *starts,
-        ]
+    ends = ["close_window", "cancel_call"]
+    assert home_actions(slack, "Kim") == [*common, *rest, "link_event", *starts]
+    # Only Sam is in, so only Sam may nominate a place to go out (#57).
+    assert home_actions(slack, "Alex") == [*common, *rest, *ends, "link_event", *starts]  # an admin
+    assert home_actions(slack, "Sam") == [*common, "nominate", *rest, *ends, "link_event", *starts]  # coordinator
     buttons = {
         e["action_id"]: e for b in slack.last_home("Sam")["blocks"] if b["type"] == "actions" for e in b["elements"]
     }
