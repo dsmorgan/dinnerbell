@@ -253,12 +253,23 @@ MODE_ROLES: dict[Mode, tuple[AssignmentRole, ...]] = {
     Mode.COOK: (AssignmentRole.COOK,),
     Mode.PICKUP: (AssignmentRole.ORDER, AssignmentRole.PICKUP),
     Mode.DELIVERY: (AssignmentRole.ORDER,),
+    Mode.DINE_IN: (),
 }
 """The roles each way of getting a meal needs (#178): someone orders takeout, and for pickup,
-someone picks it up too. They can be the same person."""
+someone picks it up too. They can be the same person. Going out needs none: the coordinator
+owns it (#57)."""
 LEAD_ROLE = {Mode.COOK: AssignmentRole.COOK, Mode.PICKUP: AssignmentRole.ORDER, Mode.DELIVERY: AssignmentRole.ORDER}
 """The role "Who cooks" or "Who orders" names. Takeout keeps its orderer when it switches between
-pickup and delivery; only the pickup person comes and goes (#178)."""
+pickup and delivery; only the pickup person comes and goes (#178). Dine-in has none (#57): check
+``Mode.home`` first."""
+
+
+def lead_role(mode: Mode | None) -> AssignmentRole | None:
+    """``LEAD_ROLE`` for ``mode``, or None for no mode or going out, which has no roles (#57)."""
+    return LEAD_ROLE.get(mode) if mode is not None else None
+
+
+NO_ROLES_OUT = "Going out has no roles or way to change. Re-run the call to choose again."
 WORK_ROLES = (AssignmentRole.COOK, AssignmentRole.ORDER, AssignmentRole.PICKUP)
 """The roles that get the meal on the table, in the order they're listed. Coordinating isn't one."""
 TAKEOUT_WAYS = (Mode.PICKUP, Mode.DELIVERY)
@@ -282,6 +293,27 @@ class TieHow(StrEnum):
     """The tied pick eaten longest ago, never eaten counting as longest."""
     RANDOM = "random"
     """The stored rank, which is the order the draw produced."""
+
+
+class GoingOut(StrEnum):
+    """What the answers said about going out, once they closed on a call with nominations (#57)."""
+
+    OUT = "out"
+    """More answered Go out, or a tie went that way: the household goes out, all of it."""
+    HOME = "home"
+    """More answered In, at home, or a tie went that way: the call goes on as usual."""
+    TIED = "tied"
+    """As many each way: the coordinator or an admin chooses, within the household's wait."""
+
+
+CHOOSING_GOING_OUT = "First choose whether the household stays in or goes out."
+
+
+def check_not_choosing_going_out(event: Event) -> None:
+    """While a tie on going out waits for a choice (#57), the picks aren't settled: nobody votes,
+    adds, locks, shuffles, or decides until the household knows where it's eating."""
+    if event.choosing_going_out:
+        raise EventRuleViolation(CHOOSING_GOING_OUT, code="choosing_going_out")
 
 
 MAX_SHUFFLES = 3
@@ -337,6 +369,21 @@ class Event:
     """How a tie for the most votes was broken (FR-16), or None when there wasn't one."""
     tie_by: int | None = None
     """Who broke it, when a person did (``TieHow.CHOSE``, or a vote that decided it)."""
+    going_out: GoingOut | None = None
+    """What the answers said about going out (#57), once they closed on a call with nominations:
+    out, home, or tied while the coordinator or an admin chooses. None otherwise."""
+    going_out_due_at: datetime | None = None
+    """While the household is tied, when the wait to choose ends and it goes out
+    (``Step.SETTLE_GOING_OUT``)."""
+    going_out_by: int | None = None
+    """Who chose stay in or go out after a tie, or None when the wait ran out."""
+    going_out_tied: bool = False
+    """The answers tied, so someone chose, or the wait ran out."""
+
+    @property
+    def choosing_going_out(self) -> bool:
+        """Answers tied on going out, and the coordinator or an admin hasn't chosen yet (#57)."""
+        return self.going_out is GoingOut.TIED
 
     @property
     def is_offer(self) -> bool:
@@ -383,6 +430,9 @@ class Response:
     Only ``services.away`` writes it, and their own answer clears it: ``with_status`` and
     ``with_details`` here, and anything that counts them in (the repository keeps it only on an
     out)."""
+    going_out: bool = False
+    """In, and answered **Go out** rather than **In, at home** (#57). Only an answer that's in
+    keeps it (``with_status``)."""
 
     @property
     def is_in(self) -> bool:
@@ -531,7 +581,8 @@ def with_status(current: Response | None, member_id: int, status: Status, now: d
         return Response(member_id=member_id, status=status, responded_at=now)
     offers = frozenset() if status is Status.OUT else current.offers
     answered = now if current.away_until is not None else current.responded_at
-    return replace(current, status=status, offers=offers, responded_at=answered, away_until=None)
+    going_out = current.going_out and status is Status.IN  # only an in goes out (#57)
+    return replace(current, status=status, offers=offers, responded_at=answered, away_until=None, going_out=going_out)
 
 
 def with_offer(
@@ -650,6 +701,8 @@ class Coverage:
         """Someone can take ``mode``'s lead role (FR-17): someone who can cook it, or order a
         delivery. A pickup needs someone to pick it up, who orders it too when nobody else who's
         in can (#178)."""
+        if mode is Mode.DINE_IN:
+            return True  # going out needs nobody to cook, pick up, or order (#57)
         return bool(self.for_role(AssignmentRole.PICKUP if mode is Mode.PICKUP else LEAD_ROLE[mode], cook_list))
 
     def volunteers(self, mode: Mode, role: AssignmentRole, cook_list: frozenset[int] = frozenset()) -> tuple[int, ...]:
@@ -793,7 +846,9 @@ def default_roles(
     the roles go to different people by default: the first pickup volunteer picks up, and the
     first other person with **I'll order** on for the call orders; with nobody else, the pickup
     person orders too. Someone who usually orders but turned it off isn't asked, as they are for
-    a delivery. A role nobody can take is left out."""
+    a delivery. A role nobody can take is left out. Going out has no roles (#57)."""
+    if mode is Mode.DINE_IN:
+        return {}
     if mode is not Mode.PICKUP:
         role = LEAD_ROLE[mode]
         who = lead if lead is not None else next(iter(coverage.for_role(role, cook_list)), None)
@@ -814,7 +869,9 @@ def roles_unclear(mode: Mode, coverage: Coverage, cook_list: frozenset[int] = fr
     """Whether the winning pick's roles have no clear owner (FR-61): nobody offered for the role,
     or more than one person did. For pickup, the pickup role is unclear the same way, and the
     order role when more than one person besides the pickup person has **I'll order** on (#178);
-    with nobody else, the pickup person orders, which is clear."""
+    with nobody else, the pickup person orders, which is clear. Going out has no roles (#57)."""
+    if mode is Mode.DINE_IN:
+        return False
     lead = coverage.volunteers(mode, LEAD_ROLE[mode], cook_list)
     if mode is not Mode.PICKUP:
         return len(lead) != 1
@@ -834,6 +891,8 @@ def way_unsettled(proposal: Proposal, item_modes: Iterable[Mode]) -> bool:
     """Whether the winning pick's way is still the coordinator's to choose at the decision (#178):
     its place allows pickup and delivery, and nobody chose it, as for a drawn pick nobody set
     during the vote."""
+    if proposal.mode is Mode.DINE_IN:  # going out has no way to choose (#57)
+        return False
     return bool(takeout_ways(item_modes)) and not proposal.mode_chosen
 
 
@@ -1008,6 +1067,7 @@ def check_can_vote(event: Event, actor: Member, response: Response | None) -> No
         raise EventRuleViolation(GUESTS_DONT, code="guests_dont")
     if event.state is not EventState.VOTING:
         raise EventRuleViolation("Voting is closed.", code="voting_closed")
+    check_not_choosing_going_out(event)
     if not actor.active or not ((response is not None and response.is_in) or is_coordinator(event, actor)):
         raise EventRuleViolation("Only people who are in can vote.", code="not_in")
 
@@ -1017,8 +1077,23 @@ def check_can_propose(event: Event, actor: Member) -> None:
         raise EventRuleViolation(GUESTS_DONT, code="guests_dont")
     if event.state is not EventState.VOTING:
         raise EventRuleViolation("You can add proposals only while voting is open.", code="voting_closed")
+    check_not_choosing_going_out(event)
     if not actor.active:
         raise EventRuleViolation("Only active members can add proposals.", code="inactive")
+
+
+GOING_OUT_PICKS = "The household is going out, so add a place to eat at: choose dine-in."
+HOME_PICKS = "Dine-in is for a call the household goes out on. Choose cook, pickup, or delivery."
+
+
+def check_pick_mode(event: Event, mode: Mode) -> None:
+    """A call the household goes out on votes among places to eat at; any other, among ways to eat
+    at home (#57)."""
+    going = event.going_out is GoingOut.OUT
+    if going and mode is not Mode.DINE_IN:
+        raise EventRuleViolation(GOING_OUT_PICKS, code="going_out")
+    if not going and mode is Mode.DINE_IN:
+        raise EventRuleViolation(HOME_PICKS, code="not_going_out")
 
 
 def check_proposal_room(proposals: Iterable[Proposal], actor: Member) -> None:
@@ -1051,6 +1126,8 @@ def with_pick_role(current: Response | None, member_id: int, mode: Mode, now: da
     if not join:
         check_in_to_add(current)
     base = with_status(current, member_id, Status.IN, now)
+    if mode is Mode.DINE_IN:  # a place to go out to needs nobody to do anything (#57)
+        return base
     return replace(base, offers=base.offers | {MODE_OFFER[mode]}, usual_offers_done=True)
 
 
@@ -1165,6 +1242,7 @@ def _check_picks_power(event: Event, actor: Member, *, refusal: str, closed: str
         raise EventRuleViolation(NO_COORDINATOR, code="is_offer")
     if event.state is not EventState.VOTING:
         raise EventRuleViolation(closed, code="voting_closed")
+    check_not_choosing_going_out(event)
     if is_coordinator(event, actor):
         return ActingAs.COORDINATOR
     if actor.is_admin:
@@ -1172,10 +1250,15 @@ def _check_picks_power(event: Event, actor: Member, *, refusal: str, closed: str
     raise EventRuleViolation(refusal, code="not_coordinator")
 
 
+NO_SHUFFLE_OUT = "The household is going out, so there's nothing to shuffle. Add a place to eat at instead."
+
+
 def check_can_shuffle(event: Event, actor: Member) -> ActingAs:
     """Shuffle the picks (FR-61): the coordinator or an admin, while voting, at most
-    ``MAX_SHUFFLES`` times a call."""
+    ``MAX_SHUFFLES`` times a call. Not while the household is going out (#57)."""
     capacity = _check_picks_power(event, actor, refusal=SHUFFLERS, closed="You can shuffle only while voting is open.")
+    if event.going_out is GoingOut.OUT:
+        raise EventRuleViolation(NO_SHUFFLE_OUT, code="going_out")
     if event.shuffles >= MAX_SHUFFLES:
         raise EventRuleViolation(
             f"The proposals have been shuffled {MAX_SHUFFLES} times already.", code="shuffle_limit"
@@ -1193,10 +1276,22 @@ def check_can_break_tie(event: Event, actor: Member) -> ActingAs:
 def check_can_choose_roles(event: Event, actor: Member) -> None:
     """Choose the winning pick's mode and who does its role (FR-61): the coordinator or an admin,
     while the call is decided. It is ``check_can_manage_decision`` for a call that hasn't been
-    marked done."""
+    marked done, and that isn't going out (#57)."""
+    _check_decided(event, actor)
+    check_has_roles(event)
+
+
+def _check_decided(event: Event, actor: Member) -> None:
     check_can_manage_decision(event, actor)
     if event.state is not EventState.DECIDED:
         raise EventRuleViolation("There's no decision to change.", code="not_decided")
+
+
+def check_has_roles(event: Event) -> None:
+    """A decision to go out has no roles, no way, and no place to switch to (#57): the
+    coordinator owns it. Re-run the call to choose again."""
+    if event.decided_mode is Mode.DINE_IN:
+        raise EventRuleViolation(NO_ROLES_OUT, code="going_out")
 
 
 def check_can_change_place(event: Event, actor: Member) -> ActingAs:
@@ -1232,6 +1327,7 @@ def check_can_set_way(event: Event, actor: Member) -> None:
         raise EventRuleViolation(OFFER_CHANGE, code="is_offer")
     if event.state is not EventState.VOTING:
         raise EventRuleViolation("You can choose pickup or delivery only while voting is open.", code="voting_closed")
+    check_not_choosing_going_out(event)
     if not (is_coordinator(event, actor) or actor.is_admin):
         raise EventRuleViolation(WAY_SETTERS, code="not_coordinator")
 
@@ -1281,7 +1377,7 @@ def check_can_adjust(event: Event, actor: Member) -> None:
     web."""
     if not event.is_offer and not is_coordinator(event, actor):
         raise EventRuleViolation(ADJUST_IS_THE_COORDINATORS, code="not_coordinator")
-    check_can_choose_roles(event, actor)
+    _check_decided(event, actor)  # going out keeps the meal time and the hand-off (#57)
 
 
 def shuffle_candidates(
@@ -1361,6 +1457,7 @@ def check_can_lock(event: Event, actor: Member) -> None:
         raise EventRuleViolation(GUESTS_DONT, code="guests_dont")
     if event.state is not EventState.VOTING:
         raise EventRuleViolation("Voting is closed.", code="voting_closed")
+    check_not_choosing_going_out(event)
     if not actor.active or not (is_coordinator(event, actor) or actor.is_admin):
         raise EventRuleViolation("Only the coordinator or an admin can lock a proposal.", code="not_coordinator")
 
@@ -1457,6 +1554,7 @@ def check_can_close_window(event: Event, actor: Member) -> Window:
         raise EventRuleViolation("There's no open window to close.", code="no_window")
     if not (is_coordinator(event, actor) or actor.is_admin):
         raise EventRuleViolation("Only the coordinator or an admin can close it now.", code="not_coordinator")
+    check_not_choosing_going_out(event)
     return Window.RESPOND if event.state is EventState.COLLECTING else Window.VOTE
 
 
@@ -1601,6 +1699,8 @@ class Step(StrEnum):
     CLOSE_VOTING = "close_voting"
     ASSIGN_ROLES = "assign_roles"
     """The coordinator didn't choose the roles in time: the automatic assignment stands (#87)."""
+    SETTLE_GOING_OUT = "settle_going_out"
+    """Nobody chose stay in or go out after a tie in time: the household goes out (#57)."""
     MARK_DONE = "mark_done"
 
 
@@ -1731,6 +1831,12 @@ def _step_times(
             times.append((early, Step.CLOSE_RESPONSES))
         if event.reminder_sent_at is None:
             times.append((event.remind_at, Step.REMIND))
+    if event.state is EventState.VOTING and event.going_out_due_at is not None and event.choosing_going_out:
+        # The tie comes first: voting can't close until the household knows where it's eating.
+        due = (
+            event.going_out_due_at if event.vote_deadline is None else min(event.going_out_due_at, event.vote_deadline)
+        )
+        times.append((due, Step.SETTLE_GOING_OUT))
     if event.state is EventState.VOTING and event.vote_deadline is not None:
         times.append((event.vote_deadline, Step.CLOSE_VOTING))
     if event.state is EventState.DECIDED:

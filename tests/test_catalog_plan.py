@@ -362,7 +362,7 @@ def test_parse_errors_and_plan_errors_are_reported_together() -> None:
         "  - {name: B, cuisine: [vegetarian]}\n"
     )
     assert error_strings(result) == [
-        'restaurants[0].modes[0]: "boat" is not one of pickup, delivery',
+        'restaurants[0].modes[0]: "boat" is not one of pickup, delivery, dine_in',
         'restaurants[1].cuisine[0]: "vegetarian" is a protein tag, not a cuisine',
     ]
     assert not result.ok

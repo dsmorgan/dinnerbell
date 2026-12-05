@@ -24,6 +24,7 @@ from dinnerbell.db.models import (
     FeedbackRow,
     InvitationRow,
     MealLogRow,
+    NominationRow,
     ProposalRow,
     ResponseRow,
     ShownPlaceRow,
@@ -41,6 +42,7 @@ from dinnerbell.domain.events import (
     Event,
     EventKind,
     EventState,
+    GoingOut,
     Proposal,
     ProposalSource,
     Response,
@@ -49,13 +51,15 @@ from dinnerbell.domain.events import (
     Suggestion,
     TieHow,
 )
+from dinnerbell.domain.going_out import Nomination
 from dinnerbell.domain.meals import Slot
 
 FRESH: dict[str, Any] = {"populate_existing": True}
 
 EVENT_ROWS: tuple[
     type[
-        VoteRow
+        NominationRow
+        | VoteRow
         | ProposalRow
         | SuggestionRow
         | ResponseRow
@@ -67,6 +71,7 @@ EVENT_ROWS: tuple[
     ],
     ...,
 ] = (
+    NominationRow,
     VoteRow,
     ProposalRow,
     SuggestionRow,
@@ -126,6 +131,10 @@ def _event(row: EventRow) -> Event:
         roles_due_at=row.roles_due_at,
         tie_how=TieHow(row.tie_how) if row.tie_how else None,
         tie_by=row.tie_by,
+        going_out=GoingOut(row.going_out) if row.going_out else None,
+        going_out_due_at=row.going_out_due_at,
+        going_out_by=row.going_out_by,
+        going_out_tied=row.going_out_tied,
     )
 
 
@@ -380,6 +389,10 @@ class EventRepository:
         row.roles_due_at = event.roles_due_at
         row.tie_how = event.tie_how.value if event.tie_how else None
         row.tie_by = event.tie_by
+        row.going_out = event.going_out.value if event.going_out else None
+        row.going_out_due_at = event.going_out_due_at
+        row.going_out_by = event.going_out_by
+        row.going_out_tied = event.going_out_tied
         row.updated_at = now
         await self._session.flush()
         return _event(row)
@@ -407,6 +420,7 @@ def _response(row: ResponseRow) -> Response:
         vote_counts=row.vote_counts,
         usual_offers_done=row.usual_offers_done,
         away_until=row.away_until,
+        going_out=row.going_out,
     )
 
 
@@ -456,6 +470,7 @@ class ResponseRepository:
         row.usual_offers_done = response.usual_offers_done
         # Only an out can be away's (#196): whatever counted them in or made them a maybe was theirs.
         row.away_until = response.away_until if response.status is Status.OUT else None
+        row.going_out = response.going_out and response.status is Status.IN  # only an in goes out (#57)
         row.updated_at = now
         await self._session.flush()
 
@@ -515,6 +530,76 @@ class ResponseRepository:
             if source_id in needs:
                 row.guest_needs = sorted((needs - {source_id}) | {target_id})
         await self._session.flush()
+
+
+def _nomination(row: NominationRow) -> Nomination:
+    return Nomination(
+        id=row.id,
+        event_id=row.event_id,
+        member_id=row.member_id,
+        item_id=row.item_id,
+        free_text=row.free_text,
+        free_cuisine_id=row.free_cuisine_id,
+        dinnerbell_picks=row.dinnerbell_picks,
+        created_at=row.created_at,
+    )
+
+
+class NominationRepository:
+    """Places members nominated to go out to (#57). They belong to the call, so a re-run keeps
+    them, as it keeps answers and suggestions."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def for_event(self, household_id: int, event_id: int) -> list[Nomination]:
+        rows = await self._session.scalars(
+            select(NominationRow)
+            .where(NominationRow.household_id == household_id, NominationRow.event_id == event_id)
+            .order_by(NominationRow.id)
+            .execution_options(**FRESH)
+        )
+        return [_nomination(row) for row in rows]
+
+    async def add(
+        self,
+        household_id: int,
+        event_id: int,
+        member_id: int,
+        *,
+        item_id: int | None = None,
+        free_text: str | None = None,
+        free_cuisine_id: int | None = None,
+        dinnerbell_picks: bool = False,
+        now: datetime,
+    ) -> Nomination:
+        row = NominationRow(
+            household_id=household_id,
+            event_id=event_id,
+            member_id=member_id,
+            item_id=item_id,
+            free_text=free_text,
+            free_cuisine_id=free_cuisine_id,
+            dinnerbell_picks=dinnerbell_picks,
+            created_at=now,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return _nomination(row)
+
+    async def delete(self, household_id: int, nomination_id: int) -> None:
+        await self._session.execute(
+            delete(NominationRow).where(NominationRow.household_id == household_id, NominationRow.id == nomination_id)
+        )
+
+    async def repoint_cuisine(self, household_id: int, source_id: int, target_id: int) -> None:
+        """After a tag merge, a nominated name's cuisine names the surviving tag."""
+        await self._session.execute(
+            update(NominationRow)
+            .where(NominationRow.household_id == household_id, NominationRow.free_cuisine_id == source_id)
+            .values(free_cuisine_id=target_id)
+            .execution_options(synchronize_session=False)
+        )
 
 
 class SuggestionRepository:
@@ -626,7 +711,9 @@ class ProposalRepository:
         self, household_id: int, event_id: int, mode: Mode, item_id: int | None, free_text: str | None
     ) -> None:
         """A place is a catalog item, or free text, by its kind and ``name_key``, so free text
-        matches the catalog item of the same name, whichever was added first."""
+        matches the catalog item of the same name, whichever was added first. Places to go out to
+        and picks for home are two sets (#57): while a tie on going out waits, a call holds both,
+        and the choice drops one, so the same place may be in each."""
         place = await self._place(household_id, mode, item_id, free_text)
         rows = await self._session.execute(
             select(ProposalRow.mode, ProposalRow.item_id, ProposalRow.free_text).where(
@@ -634,6 +721,8 @@ class ProposalRepository:
             )
         )
         for other_mode, other_item, other_text in rows:
+            if Mode(other_mode).home is not mode.home:
+                continue
             if await self._place(household_id, Mode(other_mode), other_item, other_text) == place:
                 raise DuplicatePick(ALREADY_A_PICK)
 

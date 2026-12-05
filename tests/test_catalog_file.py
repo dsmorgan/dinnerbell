@@ -302,7 +302,7 @@ def test_modes_default_to_pickup() -> None:
 
 def test_modes_reject_unknown_values() -> None:
     assert one_error(restaurant("    modes: [pickup, drive-thru]\n")) == (
-        'restaurants[0].modes[1]: "drive-thru" is not one of pickup, delivery'
+        'restaurants[0].modes[1]: "drive-thru" is not one of pickup, delivery, dine_in'
     )
 
 
@@ -311,7 +311,7 @@ def test_modes_cannot_be_empty() -> None:
 
 
 def test_cook_is_not_a_restaurant_mode() -> None:
-    assert "is not one of pickup, delivery" in one_error(restaurant("    modes: [cook]\n"))
+    assert "is not one of pickup, delivery, dine_in" in one_error(restaurant("    modes: [cook]\n"))
 
 
 @pytest.mark.parametrize("field", ["modes: [pickup]", "order_url: https://example.com"])
@@ -419,7 +419,7 @@ def test_schema_describes_the_rules() -> None:
     assert schema["additionalProperties"] is False
     restaurant_schema = schema["$defs"]["RestaurantEntry"]
     assert set(restaurant_schema["required"]) == {"name", "cuisine"}
-    assert restaurant_schema["properties"]["modes"]["items"]["enum"] == ["pickup", "delivery"]
+    assert restaurant_schema["properties"]["modes"]["items"]["enum"] == ["pickup", "delivery", "dine_in"]
     assert restaurant_schema["properties"]["modes"]["default"] == ["pickup"]
     assert restaurant_schema["additionalProperties"] is False
     home_schema = schema["$defs"]["HomeMealEntry"]

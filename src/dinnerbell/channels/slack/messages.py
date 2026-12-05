@@ -203,6 +203,10 @@ def _render(notification: note.Notification, ctx: RenderContext) -> Message:
             return badges_earned_message(notification, ctx)
         case note.MonthlyRecap():
             return monthly_recap_message(notification, ctx)
+        case note.GoingOutNominated():
+            return going_out_nominated_message(notification, ctx)
+        case note.GoingOutToChoose():
+            return going_out_to_choose_message(notification, ctx)
     raise TypeError(f"no Slack rendering for {type(notification).__name__}")  # pragma: no cover
 
 
@@ -1319,6 +1323,33 @@ def coordinating_given_message(notification: note.CoordinatingGiven, ctx: Render
     return _finish(f"You're coordinating {slot} on {day}.", blocks)
 
 
+def going_out_nominated_message(notification: note.GoingOutNominated, ctx: RenderContext) -> Message:
+    """To a member in at home: someone nominated a place to go out to (#57). Plain for now: it
+    links to the call's page, where they can switch to Go out."""
+    event = notification.event
+    slot, day = _slot(event), day_label(event.day)
+    text = f"{notification.by.name} nominated {notification.place} for {slot} on {day}."
+    lines = [f"*{escape(text)}*", "You're in at home. To go out instead, answer Go out on the call's page."]
+    blocks = [section(join_lines(lines)), actions(_web_button(ctx, event), block_id="more")]
+    return _finish(text, blocks)
+
+
+def going_out_to_choose_message(notification: note.GoingOutToChoose, ctx: RenderContext) -> Message:
+    """To the coordinator after a tie on going out (#57): choose on the call's page by the time,
+    or the household goes out."""
+    event = notification.event
+    slot, day = _slot(event), day_label(event.day)
+    until = local_clock(notification.due_at, event.timezone)
+    text = f"{slot.capitalize()} on {day} is a tie: stay in or go out?"
+    lines = [
+        f"*{text}*",
+        f"{notification.each_way} each way. Choose on the call's page by *{until}*.",
+        "If nobody chooses, the household goes out.",
+    ]
+    blocks = [section(join_lines(lines)), actions(_web_button(ctx, event), block_id="more")]
+    return _finish(text, blocks)
+
+
 def coordinator_picked_message(notification: note.CoordinatorPicked, ctx: RenderContext) -> Message:
     """To the member voting picked to coordinate because nobody had (#179): why them, what a
     coordinator can do, and that they can hand it off. It may arrive before or after the decision,
@@ -1568,7 +1599,7 @@ def started_call_cancelled_message(notification: note.StartedCallCancelled, ctx:
 
 # The schedule (FR-44) ----------------------------------------------------------------------------
 
-MODE_WORDS = {Mode.COOK: "cook", Mode.PICKUP: "pickup", Mode.DELIVERY: "delivery"}
+MODE_WORDS = {Mode.COOK: "cook", Mode.PICKUP: "pickup", Mode.DELIVERY: "delivery", Mode.DINE_IN: "dine-in"}
 SCHEDULE_LINK = "Schedule on the web"
 STATS_LINK = "Stats on the web"
 """One name per page a message links to (#149), as every event link is **View on web**."""
@@ -1650,7 +1681,12 @@ def _add(at: time, minutes: int) -> time:
 
 # Offers (FR-4) -----------------------------------------------------------------------------------
 
-OFFER_VERBS = {Mode.COOK: "is making", Mode.PICKUP: "is picking up", Mode.DELIVERY: "is ordering"}
+OFFER_VERBS = {
+    Mode.COOK: "is making",
+    Mode.PICKUP: "is picking up",
+    Mode.DELIVERY: "is ordering",
+    Mode.DINE_IN: "is eating at",
+}
 CANT_MAKE_IT = labels.CANT_MAKE_IT
 
 

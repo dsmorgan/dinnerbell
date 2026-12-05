@@ -134,7 +134,7 @@ def test_errors_block_apply(client: TestClient, provider: FakeProvider, migrated
     response = preview(client, bad)
     assert response.status_code == 400
     text = page(response)
-    assert '<code>restaurants[1].modes[0]</code> "drive-thru" is not one of pickup, delivery' in text
+    assert '<code>restaurants[1].modes[0]</code> "drive-thru" is not one of pickup, delivery, dine_in' in text
     assert "(Luigi's)" in text
     assert token_in(response) is None and "formaction" not in response.text
     assert rows(migrated, CatalogItemRow) == []

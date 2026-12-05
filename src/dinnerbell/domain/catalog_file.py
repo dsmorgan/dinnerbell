@@ -93,13 +93,15 @@ class TagSection(_Strict):
 
 
 class RestaurantEntry(_Strict):
-    """A place the household orders from or picks up at."""
+    """A place the household orders from, picks up at, or eats at."""
 
     name: ItemName = Field(description="Display name. Unique among restaurants, ignoring case.")
     cuisine: TagList = Field(min_length=1, description="One or more cuisine tags. Variety tracking uses these.")
     tags: TagList | None = Field(default=None, description="Any other tags: protein, dietary, or other.")
-    modes: list[Literal["pickup", "delivery"]] = Field(
-        default=["pickup"], min_length=1, description="pickup, delivery, or both."
+    modes: list[Literal["pickup", "delivery", "dine_in"]] = Field(
+        default=["pickup"],
+        min_length=1,
+        description="pickup, delivery, dine_in, or any of them. dine_in marks a place you can go out to eat at.",
     )
     meals: list[MealName] = Field(default=["lunch", "dinner"], min_length=1, description=MEALS_FIELD)
     url: WebURL | None = Field(default=None, description="Menu or website link.")

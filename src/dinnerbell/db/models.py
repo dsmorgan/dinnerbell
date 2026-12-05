@@ -350,7 +350,10 @@ class EventRow(Base):
             "state IN ('scheduled', 'collecting', 'voting', 'decided', 'done', 'abandoned', 'cancelled')",
             name="state",
         ),
-        CheckConstraint("decided_mode IS NULL OR decided_mode IN ('cook', 'pickup', 'delivery')", name="mode"),
+        CheckConstraint(
+            "decided_mode IS NULL OR decided_mode IN ('cook', 'pickup', 'delivery', 'dine_in')", name="mode"
+        ),
+        CheckConstraint("going_out IS NULL OR going_out IN ('out', 'home', 'tied')", name="going_out"),
         CheckConstraint("end_reason IS NULL OR end_reason IN ('too_few', 'no_coverage', 'missed')", name="end_reason"),
         CheckConstraint(
             "(kind = 'call' AND capacity IS NULL) OR "
@@ -397,6 +400,13 @@ class EventRow(Base):
     """How a tie for the most votes was broken (FR-16), a ``TieHow`` value."""
     tie_by: Mapped[int | None] = mapped_column(Integer)
     """The member whose choice or vote broke it. Not a foreign key: it is only a name to show."""
+    going_out: Mapped[str | None] = mapped_column(String(8))
+    """What the answers said about going out (#57), a ``GoingOut`` value, or NULL."""
+    going_out_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    """While tied, when the wait to choose ends and the household goes out."""
+    going_out_by: Mapped[int | None] = mapped_column(Integer)
+    """Who chose after a tie. Not a foreign key: it is only a name to show."""
+    going_out_tied: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
@@ -436,6 +446,34 @@ class ResponseRow(Base):
     usual_offers_done: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     away_until: Mapped[date | None] = mapped_column(Date)
     """Set on an out that their away window wrote (#196): the day they're back."""
+    going_out: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """In, and answered Go out rather than In, at home (#57)."""
+
+
+class NominationRow(Base):
+    """A member's nomination of a place to go out to (#57): a catalog item, a place by name with
+    its cuisine, or Let Dinnerbell pick (neither). It belongs to the call, as an answer does, so
+    it stays across a re-run. AUTOINCREMENT, because pages name a nomination by ID."""
+
+    __tablename__ = "nomination"
+    __table_args__ = (
+        CheckConstraint(
+            "(dinnerbell_picks AND item_id IS NULL AND free_text IS NULL) OR "
+            "(NOT dinnerbell_picks AND ((item_id IS NULL) <> (free_text IS NULL)))",
+            name="one_target",
+        ),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("household.id", ondelete="CASCADE"))
+    event_id: Mapped[int] = mapped_column(ForeignKey("event.id", ondelete="CASCADE"), index=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("member.id", ondelete="CASCADE"))
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("catalog_item.id", ondelete="CASCADE"))
+    free_text: Mapped[str | None] = mapped_column(String(100))
+    free_cuisine_id: Mapped[int | None] = mapped_column(ForeignKey("tag.id", ondelete="SET NULL"))
+    dinnerbell_picks: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
 class SuggestionRow(Base):
@@ -465,7 +503,7 @@ class ProposalRow(Base):
     __table_args__ = (
         UniqueConstraint("event_id", "item_id", "mode"),
         CheckConstraint("(item_id IS NULL) <> (free_text IS NULL)", name="one_target"),
-        CheckConstraint("mode IN ('cook', 'pickup', 'delivery')", name="mode"),
+        CheckConstraint("mode IN ('cook', 'pickup', 'delivery', 'dine_in')", name="mode"),
         CheckConstraint("source IN ('system', 'coordinator', 'member')", name="source"),
         {"sqlite_autoincrement": True},
     )
@@ -662,7 +700,7 @@ class FeedbackRow(Base):
         UniqueConstraint("meal_id", "member_id"),
         CheckConstraint("rating IS NULL OR rating IN ('hated', 'disliked', 'fine', 'liked', 'loved')", name="rating"),
         CheckConstraint("item_kind IN ('home', 'restaurant')", name="item_kind"),
-        CheckConstraint("mode IS NULL OR mode IN ('cook', 'pickup', 'delivery')", name="mode"),
+        CheckConstraint("mode IS NULL OR mode IN ('cook', 'pickup', 'delivery', 'dine_in')", name="mode"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

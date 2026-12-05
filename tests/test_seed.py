@@ -86,7 +86,7 @@ def test_invalid_seed_is_logged_and_the_app_still_starts(
     assert rows(settings, CatalogItemRow) == []
     [record] = [r for r in caplog.records if r.getMessage() == "seed file has errors; nothing was imported"]
     assert record.levelno == logging.ERROR
-    assert record.errors == ['restaurants[0].modes[0]: "boat" is not one of pickup, delivery']  # type: ignore[attr-defined]
+    assert record.errors == ['restaurants[0].modes[0]: "boat" is not one of pickup, delivery, dine_in']  # type: ignore[attr-defined]
 
 
 def test_missing_seed_is_logged(

@@ -74,7 +74,7 @@ restaurants:
   - name: "yes"
     cuisine: [Café]
     tags: ["spicy: very", "#1"]
-    modes: [delivery]
+    modes: [delivery, dine_in]
     order_url: https://order.example.com/a?b=c&d=e#f
     notes: |-
       Line one.

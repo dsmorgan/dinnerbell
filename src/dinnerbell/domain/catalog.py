@@ -42,26 +42,36 @@ class Mode(StrEnum):
     COOK = "cook"
     PICKUP = "pickup"
     DELIVERY = "delivery"
+    DINE_IN = "dine_in"
+    """Eating at the restaurant (#57, ADR 0013): only a call the household goes out on decides it."""
 
     @property
     def label(self) -> str:
-        return {"cook": "Cook", "pickup": "Pickup", "delivery": "Delivery"}[self.value]
+        return {"cook": "Cook", "pickup": "Pickup", "delivery": "Delivery", "dine_in": "Dine in"}[self.value]
 
     @property
     def verb(self) -> str:
         """What the member doing it does: "Nobody who's in offered to pick up for that." """
-        return {"cook": "cook", "pickup": "pick up", "delivery": "order"}[self.value]
+        return {"cook": "cook", "pickup": "pick up", "delivery": "order", "dine_in": "eat out"}[self.value]
+
+    @property
+    def home(self) -> bool:
+        """A way of eating at home: cooked, picked up, or delivered. Not dine-in."""
+        return self is not Mode.DINE_IN
 
 
 ALLOWED_MODES: dict[ItemKind, frozenset[Mode]] = {
     ItemKind.HOME: frozenset({Mode.COOK}),
-    ItemKind.RESTAURANT: frozenset({Mode.PICKUP, Mode.DELIVERY}),
+    ItemKind.RESTAURANT: frozenset({Mode.PICKUP, Mode.DELIVERY, Mode.DINE_IN}),
 }
 DEFAULT_MODES: dict[ItemKind, frozenset[Mode]] = {
     ItemKind.HOME: frozenset({Mode.COOK}),
     ItemKind.RESTAURANT: frozenset({Mode.PICKUP}),
 }
 MODE_ORDER = (Mode.COOK, Mode.PICKUP, Mode.DELIVERY)
+"""The ways a meal comes home, in order: what ranking draws for a call that stays in."""
+ITEM_MODE_ORDER = (*MODE_ORDER, Mode.DINE_IN)
+"""Every mode a catalog item can have, in the order the catalog lists them (#57)."""
 
 
 class Meal(StrEnum):
@@ -83,7 +93,8 @@ DEFAULT_MEALS = frozenset({Meal.LUNCH, Meal.DINNER})
 
 
 def kind_for(mode: Mode) -> ItemKind:
-    """The kind of item ``mode`` gets: cooking is a home meal; pickup and delivery, a restaurant."""
+    """The kind of item ``mode`` gets: cooking is a home meal; pickup, delivery, and dine-in, a
+    restaurant."""
     return ItemKind.HOME if mode is Mode.COOK else ItemKind.RESTAURANT
 
 
@@ -172,16 +183,16 @@ def normalize_servings(value: int | None) -> int | None:
 def check_modes(kind: ItemKind, modes: Iterable[Mode]) -> frozenset[Mode]:
     chosen = frozenset(modes)
     if not chosen:
-        raise InvalidCatalogInput("Pick at least one way to get it: pickup or delivery.")
+        raise InvalidCatalogInput("Pick at least one way to get it: pickup, delivery, or dine-in.")
     if not chosen <= ALLOWED_MODES[kind]:
-        allowed = ", ".join(m.value for m in MODE_ORDER if m in ALLOWED_MODES[kind])
+        allowed = ", ".join(m.value for m in ITEM_MODE_ORDER if m in ALLOWED_MODES[kind])
         raise InvalidCatalogInput(f"A {kind.label.lower()} supports only: {allowed}.")
     return chosen
 
 
 def sorted_modes(modes: Iterable[Mode]) -> list[Mode]:
     chosen = set(modes)
-    return [mode for mode in MODE_ORDER if mode in chosen]
+    return [mode for mode in ITEM_MODE_ORDER if mode in chosen]
 
 
 def check_meals(meals: Iterable[Meal]) -> frozenset[Meal]:

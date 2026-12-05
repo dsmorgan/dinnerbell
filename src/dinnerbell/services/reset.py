@@ -78,6 +78,7 @@ CLEAR: Final = frozenset(
         "response",  # ... and everything in them (``db.events.EVENT_ROWS``)
         "suggestion",
         "proposal",
+        "nomination",  # places members nominated to go out to (#57)
         "shown_place",  # the places each call showed, so a shuffle draws new ones (#290)
         "vote",
         "assignment",

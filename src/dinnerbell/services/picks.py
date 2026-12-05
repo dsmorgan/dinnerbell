@@ -45,9 +45,11 @@ def place(ctx: CallContext, proposal: Proposal) -> tuple[ItemKind, str]:
 
 
 def picked(ctx: CallContext, candidate: Proposal) -> Proposal | None:
-    """The call's pick for the same place as ``candidate``, in any mode, if it has one."""
+    """The call's pick for the same place as ``candidate``, in any mode, if it has one. A place to
+    go out to and a pick for home are separate sets (#57)."""
     where = place(ctx, candidate)
-    return next((p for p in ctx.proposals if place(ctx, p) == where), None)
+    same_set = (p for p in ctx.proposals if p.mode.home is candidate.mode.home)
+    return next((p for p in same_set if place(ctx, p) == where), None)
 
 
 def already_a_pick(ctx: CallContext, existing: Proposal) -> DuplicatePick:

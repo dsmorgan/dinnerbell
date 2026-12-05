@@ -253,6 +253,8 @@ SAMPLES: dict[str, note.Notification] = {
         note.AssignmentCancelled(EVENT, KIM, (AssignmentRole.COOK,), DECISION, cancelled_by=SAM),
         note.CallAbandoned(ON_OWN, EndReason.TOO_FEW, 1, audience=(KIM,)),
         note.OfferPosted(OFFERED, SAMS_OFFER, audience=(KIM, SAM)),
+        note.GoingOutNominated(EVENT, KIM, SAM, "Taco Place", 1),
+        note.GoingOutToChoose(EVENT, KIM, NOW + timedelta(minutes=15), 2),
     )
 }
 """One of each kind that pushes."""
@@ -281,6 +283,15 @@ def test_a_shuffle_says_how_many_picks_changed_and_when_voting_closes() -> None:
     )
     one = note.PicksShuffled(replace(EVENT, vote_deadline=None), SAM, 1, 2, participants=(KIM,))
     assert push.message(one, NOW).body == "1 pick changed."
+
+
+def test_going_out_pushes_name_the_place_but_nobody() -> None:
+    """#57: a nomination names the place, never the member who made it."""
+    nominated = push.message(SAMPLES["going_out_nominated"], NOW)
+    assert nominated.title == "Dinner: going out?" and "Taco Place" in nominated.body and "Sam" not in nominated.body
+    picks = note.GoingOutNominated(EVENT, KIM, SAM, "Let Dinnerbell pick", 2)
+    assert "asked Dinnerbell to pick" in push.message(picks, NOW).body
+    assert push.message(SAMPLES["going_out_to_choose"], NOW).body == "It's a tie. Choose by 3:15 PM, or it's out."
 
 
 def test_the_new_direct_messages_say_what_happened_to_the_member() -> None:

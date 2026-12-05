@@ -448,7 +448,7 @@ DIETARY = [10, 11, 12]
 def random_snapshot(rng: random.Random) -> RankingSnapshot:
     items = []
     for item_id in range(1, rng.randint(1, 14)):
-        modes = frozenset(rng.sample(list(Mode), rng.randint(1, 3)))
+        modes = frozenset(rng.sample(list(MODE_ORDER), rng.randint(1, 3)))  # a home call's ways
         cuisine = rng.choice(CUISINES)
         tags = frozenset({cuisine, *rng.sample(TAGS, rng.randint(0, 3))})
         cooks = frozenset(rng.sample([1, 2, 3, 4], rng.randint(0, 2)))
@@ -471,7 +471,7 @@ def random_snapshot(rng: random.Random) -> RankingSnapshot:
         window_days=rng.randint(1, 14),
         meal=rng.choice(list(Meal)),
         guest_needs=pick(DIETARY, 1),
-        default_modes=pick(list(Mode), 2),
+        default_modes=pick(list(MODE_ORDER), 2),
         recent_items={i: rng.randint(0, 6) for i in pick(ids, 4)},
         recent_cuisines={c: rng.randint(0, 6) for c in pick(CUISINES, 2)},
         last_eaten_days={i: rng.randint(0, 60) for i in pick(ids, 8)},
