@@ -76,7 +76,7 @@ from dinnerbell.domain.events import (
     Window,
 )
 from dinnerbell.domain.feedback import FeedbackInput, MealFacts, PlaceIssue, Rating
-from dinnerbell.domain.going_out import GoingOutCount
+from dinnerbell.domain.going_out import STAYING_IN_NOTE, GoingOutCount
 from dinnerbell.domain.meals import MemberRef, Slot
 from dinnerbell.domain.members import Capabilities, Member, Role
 from dinnerbell.domain.schedule import DEFAULT_SLOTS
@@ -558,6 +558,9 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
     "call_updated_going_out": lambda: note.CallUpdated(
         event(), ROSTER, (LEE,), head_count=3, nominations=NOMINATIONS, at_home=1, going_out=2
     ),
+    "call_updated_going_out_no_place": lambda: note.CallUpdated(
+        replace(VOTING, going_out=GoingOut.NO_PLACE, going_out_note=STAYING_IN_NOTE), ROSTER, (), head_count=3
+    ),
     "call_updated_going_out_tied": lambda: note.CallUpdated(TIED, ROSTER, (), head_count=3),
     "call_updated_going_out_voting": lambda: note.CallUpdated(GOING_OUT, ROSTER, (), head_count=3),
     "call_updated_going_out_decided": lambda: note.CallUpdated(OUT_DECIDED, ROSTER, (), head_count=3),
@@ -913,6 +916,21 @@ VIEWS: dict[str, Callable[[], dict[str, Any]]] = {
                         NominationView(n, place, SAM, mine=True)
                         for n, place in ((61, "Taco Place"), (63, "Noodle Bar"), (62, labels.DINNERBELL_PICKS))
                     ),
+                )
+            ],
+            tuple(Slot),
+        ),
+        HomeLinks(BASE_URL),
+        member_id=SAM.id,
+    ),
+    "home_going_out_no_place": lambda: home_view(
+        TodayView(
+            DAY,
+            [
+                replace(
+                    VOTED_VIEW,
+                    event=replace(VOTED_VIEW.event, going_out=GoingOut.NO_PLACE),
+                    info=replace(VOTED_VIEW.info, going_out=GoingOut.NO_PLACE, going_out_note=STAYING_IN_NOTE),
                 )
             ],
             tuple(Slot),
