@@ -6,6 +6,7 @@ re-running or calling off a call that had nominations."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
@@ -13,6 +14,7 @@ import pytest
 from sqlalchemy import select
 
 from dinnerbell.config import Settings
+from dinnerbell.db.events import ResponseRepository
 from dinnerbell.db.models import NominationRow
 from dinnerbell.domain.catalog import ItemKind, Mode
 from dinnerbell.domain.events import (
@@ -441,20 +443,85 @@ async def test_the_only_nominator_can_come_back_from_maybe_as_go_out(house: Hous
     event_id = await open_dinner(house)
     await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
     await act(house, calls.respond, house["Sam"], event_id, Status.MAYBE)
+    view = await act(house, event_views.event_view, house["Sam"], event_id)
+    assert view.can.go_out  # their own nomination comes back with them, so Go out shows
+    assert not (await act(house, event_views.event_view, house["Kim"], event_id)).can.go_out
     await act(house, calls.respond, house["Sam"], event_id, Status.IN, going_out=True)
     assert (await house.context(event_id)).response_of(house["Sam"].id).going_out  # type: ignore[union-attr]
+
+
+def at_home_to(entries: list[Any]) -> list[int]:
+    """Who got ``going_out_at_home``, whose key ends with the member and a time stamp."""
+    keys = [e.idempotency_key for e in entries if e.kind == "going_out_at_home"]
+    return sorted(int(k.rsplit(":member", 1)[1].split(":")[0]) for k in keys)
 
 
 async def test_taking_back_the_last_nomination_turns_go_out_back_to_at_home(house: House) -> None:
     event_id = await open_dinner(house)
     first = await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
     await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    answered = (await house.context(event_id)).response_of(house["Kim"].id)
+    house.clock.advance(timedelta(minutes=3))
     await act(house, going_out.withdraw, house["Sam"], event_id, first.id)
     ctx = await house.context(event_id)
     assert not any(r.going_out for r in ctx.responses)
+    assert ctx.response_of(house["Kim"].id).updated_at == answered.updated_at  # type: ignore[union-attr]
+    assert at_home_to(await house.outbox()) == sorted([house["Sam"].id, house["Kim"].id])
+    reset = (await house.audits("event.going_out_reset"))[-1]
+    assert (reset.actor_member_id, reset.payload["why"]) == (house["Sam"].id, "withdrawn")
     second = await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
     told = nominated_to(await house.outbox())
     assert (house["Kim"].id, str(second.id)) in told  # Kim hears about the new one
+
+
+async def test_a_nominator_answering_out_leaves_nothing_to_go_to(house: House) -> None:
+    """Lee nominates, Kim and Sam answer Go out, then Lee answers Out: nothing is live, so Kim
+    and Sam are in at home again, told so, and audited, and the call doesn't close early, since
+    nobody in can cook, pick up, or order. Their answers keep their times."""
+    house.clock.now = OPENS
+    await house.tick()
+    event_id = await dinner_id(house)
+    await act(house, calls.respond, house["Lee"], event_id, Status.IN)
+    await act(house, calls.respond, house["Alex"], event_id, Status.OUT)
+    await nominate(house, "Lee", event_id, item_id=house.items["Noodle Bar"].id)
+    for name in ("Kim", "Sam"):
+        await act(house, calls.respond, house[name], event_id, Status.IN, going_out=True)
+    before = {r.member_id: r.updated_at for r in (await house.context(event_id)).responses}
+    house.clock.advance(timedelta(minutes=5))
+    await act(house, calls.respond, house["Lee"], event_id, Status.OUT)
+    ctx = await house.context(event_id)
+    assert not ctx.live_nominations and not any(r.going_out for r in ctx.responses)
+    for name in ("Kim", "Sam"):
+        assert ctx.response_of(house[name].id).updated_at == before[house[name].id]  # type: ignore[union-attr]
+    going = sorted([house["Kim"].id, house["Sam"].id])
+    assert at_home_to(await house.outbox()) == going
+    reset = (await house.audits("event.going_out_reset"))[-1]
+    assert (reset.actor_member_id, sorted(reset.payload["members"]), reset.payload["why"]) == (
+        house["Lee"].id,
+        going,
+        "answer",
+    )
+    house.clock.advance(timedelta(minutes=30))
+    assert await house.tick() == []  # no early close: going out covered it, and nothing's live
+    assert (await house.event(event_id)).state is EventState.COLLECTING
+
+
+async def test_a_go_out_left_at_the_close_with_nothing_live_hears_it(house: House) -> None:
+    """However a Go out outlived every nomination, the close counts it at home, and tells them,
+    without asking them to nominate, since answers are closed."""
+    event_id = await open_dinner(house)
+    async with house.sessionmaker() as db:  # as a nomination an earlier release took away would
+        kim = (await house.context(event_id)).response_of(house["Kim"].id)
+        await ResponseRepository(db).save(house.household.id, event_id, replace(kim, going_out=True), house.clock())  # type: ignore[arg-type]
+        await db.commit()
+    await close_answers(house, event_id)
+    event = await house.event(event_id)
+    assert (event.state, event.going_out) == (EventState.VOTING, None)
+    entries = [e for e in await house.outbox() if e.kind == "going_out_at_home"]
+    assert at_home_to(entries) == [house["Kim"].id]
+    assert entries[0].payload["open"] is False
+    assert (await house.audits("event.going_out_reset"))[-1].payload["why"] == "closed"
+    assert not (await house.context(event_id)).response_of(house["Kim"].id).going_out  # type: ignore[union-attr]
 
 
 # Re-run and call off ----------------------------------------------------------------------------

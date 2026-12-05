@@ -335,6 +335,8 @@
   <h3>{{ "Places to eat out" if v.going_out else "Proposals" }}</h3>
   {#- The coordinator's context line after a shuffle (FR-61): plain words, a name and no more. -#}
   {% if v.info.shuffle_note %}<p class="small muted shuffle-note">{{ v.info.shuffle_note }}</p>{% endif %}
+  {#- Why the household eats at home after more answered Go out (#57). -#}
+  {% if v.info.going_out_note %}<p class="small going-out-note">{{ v.info.going_out_note }}</p>{% endif %}
   {% if v.can.break_tie %}<p class="small">Tied for the most votes. As {{ "coordinator" if principal.member.id == e.coordinator_id else "an admin" }}, you can choose one of the tied proposals.</p>{% endif %}
   <ol class="proposals">
     {% for p in v.proposals %}

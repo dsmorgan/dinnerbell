@@ -7,7 +7,7 @@ the event's write lock (``EventRepository.lock``) never sees rows cached from be
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import date, datetime
 from typing import Any
 
@@ -472,6 +472,21 @@ class ResponseRepository:
         row.away_until = response.away_until if response.status is Status.OUT else None
         row.going_out = response.going_out and response.status is Status.IN  # only an in goes out (#57)
         row.updated_at = now
+        await self._session.flush()
+
+    async def stay_home(self, household_id: int, event_id: int, member_ids: Collection[int]) -> None:
+        """Turn these members' **Go out** back into **In, at home** (#57), once no nomination is
+        left to go to. Their ``updated_at`` stays: they didn't answer again, so the early close's
+        quiet spell doesn't start over."""
+        await self._session.execute(
+            update(ResponseRow)
+            .where(
+                ResponseRow.household_id == household_id,
+                ResponseRow.event_id == event_id,
+                ResponseRow.member_id.in_(member_ids),
+            )
+            .values(going_out=False)
+        )
         await self._session.flush()
 
     async def delete(self, household_id: int, event_id: int, member_id: int) -> None:

@@ -37,7 +37,7 @@ The owner's decisions left these open. Each follows suggestions and added picks.
 - **Going out drops offers' home picks**, audited as `event.pick_dropped`. While a call is going out or tied, a new offer stands on its own. An offer is never dine-in.
 - **Nothing to choose.** A tie with nothing that fits at home goes out. Going out with no place that fits everyone stays in: members who answered Go out get a message, and the call shows why. After a tie, Go out is refused then, and the wait running out stays in.
 - **A settled tie still votes.** The vote gets at least 15 minutes after the tie settles, never past the meal time or 23:59, audited as FR-61's move.
-- **Answers.** A plain In keeps Go out. Taking back the last nomination turns every Go out back to at home, so the next nomination tells them again. A settled tie can't be chosen again.
+- **Answers.** A plain In keeps Go out. When the last live nomination goes, every Go out turns back to at home, with a message, so the next nomination tells them again. A settled tie can't be chosen again.
 - **While tied**, voting, adding, locking, shuffling, setting the way, and Decide now wait for the choice. Only the coordinator gets the tie message; admins see it on the call's page.
 - **During a going-out vote**, members add only dine-in places, and shuffle is off.
 - **The decision is fixed.** Assign roles and Change the place refuse a decision to go out; re-run the call to choose again. The meal time and the hand-off still change. After Mark done, an admin corrects the place only to a home way.

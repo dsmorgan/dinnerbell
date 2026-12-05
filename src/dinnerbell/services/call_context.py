@@ -775,6 +775,31 @@ def messages_for_state(ctx: CallContext) -> list[note.Notification]:
     return messages
 
 
+async def stay_home_unless_nominated(
+    db: AsyncSession, event: Event, actor: Member | None, now: datetime, *, why: str, answers_open: bool = True
+) -> CallContext:
+    """Once a call has no live nomination left (#57), every **Go out** answer turns back into
+    **In, at home**, without touching when they answered, so the early close's quiet spell
+    doesn't start over. The last nomination was taken back (``why`` "withdrawn"), its
+    nominator answered Out or Maybe ("answer"), or none was live when answers closed
+    ("closed", with ``answers_open`` False). Each member it turns gets one message
+    (``GoingOutAtHome``). Audited as ``event.going_out_reset`` and logged as
+    ``going_out_reset``. Returns the call as it is now. The caller holds the lock."""
+    ctx = await load(db, event)
+    going = [r.member_id for r in ctx.responses if r.is_in and r.going_out]
+    if not going or ctx.live_nominations:
+        return ctx
+    await ResponseRepository(db).stay_home(event.household_id, event.id, going)
+    payload = {"members": going, "why": why}
+    await audit(db, event.household_id, actor, "event.going_out_reset", f"event:{event.id}", payload, now)
+    activity.action(db, "going_out_reset", event, actor, members=len(going), why=why)
+    ctx = await load(db, event)
+    info = event_info(ctx)
+    told = [note.GoingOutAtHome(info, ctx.person(m), now, open=answers_open) for m in going]
+    await publish(db, ctx, *told, now=now)
+    return ctx
+
+
 async def release_coordinator(
     db: AsyncSession, event: Event, actor: Member | None, *, why: str, now: datetime, update: bool = True
 ) -> Event:
@@ -818,6 +843,8 @@ class StepInputs:
     active_member_ids: list[int] = field(default_factory=list)
     coverage: Coverage | None = None
     guest_ids: list[int] = field(default_factory=list)
+    nominated: bool = False
+    """The call has a live nomination (#57), so everyone in answering Go out covers it."""
 
 
 async def step_inputs(db: AsyncSession, event: Event) -> StepInputs:
@@ -831,7 +858,9 @@ async def step_inputs(db: AsyncSession, event: Event) -> StepInputs:
     active = [m.id for m in members.values() if m.is_member]  # nobody waits for a guest (#38)
     invited = await InvitationRepository(db).for_event(event.household_id, event.id)
     guests = [g for g in invited if g in members and members[g].active]
-    return StepInputs(cutoff, responses, active, coverage(responses, members), guests)
+    nominations = await NominationRepository(db).for_event(event.household_id, event.id)
+    nominated = bool(live_nominations(nominations, responses))
+    return StepInputs(cutoff, responses, active, coverage(responses, members), guests, nominated)
 
 
 async def closes_early_with(
@@ -861,7 +890,10 @@ async def closes_early_with(
     after = [r for r in i.responses if r.member_id not in gone]
     if changed is not None:
         after.append(replace(changed, updated_at=now, responded_at=changed.responded_at or now))
-    return early_close_at(event, after, i.active_member_ids, coverage(after, members), i.guest_ids) is not None
+    nominations = await NominationRepository(db).for_event(event.household_id, event.id)
+    nominated = bool(live_nominations(nominations, after))
+    at = early_close_at(event, after, i.active_member_ids, coverage(after, members), i.guest_ids, nominated=nominated)
+    return at is not None
 
 
 async def own_change_closes_early(db: AsyncSession, before: Member, after: Member, now: datetime) -> bool:
@@ -921,6 +953,7 @@ async def due(db: AsyncSession, event: Event, now: datetime) -> Step | None:
         active_member_ids=i.active_member_ids,
         coverage=i.coverage,
         guest_ids=i.guest_ids,
+        nominated=i.nominated,
     )
 
 
@@ -934,4 +967,5 @@ async def owed(db: AsyncSession, event: Event) -> datetime | None:
         active_member_ids=i.active_member_ids,
         coverage=i.coverage,
         guest_ids=i.guest_ids,
+        nominated=i.nominated,
     )

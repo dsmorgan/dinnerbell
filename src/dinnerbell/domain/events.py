@@ -1757,6 +1757,8 @@ def closes_early(
     active_member_ids: Iterable[int],
     coverage: Coverage,
     guest_ids: Iterable[int] = (),
+    *,
+    nominated: bool = False,
 ) -> bool:
     """FR-56: whether a collecting call's responses close before the deadline.
 
@@ -1771,8 +1773,11 @@ def closes_early(
     ``active_member_ids`` are the household's members and admins, whom the call waits for;
     ``guest_ids`` are the guests invited to it (#38). Nobody waits for a guest, but a guest's
     answer counts like anyone's toward who's in, the head count, and the quiet spell.
+
+    ``nominated`` is whether the call has a live nomination (#57): only then does everyone who's
+    in answering Go out cover the call without a role.
     """
-    at = early_close_at(event, responses, active_member_ids, coverage, guest_ids)
+    at = early_close_at(event, responses, active_member_ids, coverage, guest_ids, nominated=nominated)
     return at is not None and now >= at
 
 
@@ -1782,6 +1787,8 @@ def early_close_at(
     active_member_ids: Iterable[int],
     coverage: Coverage,
     guest_ids: Iterable[int] = (),
+    *,
+    nominated: bool = False,
 ) -> datetime | None:
     """When ``closes_early`` turns true for these responses, or None if it doesn't: at the last
     change when nobody is in, after ``EARLY_CLOSE_QUIET`` when anyone is."""
@@ -1798,8 +1805,9 @@ def early_close_at(
     last_change = max(r.updated_at for r in this_run if r.updated_at is not None)
     if not any(r.is_in for r in this_run):
         return last_change
-    # Everyone who's in answered Go out (#57): going out needs nobody to cook, pick up, or order.
-    everyone_out = all(r.going_out for r in this_run if r.is_in)
+    # Everyone who's in answered Go out (#57): going out needs nobody to cook, pick up, or order,
+    # as long as there's somewhere to go. A Go out left with no live nomination covers nothing.
+    everyone_out = nominated and all(r.going_out for r in this_run if r.is_in)
     covered = (
         head_count(this_run) < MIN_HEAD_COUNT
         or everyone_out
@@ -1816,6 +1824,7 @@ def _step_times(
     active_member_ids: Iterable[int],
     coverage: Coverage | None,
     guest_ids: Iterable[int],
+    nominated: bool,
 ) -> list[tuple[datetime, Step]]:
     """Every step ``event`` can owe, with the time it falls due, in priority order:
     ``due_step`` takes the first one due, and ``owed_since`` the earliest time."""
@@ -1835,7 +1844,9 @@ def _step_times(
         times += [(event.respond_deadline, Step.EXPIRE), (event.opens_at, Step.OPEN)]
     if event.state is EventState.COLLECTING:
         times.append((event.respond_deadline, Step.CLOSE_RESPONSES))
-        early = early_close_at(event, responses, active_member_ids, coverage or Coverage(), guest_ids)
+        early = early_close_at(
+            event, responses, active_member_ids, coverage or Coverage(), guest_ids, nominated=nominated
+        )
         if early is not None:
             times.append((early, Step.CLOSE_RESPONSES))
         if event.reminder_sent_at is None:
@@ -1865,6 +1876,7 @@ def due_step(
     active_member_ids: Iterable[int] = (),
     coverage: Coverage | None = None,
     guest_ids: Iterable[int] = (),
+    nominated: bool = False,
 ) -> Step | None:
     """The next thing the scheduler owes ``event`` at ``now``, if anything.
 
@@ -1882,6 +1894,7 @@ def due_step(
         active_member_ids=active_member_ids,
         coverage=coverage,
         guest_ids=guest_ids,
+        nominated=nominated,
     )
     return next((step for at, step in times if now >= at), None)
 
@@ -1898,6 +1911,7 @@ def owed_since(
     active_member_ids: Iterable[int] = (),
     coverage: Coverage | None = None,
     guest_ids: Iterable[int] = (),
+    nominated: bool = False,
 ) -> datetime | None:
     """When ``event``, as stored, started owing the scheduler a step: the earliest moment at
     which ``due_step``, given the same arguments, returns one. None if it never will, such as
@@ -1909,6 +1923,7 @@ def owed_since(
         active_member_ids=active_member_ids,
         coverage=coverage,
         guest_ids=guest_ids,
+        nominated=nominated,
     )
     return min((at for at, _ in times), default=None)
 
