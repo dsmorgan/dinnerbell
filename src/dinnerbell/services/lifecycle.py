@@ -25,6 +25,7 @@ from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.events import AssignmentRepository, EventRepository, ProposalRepository, ResponseRepository
 from dinnerbell.db.meals import MealLogRepository, household_settings
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
+from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.catalog import DEFAULT_MEALS, CatalogItem, ItemKind, Mode
 from dinnerbell.domain.events import (
@@ -39,6 +40,7 @@ from dinnerbell.domain.events import (
     Event,
     EventRuleViolation,
     EventState,
+    GoingOut,
     NamedRoles,
     Proposal,
     ProposalSource,
@@ -60,6 +62,7 @@ from dinnerbell.domain.events import (
     default_roles,
     drops_coordinating,
     head_count,
+    lead_role,
     meal_time,
     needs_reminder,
     pick_coordinator,
@@ -72,6 +75,7 @@ from dinnerbell.domain.events import (
     voting_closes,
     way_unsettled,
 )
+from dinnerbell.domain.going_out import Nomination
 from dinnerbell.domain.household import Household
 from dinnerbell.domain.meals import MemberRef, Slot, TagRef
 from dinnerbell.domain.members import Member
@@ -86,7 +90,7 @@ from dinnerbell.domain.schedule import (
     temperature,
     weights,
 )
-from dinnerbell.services import activity, away, contributions, feedback
+from dinnerbell.services import activity, away, contributions, feedback, picks
 from dinnerbell.services import call_context as cc
 from dinnerbell.services.call_context import CallContext, load, locked_event, publish
 from dinnerbell.services.common import audit, is_unique_violation
@@ -336,6 +340,10 @@ async def reopen(
         roles_due_at=None,
         tie_how=None,
         tie_by=None,
+        going_out=None,
+        going_out_due_at=None,
+        going_out_by=None,
+        going_out_tied=False,
     )
     fresh = await EventRepository(db).save(fresh, now)
     if not scheduled:  # a scheduled call is posted when the tick opens it
@@ -490,7 +498,12 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
     decision time (``voting_closes``). Maybes that closing early cut short get a counting vote
     if they join late (``resolve_maybes``). A coordinator who was still a maybe is out now
     (#154). Voting picks a member who's in to coordinate when nobody does by then (#179,
-    ``pick_coordinator``)."""
+    ``pick_coordinator``).
+
+    A call with a nomination counts who's in on time, at home against going out (#57,
+    ``going_out.count``). More going out: the picks are places to go out to, decided at once
+    when there's only one. More at home: the call goes on as usual. A tie keeps both sets while
+    the coordinator or an admin chooses (``going_out.settle``)."""
     kept = decision_deadline(event)  # before the response deadline moves
     # Early: everyone answered, or Close now moved the deadline and kept the decision time.
     early = now < event.respond_deadline or event.vote_deadline is not None
@@ -502,6 +515,7 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
     vote_deadline = voting_closes(event, kept, ctx.zone)
     event = replace(event, vote_deadline=None)  # until voting opens, if it does
     group = await group_preferences(db, event.household_id, ctx.veto_people)
+    nominations = ctx.live_nominations  # before maybes turn out: a nominator is in, never a maybe
     attached = await _keep_attached(db, ctx, group, now)
     taken = frozenset(p.item_id for p in attached if p.item_id is not None)
     snapshot = await ranking_snapshot(db, ctx, group, taken=taken)
@@ -514,7 +528,23 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
     if head_count(ctx.responses) < MIN_HEAD_COUNT:  # maybes never count toward the head count
         await abandon(db, event, EndReason.TOO_FEW, now)
         return
-    if not ranked and not attached:
+    outing: GoingOut | None = None
+    places: list[Proposal] = []
+    if nominations:
+        counted = going_out_rules.count((await load(db, event)).responses, ctx.members)  # maybes are out now
+        places = await going_out_places(db, ctx, group, nominations, snapshot)
+        outing = counted.outcome
+        if outing is GoingOut.TIED and not ranked and not attached:
+            outing = GoingOut.OUT  # nothing fits at home, so there's nothing to choose
+        if outing is not GoingOut.HOME and not places:
+            outing = GoingOut.HOME  # no place fits everyone, so the household stays in
+        tally = {"home": counted.home, "out": counted.out, "outcome": outing.value, "places": len(places)}
+        await audit(db, event.household_id, None, "event.going_out_counted", _target(event), tally, now)
+    if outing is GoingOut.OUT:
+        for offered in attached:  # an offer's pick is for eating at home
+            await _drop_pick(db, ctx, offered, now)
+        attached, ranked = [], []
+    elif not ranked and not attached:
         # Would anything have fit without the dietary needs? Then they're why nothing did.
         unmet = bool(snapshot.guest_needs) and bool(rank(replace(snapshot, guest_needs=frozenset())))
         await abandon(db, event, EndReason.NO_COVERAGE, now, needs_unmet=unmet)
@@ -534,24 +564,183 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
             source=ProposalSource.SYSTEM,
             now=now,
         )
+    stored: list[Proposal] = []
+    if outing in (GoingOut.OUT, GoingOut.TIED):
+        first = len(ranked) + len(attached) + 1
+        stored = [await _add_place(db, event, place, rank=n, now=now) for n, place in enumerate(places, start=first)]
     picked = pick_coordinator(event, ctx.responses, ctx.members)  # after the maybes are out (#179)
+    coordinator = event.coordinator_id if picked is None else picked
+    tied = outing is GoingOut.TIED
+    meal = meal_time(ctx.responses, day=event.day, zone=ctx.zone, default=ctx.schedule.meal_time, not_before=now)
+    wait = roles_choice_minutes(ctx.settings)
     voting = replace(
         event,
         state=transition(event.state, EventState.VOTING),
         vote_deadline=vote_deadline,
-        coordinator_id=event.coordinator_id if picked is None else picked,
+        coordinator_id=coordinator,
+        going_out=outing,
+        going_out_tied=tied,
+        going_out_due_at=going_out_rules.choice_due(now, wait_minutes=wait, meal=meal, vote_deadline=vote_deadline)
+        if tied
+        else None,
     )
     voting = await EventRepository(db).save(voting, now)
     ctx = await load(db, voting)
     # Only now: their message offers I'm in (late), which a call that ended can't take (#149).
     info = cc.event_info(ctx)
     await publish(db, ctx, *(note.MaybeResolved(info, ctx.person(r.member_id)) for r in resolved), now=now)
-    await publish(db, ctx, cc.proposals_ready(ctx), now=now)
+    single = outing is GoingOut.OUT and len(stored) == 1
+    if tied:
+        await publish(db, ctx, *going_out_to_choose(ctx), now=now)
+    elif not single:
+        await publish(db, ctx, cc.proposals_ready(ctx), now=now)
     await publish(db, ctx, cc.call_updated(ctx), now=now)
-    payload = {"proposals": [{"item_id": r.item_id, "mode": r.mode.value, "score": r.score} for r in ranked]}
+    payload: dict[str, object] = {
+        "proposals": [{"item_id": r.item_id, "mode": r.mode.value, "score": r.score} for r in ranked]
+    }
+    if outing is not None:
+        payload["going_out"] = outing.value
     await audit(db, event.household_id, None, "event.voting", _target(event), payload, now)
     if picked is not None:
         await _coordinator_picked(db, ctx, picked, now)
+    if single:  # one place in all: decided at once (#57)
+        await decide(db, voting, now, locked=stored[0], only_place=True)
+
+
+def going_out_to_choose(ctx: CallContext) -> list[note.Notification]:
+    """The coordinator's message after a tie on going out (#57). With nobody coordinating, none:
+    any admin can still choose on the call's page, and the wait runs out to going out."""
+    event = ctx.event
+    member = ctx.members.get(event.coordinator_id) if event.coordinator_id is not None else None
+    if member is None or not member.active or event.going_out_due_at is None:
+        return []
+    each_way = going_out_rules.count(ctx.responses, ctx.members).home
+    return [note.GoingOutToChoose(cc.event_info(ctx), ctx.person(member.id), event.going_out_due_at, each_way)]
+
+
+async def going_out_places(
+    db: AsyncSession,
+    ctx: CallContext,
+    group: GroupPreferences,
+    nominations: list[Nomination],
+    snapshot: RankingSnapshot,
+) -> list[Proposal]:
+    """The places a household going out chooses among (#57), as unsaved proposals in dine-in
+    mode: each nominated place that still fits everyone who might eat, as an added pick must
+    (FR-13, FR-29), one per place, then, when anyone asked Dinnerbell to pick, ranked dine-in
+    places drawn as section 7 draws (the same filters), at most ``MAX_PROPOSALS`` in all."""
+    places: list[Proposal] = []
+    seen: set[tuple[str, str]] = set()
+    for nomination in nominations:
+        if nomination.dinnerbell_picks:
+            continue
+        who = ctx.name(nomination.member_id)
+        candidate = Proposal(
+            0,
+            ctx.event.id,
+            Mode.DINE_IN,
+            0,
+            ProposalSource.MEMBER,
+            item_id=nomination.item_id,
+            free_text=nomination.free_text,
+            free_cuisine_id=nomination.free_cuisine_id,
+            reasons=(f"Nominated by {who}.",),
+            proposed_by=nomination.member_id,
+            mode_chosen=True,
+        )
+        checked = await as_catalog_item(db, ctx, candidate)
+        where = picks.place(ctx, checked)
+        if where in seen or misfit(ctx, checked, group) is not None:
+            continue
+        seen.add(where)
+        places.append(candidate)
+    if any(n.dinnerbell_picks for n in nominations):
+        taken = frozenset(item.id for item in ctx.items.values() if (item.kind, item.key) in seen)
+        drawn = rank(replace(snapshot, modes=(Mode.DINE_IN,), taken=taken))
+        places += [
+            Proposal(
+                0,
+                ctx.event.id,
+                Mode.DINE_IN,
+                0,
+                ProposalSource.SYSTEM,
+                item_id=choice.item_id,
+                score=choice.score,
+                reasons=choice.reasons,
+            )
+            for choice in drawn
+        ]
+    return places[:MAX_PROPOSALS]
+
+
+async def _add_place(db: AsyncSession, event: Event, place: Proposal, *, rank: int, now: datetime) -> Proposal:
+    return await ProposalRepository(db).add(
+        household_id=event.household_id,
+        event_id=event.id,
+        item_id=place.item_id,
+        free_text=place.free_text,
+        free_cuisine_id=place.free_cuisine_id,
+        mode=Mode.DINE_IN,
+        rank=rank,
+        score=place.score,
+        reasons=place.reasons,
+        source=place.source,
+        proposed_by=place.proposed_by,
+        mode_chosen=True,
+        now=now,
+    )
+
+
+async def settle_going_out(
+    db: AsyncSession,
+    event: Event,
+    now: datetime,
+    *,
+    out: bool,
+    actor: Member | None = None,
+    capacity: str | None = None,
+) -> None:
+    """End a tie on going out (#57): ``out`` keeps the places and drops the picks for home, and
+    otherwise the other way round. ``actor`` chose, as coordinator or admin (``capacity``), or
+    None when the wait ran out, which goes out. One place in all is decided at once; otherwise
+    the vote opens on what's left, with the decision time it had. The caller holds the lock.
+    Audited as ``event.going_out_chosen`` and logged as ``going_out_chosen``."""
+    ctx = await load(db, event)
+    dropped = [p for p in ctx.proposals if p.mode.home is out]
+    for proposal in dropped:
+        await ProposalRepository(db).delete(event.household_id, proposal.id)
+    kept = [p for p in ctx.proposals if p.mode.home is not out]
+    for position, proposal in enumerate(kept, start=1):
+        await ProposalRepository(db).set_rank(event.household_id, proposal.id, position)
+    settled = replace(
+        event,
+        going_out=GoingOut.OUT if out else GoingOut.HOME,
+        going_out_due_at=None,
+        going_out_by=actor.id if actor is not None else None,
+    )
+    settled = await EventRepository(db).save(settled, now)
+    payload = {"out": out, "by": actor.id if actor is not None else None, "as": capacity, "dropped": len(dropped)}
+    await audit(db, event.household_id, actor, "event.going_out_chosen", _target(event), payload, now)
+    activity.action(db, "going_out_chosen", event, actor, out=out, capacity=capacity, waited_out=actor is None)
+    ctx = await load(db, settled)
+    if out and len(ctx.picks) == 1:
+        await publish(db, ctx, cc.call_updated(ctx), now=now)
+        await decide(db, settled, now, locked=ctx.picks[0], only_place=True)
+        return
+    await publish(db, ctx, cc.proposals_ready(ctx), cc.call_updated(ctx), now=now)
+
+
+async def _settle_due(db: AsyncSession, event: Event, now: datetime) -> None:
+    """``Step.SETTLE_GOING_OUT``: nobody chose after a tie in time, so the household goes out."""
+    await settle_going_out(db, event, now, out=True)
+
+
+async def _drop_pick(db: AsyncSession, ctx: CallContext, proposal: Proposal, now: datetime) -> None:
+    """Drop a pick the call can't decide any more, audited as ``event.pick_dropped``, without
+    saying why."""
+    await ProposalRepository(db).delete(ctx.event.household_id, proposal.id)
+    payload = {"proposal_id": proposal.id, "item_id": proposal.item_id, "mode": proposal.mode.value}
+    await audit(db, ctx.event.household_id, None, "event.pick_dropped", _target(ctx.event), payload, now)
 
 
 async def _coordinator_picked(db: AsyncSession, ctx: CallContext, member_id: int, now: datetime) -> None:
@@ -578,9 +767,7 @@ async def _keep_attached(db: AsyncSession, ctx: CallContext, group: GroupPrefere
     for proposal in ctx.proposals:
         offerer = ctx.response_of(proposal.proposed_by) if proposal.proposed_by is not None else None
         if offerer is None or not offerer.is_in or misfit(ctx, proposal, group) is not None:
-            await ProposalRepository(db).delete(ctx.event.household_id, proposal.id)
-            payload = {"proposal_id": proposal.id, "item_id": proposal.item_id, "mode": proposal.mode.value}
-            await audit(db, ctx.event.household_id, None, "event.pick_dropped", _target(ctx.event), payload, now)
+            await _drop_pick(db, ctx, proposal, now)
         else:
             kept.append(proposal)
     return kept
@@ -667,7 +854,9 @@ def misfit(
             return EventRuleViolation("That isn't in the catalog anymore.", code="not_in_catalog")
         if group.vetoes(rank_item(ctx, item)) or not needs <= item.tag_ids:
             return EventRuleViolation(DOESNT_FIT, code="doesnt_fit")
-        if proposal.mode not in item.modes:
+        # A place named to go out to becomes dine-in when it's chosen (#57, ``catalog_free_text``).
+        named_out = proposal.mode is Mode.DINE_IN and proposal.free_text is not None
+        if proposal.mode not in item.modes and not named_out:
             return EventRuleViolation(
                 f"{item.name} isn't available by {proposal.mode.label.lower()}.", code="unavailable"
             )
@@ -687,7 +876,7 @@ def uncovered(coverage: Coverage, mode: Mode, cooks: frozenset[int]) -> EventRul
     return EventRuleViolation(f"Nobody who's in offered to {mode.verb} for that.", code=NO_COVERAGE)
 
 
-async def _as_catalog_item(db: AsyncSession, ctx: CallContext, proposal: Proposal) -> Proposal:
+async def as_catalog_item(db: AsyncSession, ctx: CallContext, proposal: Proposal) -> Proposal:
     """A free-text proposal as the catalog item of the same name, when one exists, so its tags
     and item vetoes are checked before it can win; otherwise the proposal unchanged."""
     if proposal.item_id is not None:
@@ -699,12 +888,17 @@ async def _as_catalog_item(db: AsyncSession, ctx: CallContext, proposal: Proposa
 
 async def catalog_free_text(db: AsyncSession, ctx: CallContext, proposal: Proposal, now: datetime) -> CatalogItem:
     """FR-13: a free-text proposal becomes a catalog item when it wins. It's for the call's meal
-    and the default meals (#72), since it was proposed for this one."""
+    and the default meals (#72), since it was proposed for this one. A place the household went
+    out to is marked dine-in (#57), a new one and one the catalog had without it alike."""
     household_id = ctx.event.household_id
     kind = ItemKind.HOME if proposal.mode is Mode.COOK else ItemKind.RESTAURANT
     repo = CatalogRepository(db)
     name = proposal.free_text or "Untitled"
     item = await repo.item_by_name(household_id, kind, name)
+    if item is not None and proposal.mode is Mode.DINE_IN and Mode.DINE_IN not in item.modes:
+        item = await repo.update_item(household_id, item.id, _values(item, modes=item.modes | {Mode.DINE_IN}), now)
+        payload = {"mode": Mode.DINE_IN.value, "from_proposal": proposal.id}
+        await audit(db, household_id, None, "catalog.mode_added", f"item:{item.id}", payload, now)
     if item is None:
         tags = frozenset({proposal.free_cuisine_id}) if proposal.free_cuisine_id is not None else frozenset()
         values = ItemValues(
@@ -728,6 +922,23 @@ async def catalog_free_text(db: AsyncSession, ctx: CallContext, proposal: Propos
     if not any(p.item_id == item.id for p in ctx.proposals):
         await ProposalRepository(db).link_item(household_id, proposal.id, item.id)
     return item
+
+
+def _values(item: CatalogItem, *, modes: frozenset[Mode]) -> ItemValues:
+    """``item``'s stored fields, with ``modes`` instead of its own."""
+    return ItemValues(
+        kind=item.kind,
+        name=item.name,
+        modes=modes,
+        meals=item.meals,
+        tag_ids=item.tag_ids,
+        cook_ids=item.cook_ids,
+        url=item.url,
+        order_url=item.order_url,
+        notes=item.notes,
+        default_servings=item.default_servings,
+        active=item.active,
+    )
 
 
 NO_ONE_CHOSEN = "Pick who will {verb}."
@@ -774,8 +985,11 @@ async def decide(
     actor: Member | None = None,
     tie_chosen: bool = False,
     named: NamedRoles | None = None,
+    only_place: bool = False,
 ) -> None:
     """FR-15 and FR-16: decide the call, by ``locked`` or by the vote, and assign roles.
+    ``only_place`` says ``locked`` is the one place a household going out had (#57), decided at
+    once, with nobody locking it.
     ``tie_chosen`` says ``locked`` is the coordinator's choice among tied picks (#87), not a lock.
     Abandons the call when no proposal can be covered (spec 5.4).
 
@@ -799,7 +1013,7 @@ async def decide(
         return
     group = await group_preferences(db, event.household_id, ctx.veto_people)
     # Check free text as the catalog item it will become, if one by that name exists by now.
-    checked = {p.id: await _as_catalog_item(db, ctx, p) for p in ctx.proposals}
+    checked = {p.id: await as_catalog_item(db, ctx, p) for p in ctx.proposals}
     tie: TieHow | None = None
     tie_by: int | None = None
     if locked is not None:
@@ -833,7 +1047,7 @@ async def decide(
     unasked: frozenset[int] = frozenset()
     locked_mode = winner.mode
     offered: dict[AssignmentRole, tuple[int, ...]] = {}
-    if named is not None and locked is not None:
+    if named is not None and locked is not None and winner.mode.home:  # going out has no roles (#57)
         mode, named_holders = named_roles(ctx, item, winner.mode, named)
         if mode is not winner.mode:
             await ProposalRepository(db).set_mode(event.household_id, winner.id, mode)
@@ -875,8 +1089,8 @@ async def decide(
         db, decided, assigned_ids=[a.id for a in assigned], now=now, asking=asking, unasked=unasked, by=assigner
     )
     payload = {
-        "how": "tie_break" if tie_chosen else "locked" if locked else "vote",
-        "roles_named": named is not None and locked is not None,
+        "how": "only_place" if only_place else "tie_break" if tie_chosen else "locked" if locked else "vote",
+        "roles_named": named is not None and locked is not None and winner.mode.home,
         "proposal_id": winner.id,
         "item_id": item.id,
         "mode": winner.mode.value,
@@ -886,7 +1100,7 @@ async def decide(
         "roles_pending": asking,
     }
     await audit(db, event.household_id, actor if locked else None, "event.decided", _target(event), payload, now)
-    if named is not None and locked is not None and actor is not None:  # as Assign roles writes them
+    if named is not None and locked is not None and actor is not None and winner.mode.home:  # as Assign roles does
         await _roles_chosen(db, decided, actor, item, roles, locked_mode, offered, now=now)
 
 
@@ -911,14 +1125,14 @@ async def _roles_chosen(
     """The audit row and log line ``coordinator.choose_roles`` writes, for roles chosen with a
     lock (#252): ``event.roles_assigned`` and ``assign_roles``, with the way it switched from."""
     mode = event.decided_mode or was
-    lead_role = LEAD_ROLE[mode]
-    lead = roles.get(lead_role)
+    role_led = LEAD_ROLE[mode]
+    lead = roles.get(role_led)
     payload: dict[str, object] = {
-        "role": lead_role.value,
+        "role": role_led.value,
         "member_id": lead,
         "mode": mode.value,
         "switched_from": was.value if mode is not was else None,
-        "volunteered": lead in offered.get(lead_role, ()),
+        "volunteered": lead in offered.get(role_led, ()),
         "assignments": {role.value: who for role, who in roles.items() if role in WORK_ROLES},
         "dropped": [],
     }
@@ -930,12 +1144,12 @@ async def _roles_chosen(
         "assign_roles",
         event,
         actor,
-        role=lead_role.value,
+        role=role_led.value,
         to_member_id=lead,
         to_member=lead_member.display_name if lead_member is not None else None,
         pickup_member_id=roles.get(AssignmentRole.PICKUP),
         switched=mode is not was,
-        volunteered=lead in offered.get(lead_role, ()),
+        volunteered=lead in offered.get(role_led, ()),
         item=item,
         item_id=item.id,
         mode=mode,
@@ -995,7 +1209,7 @@ async def assign_due_roles(db: AsyncSession, event: Event, now: datetime) -> Non
     if decision is not None:
         messages += [cc.assignment_made(ctx, who, assignment_id, decision) for who, assignment_id in first.items()]
     await publish(db, ctx, *messages, now=now)
-    lead = LEAD_ROLE[mode] if mode is not None else None
+    lead = lead_role(mode)
     payload = {
         "role": lead.value if lead is not None else None,
         "member_id": roles.get(lead) if lead is not None else None,
@@ -1075,6 +1289,7 @@ HANDLERS: dict[Step, Handler] = {
     Step.CLOSE_RESPONSES: _close,
     Step.CLOSE_VOTING: _decide_by_vote,
     Step.ASSIGN_ROLES: assign_due_roles,
+    Step.SETTLE_GOING_OUT: _settle_due,
     Step.MARK_DONE: _mark_done,
 }
 

@@ -82,6 +82,7 @@ from dinnerbell.domain.events import (
     check_expected_window,
     check_handoff,
     check_in_to_add,
+    check_pick_mode,
     check_proposal_room,
     check_run,
     check_skip_day,
@@ -100,6 +101,8 @@ from dinnerbell.domain.events import (
     with_status,
     with_usual_offers,
 )
+from dinnerbell.domain.going_out import check_can_go_out
+from dinnerbell.domain.going_out import live as live_nominations
 from dinnerbell.domain.guests import GuestAction, answer_action, can_answer_for
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
@@ -228,22 +231,35 @@ async def post_now(db: AsyncSession, actor: Member, event_id: int, *, run: int |
 
 
 async def respond(
-    db: AsyncSession, actor: Member, event_id: int, status: Status, *, run: int | None = None, now: datetime
+    db: AsyncSession,
+    actor: Member,
+    event_id: int,
+    status: Status,
+    *,
+    going_out: bool = False,
+    run: int | None = None,
+    now: datetime,
 ) -> None:
     """``run``, when given, is the run the actor saw (``check_run``), as on a Slack card. In turns
-    on the actor's usual offers, once per call (#180, ``with_usual_offers``)."""
+    on the actor's usual offers, once per call (#180, ``with_usual_offers``).
+
+    ``going_out`` answers **Go out** (#57): in, and for going out, once the call has a nomination
+    (``going_out.check_can_go_out``). In without it is **In, at home**."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, answer_action(status))
         check_run(event, run)
         check_can_respond(event, actor, invited=await _invited(db, event, actor))
         ctx = await load(db, event)
+        if going_out:
+            check_can_go_out(event, actor, live_nominations(ctx.nominations, ctx.responses))
         new = with_usual_offers(with_status(ctx.response_of(actor.id), actor.id, status, now), actor)
+        new = replace(new, going_out=going_out and status is Status.IN)
         await ResponseRepository(db).save(actor.household_id, event.id, new, now)
         if drops_coordinating(event, new):  # whoever coordinates is in (#154)
             await cc.release_coordinator(db, event, actor, why="out", now=now)  # updates the messages
         else:
             await _roster_changed(db, event, now)
-        activity.action(db, "answer", event, actor, answer=status.value)
+        activity.action(db, "answer", event, actor, answer=status.value, going_out=going_out)
 
 
 async def offer_role(
@@ -650,6 +666,7 @@ async def add_proposal(
         await guest_rules.gate(db, event, actor, GuestAction.PROPOSE)
         check_run(event, run)
         check_can_propose(event, actor)
+        check_pick_mode(event, mode)
         ctx = await load(db, event)
         named = ctx.items.get(item_id) if item_id is not None else free_text
         activity.about(item=named, item_id=item_id, mode=mode)

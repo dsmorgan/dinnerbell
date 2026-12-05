@@ -14,12 +14,25 @@ from dinnerbell.domain.away import Away
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.catalog import Status as ItemStatus
 from dinnerbell.domain.events import AssignmentRole, RoleOffer, Status, Window
+from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL
 
 ANSWER_ORDER = (Status.IN, Status.MAYBE, Status.OUT)
 """In, Maybe, Out: the one order answers are shown in, everywhere."""
 GUEST_ANSWER_ORDER = (Status.IN, Status.OUT)
 """A guest is in or out (#38)."""
 ANSWER_LABELS = {Status.IN: "In", Status.MAYBE: "Maybe", Status.OUT: "Out"}
+IN_AT_HOME = "In, at home"
+GO_OUT = "Go out"
+"""Once a call has a nomination, In splits into these two (#57)."""
+STAY_IN = "Stay in"
+NOMINATE = "Nominate a place to go out"
+DINNERBELL_PICKS = DINNERBELL_PICKS_LABEL
+GOING_OUT_HINT = "Rather go out? Nominate a place, or let Dinnerbell pick one."
+GOING_OUT_COUNT = (
+    "When answers close, members who are in count: In, at home against Go out. More go out, and the whole "
+    "household goes out. A tie goes to the coordinator."
+)
+EATING_OUT = "The household is going out to eat."
 
 OFFER_LABELS = {RoleOffer.COOK: "I can cook", RoleOffer.PICKUP: "I can pick up", RoleOffer.ORDER: "I'll order"}
 """Your own role offers, on your answer buttons."""
@@ -80,13 +93,21 @@ EITHER_WAY_VALUE = "either"
 ``delivery``."""
 
 
+ROLES_TO_CHOOSE = {
+    Mode.COOK: "who cooks",
+    Mode.PICKUP: "who orders and who picks it up",
+    Mode.DELIVERY: "who orders",
+    Mode.DINE_IN: "nothing: going out has no roles",
+}
+
+
 def roles_to_choose(mode: Mode, *, way_open: bool) -> str:
     """What the coordinator chooses at the decision (#178), to follow "choose": "who cooks", "who
     orders and who picks it up", or, with the way still open, "pickup or delivery, who orders,
     and who picks it up"."""
     if way_open:
         return "pickup or delivery, who orders, and who picks it up"
-    return {Mode.COOK: "who cooks", Mode.PICKUP: "who orders and who picks it up", Mode.DELIVERY: "who orders"}[mode]
+    return ROLES_TO_CHOOSE[mode]
 
 
 def roles_fallback(mode: Mode, *, way_open: bool) -> str:

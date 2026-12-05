@@ -32,6 +32,7 @@ CODE_TABLES = {"sign_in_code"}
 PUSH_TABLES = {"push_subscription", "push_queue"}
 WEATHER_TABLES = {"local_weather"}
 MEMORY_TABLES = {"assistant_memory_fact"}
+GOING_OUT_TABLES = {"nomination"}
 
 
 def test_migrates_an_empty_database(settings: Settings) -> None:
@@ -41,7 +42,7 @@ def test_migrates_an_empty_database(settings: Settings) -> None:
     try:
         inspector = inspect(engine)
         everything = M0_TABLES | M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | M6_TABLES | M6_DRAFT_TABLES | M7_TABLES
-        everything |= SHUFFLE_TABLES | CODE_TABLES | PUSH_TABLES | WEATHER_TABLES | MEMORY_TABLES
+        everything |= SHUFFLE_TABLES | CODE_TABLES | PUSH_TABLES | WEATHER_TABLES | MEMORY_TABLES | GOING_OUT_TABLES
         assert set(inspector.get_table_names()) == everything | {"alembic_version"}
         for table in everything - {"household"}:
             assert "household_id" in {c["name"] for c in inspector.get_columns(table)}, table
@@ -469,7 +470,7 @@ def _snapshot(settings: Settings) -> dict[str, object]:
                     "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL "
                     "AND tbl_name NOT IN ('contribution', 'badge_award', 'slack_badge_file', 'slack_badge_composite', "
                     "'stance_edit', 'assistant_usage', 'assistant_conversation', 'assistant_draft', 'shown_place', "
-                    "'push_subscription', 'push_queue', 'assistant_memory_fact') "
+                    "'push_subscription', 'push_queue', 'assistant_memory_fact', 'nomination') "
                     "ORDER BY name"
                 )
             ).all()
@@ -481,6 +482,12 @@ def _snapshot(settings: Settings) -> dict[str, object]:
     lines = (line.strip().rstrip(",") for line in table.splitlines())
     constraints = sorted(line for line in lines if "CONSTRAINT" in line and "PRIMARY KEY" not in line)
     return {"rows": rows, "indexes": indexes, "constraints": constraints}
+
+
+def _table_lines(sql: str) -> list[str]:
+    """A table's columns and constraints, in any order: a later rebuild, such as 0049's, can put
+    them back in another order without changing the table."""
+    return sorted(line.strip().rstrip(",") for line in sql.splitlines())
 
 
 def _event_sql(settings: Settings) -> str:
@@ -1061,10 +1068,10 @@ def _calls_before_late_join(settings: Settings) -> object:
     #180, #196), 0015 adds to ``event`` (#87), and 0026 adds to ``proposal`` (#178), for comparing with
     rows read before ``dinnerbell migrate`` took the database to the head."""
     rows: dict[str, list[tuple[object, ...]]] = _snapshot(settings)["rows"]  # type: ignore[assignment]
-    added = len(LATE_COLUMNS) + len(USUAL_OFFERS_COLUMNS) + len(AWAY_COLUMNS)
+    added = len(LATE_COLUMNS) + len(USUAL_OFFERS_COLUMNS) + len(AWAY_COLUMNS) + len(GOING_OUT_RESPONSE_COLUMNS)
     return rows | {
         "response": [tuple(r)[:-added] for r in rows["response"]],
-        "event": [tuple(r)[: -len(COORDINATOR_COLUMNS)] for r in rows["event"]],
+        "event": [tuple(r)[: -len(EVENT_ADDED)] for r in rows["event"]],
         "proposal": [tuple(r)[:-1] for r in rows["proposal"]],
     }
 
@@ -1257,6 +1264,7 @@ LATE_COLUMNS = ("late", "vote_counts")
 USUAL_OFFERS_COLUMNS = ("usual_offers_done",)
 """What 0025 adds to ``response``, after ``LATE_COLUMNS`` (#180)."""
 AWAY_COLUMNS = ("away_until",)
+GOING_OUT_RESPONSE_COLUMNS = ("going_out",)
 """What 0027 adds to ``response``, after ``USUAL_OFFERS_COLUMNS`` (#196)."""
 
 
@@ -1288,7 +1296,7 @@ def test_0014_marks_every_answer_on_time_and_downgrade_drops_the_columns(
 
     assert cli.main(["migrate"]) == 0
     after, _ = _response_table(settings)
-    assert after == [*columns, *LATE_COLUMNS, *USUAL_OFFERS_COLUMNS, *AWAY_COLUMNS]
+    assert after == [*columns, *LATE_COLUMNS, *USUAL_OFFERS_COLUMNS, *AWAY_COLUMNS, *GOING_OUT_RESPONSE_COLUMNS]
     assert _calls_before_late_join(settings) == before["rows"] and _catalog(settings) == catalog
     engine = create_sync_engine(settings.sync_database_url)
     try:
@@ -1301,11 +1309,18 @@ def test_0014_marks_every_answer_on_time_and_downgrade_drops_the_columns(
         engine.dispose()
 
     _downgrade_to(settings, BREAKFAST)
-    assert _response_table(settings) == (columns, table)
+    after_columns, after_table = _response_table(settings)
+    assert after_columns == columns and _table_lines(after_table) == _table_lines(table)
     assert _snapshot(settings) == before and _catalog(settings) == catalog
 
     assert cli.main(["migrate"]) == 0
-    assert _response_table(settings)[0] == [*columns, *LATE_COLUMNS, *USUAL_OFFERS_COLUMNS, *AWAY_COLUMNS]
+    assert _response_table(settings)[0] == [
+        *columns,
+        *LATE_COLUMNS,
+        *USUAL_OFFERS_COLUMNS,
+        *AWAY_COLUMNS,
+        *GOING_OUT_RESPONSE_COLUMNS,
+    ]
     assert _calls_before_late_join(settings) == before["rows"]
     engine = create_sync_engine(settings.sync_database_url)
     try:
@@ -1318,6 +1333,10 @@ def test_0014_marks_every_answer_on_time_and_downgrade_drops_the_columns(
 # 0015: coordinator powers (#87) ------------------------------------------------------------------
 
 COORDINATOR_COLUMNS = ("shuffles", "shuffle_note", "roles_due_at", "tie_how", "tie_by")
+GOING_OUT_EVENT_COLUMNS = ("going_out", "going_out_due_at", "going_out_by", "going_out_tied")
+EVENT_ADDED = (*COORDINATOR_COLUMNS, *GOING_OUT_EVENT_COLUMNS)
+"""What 0015 (#87) and 0049 (#57) add to the end of ``event``, as the head has it."""
+EVENT_ADDED_EMPTY = (0, None, None, None, None, None, None, None, 0)
 LATE_JOIN = "0014_late_join"
 
 
@@ -1343,11 +1362,11 @@ def test_0015_adds_the_coordinator_columns_and_downgrade_drops_them(settings: Se
     assert before["rows"]["event"]  # type: ignore[index]
 
     assert cli.main(["migrate"]) == 0
-    assert _event_columns(settings) == [*columns, *COORDINATOR_COLUMNS]
+    assert _event_columns(settings) == [*columns, *EVENT_ADDED]
     after = _snapshot(settings)
-    assert [tuple(r)[: -len(COORDINATOR_COLUMNS)] for r in after["rows"]["event"]] == before["rows"]["event"]  # type: ignore[index]
-    assert {tuple(r)[-len(COORDINATOR_COLUMNS) :] for r in after["rows"]["event"]} == {(0, None, None, None, None)}  # type: ignore[index]
-    assert after["indexes"] == before["indexes"] and after["constraints"] == before["constraints"]
+    assert [tuple(r)[: -len(EVENT_ADDED)] for r in after["rows"]["event"]] == before["rows"]["event"]  # type: ignore[index]
+    assert {tuple(r)[-len(EVENT_ADDED) :] for r in after["rows"]["event"]} == {EVENT_ADDED_EMPTY}  # type: ignore[index]
+    assert after["indexes"] == before["indexes"]
     engine = create_sync_engine(settings.sync_database_url)
     try:
         with engine.begin() as c:  # a call in flight can use them
@@ -1358,13 +1377,13 @@ def test_0015_adds_the_coordinator_columns_and_downgrade_drops_them(settings: Se
         engine.dispose()
 
     _downgrade_to(settings, LATE_JOIN)
-    assert _event_columns(settings) == columns and _event_sql(settings) == table
+    assert _event_columns(settings) == columns and _table_lines(_event_sql(settings)) == _table_lines(table)
     assert _snapshot(settings) == before
 
     assert cli.main(["migrate"]) == 0
-    assert _event_columns(settings) == [*columns, *COORDINATOR_COLUMNS]
-    assert {tuple(r)[-len(COORDINATOR_COLUMNS) :] for r in _snapshot(settings)["rows"]["event"]} == {  # type: ignore[index]
-        (0, None, None, None, None)
+    assert _event_columns(settings) == [*columns, *EVENT_ADDED]
+    assert {tuple(r)[-len(EVENT_ADDED) :] for r in _snapshot(settings)["rows"]["event"]} == {  # type: ignore[index]
+        EVENT_ADDED_EMPTY
     }
 
 
@@ -1429,6 +1448,7 @@ def _rows_outside_m4(settings: Settings) -> dict[str, list[object]]:
                     *PUSH_TABLES,
                     *WEATHER_TABLES,
                     *MEMORY_TABLES,
+                    *GOING_OUT_TABLES,
                     "alembic_version",
                 }
             }
@@ -1454,10 +1474,11 @@ def test_0016_adds_contributions_and_badges_without_touching_a_row_and_downgrade
     assert cli.main(["migrate"]) == 0
     assert {"contribution", "badge_award"} <= _tables(settings)
     after = _rows_outside_m4(settings)
-    ours = {"household", "member", "response", "proposal"}
+    ours = {"household", "member", "response", "proposal", "event"}
     assert {k: v for k, v in after.items() if k not in ours} == {k: v for k, v in before.items() if k not in ours}
     assert [row[:-7] for row in after["member"]] == before["member"]  # 0022, 0023, 0027, 0030, 0041, 0042 add seven
-    assert [row[:-2] for row in after["response"]] == before["response"]  # 0025 and 0027 add two, last
+    assert [row[:-3] for row in after["response"]] == before["response"]  # 0025, 0027, and 0049 add three, last
+    assert [row[:-4] for row in after["event"]] == before["event"]  # 0049 adds four, last
     assert [row[:-1] for row in after["proposal"]] == before["proposal"]  # 0026 adds one, last
     (household,) = after["household"]
     assert json.loads(household[3]) == {"contributions_backfilled": "x", "keep": 1, "feedback_cap": 0}  # type: ignore[index]  # 0021
@@ -3182,3 +3203,54 @@ def test_0045_refuses_to_run_with_foreign_keys_on(settings: Settings) -> None:
             assert c.execute(text("SELECT count(*) FROM vote")).scalar() == 1
     finally:
         engine.dispose()
+
+
+GOING_OUT_REVISION = "0049_going_out"
+BEFORE_GOING_OUT = "0048_memory_fact_by_member"
+
+
+def _count(settings: Settings, sql: str) -> int:
+    engine = create_engine(settings.sync_database_url)
+    try:
+        with engine.connect() as c:
+            return int(c.execute(text(sql)).scalar() or 0)
+    finally:
+        engine.dispose()
+
+
+def test_0049_keeps_every_call_takes_dine_in_and_downgrade_refuses_while_any_is(settings: Settings) -> None:
+    """Up rebuilds ``event``, ``proposal``, and ``feedback`` to take ``dine_in`` without losing a
+    row or an ID's high-water mark, gives every answer ``going_out`` false, and adds an empty
+    ``nomination`` table. Down refuses while a dine-in call exists, and changes nothing; without
+    one it drops what up added."""
+    from alembic.util.exc import CommandError
+
+    _upgrade_to(settings, BEFORE_GOING_OUT)
+    _populate_calls(settings)
+    _execute(settings, "DELETE FROM proposal WHERE id = 1")  # a shuffle's: the mark stays at 1
+    before = _rows_outside_m4(settings)
+    marks = _sequences(settings)
+
+    _upgrade_to(settings, GOING_OUT_REVISION)
+    after = _rows_outside_m4(settings)
+    assert _count(settings, "SELECT count(*) FROM nomination") == 0
+    assert len(after["event"]) == len(before["event"]) and len(after["proposal"]) == len(before["proposal"])
+    assert {k: v for k, v in _sequences(settings).items() if k in marks} == marks
+    assert _count(settings, "SELECT count(*) FROM response WHERE going_out") == 0
+    assert _count(settings, "SELECT count(*) FROM event WHERE going_out IS NOT NULL OR going_out_tied") == 0
+    _execute(
+        settings,
+        "UPDATE event SET decided_mode = 'dine_in' WHERE id = 1",
+        "INSERT INTO nomination (household_id, event_id, member_id, item_id, dinnerbell_picks, created_at) "
+        "VALUES (1, 2, 1, 1, 0, :t)",
+    )
+    with pytest.raises((RuntimeError, CommandError), match="dine-in"):
+        _downgrade_to(settings, BEFORE_GOING_OUT)
+    assert _count(settings, "SELECT count(*) FROM nomination") == 1
+
+    _execute(settings, "UPDATE event SET decided_mode = 'pickup' WHERE id = 1")
+    _downgrade_to(settings, BEFORE_GOING_OUT)
+    down = _rows_outside_m4(settings)
+    assert _count(settings, "SELECT count(*) FROM sqlite_master WHERE name = 'nomination'") == 0
+    assert len(down["event"]) == len(before["event"]) and len(down["response"]) == len(before["response"])
+    assert _sequences(settings) == marks

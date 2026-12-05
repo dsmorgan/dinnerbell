@@ -42,7 +42,7 @@ def test_validate_reports_errors(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert cli.main(["catalog", "validate", str(path)]) == 1
     out = capsys.readouterr().out
     assert "1 problem. Nothing would be imported." in out
-    assert '  restaurants[0].modes[0]: "boat" is not one of pickup, delivery' in out
+    assert '  restaurants[0].modes[0]: "boat" is not one of pickup, delivery, dine_in' in out
 
 
 def test_validate_unreadable(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

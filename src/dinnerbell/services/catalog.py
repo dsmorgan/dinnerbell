@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dinnerbell.db.catalog import CatalogRepository, ItemValues
 from dinnerbell.db.engine import read_snapshot
-from dinnerbell.db.events import ProposalRepository, ResponseRepository
+from dinnerbell.db.events import NominationRepository, ProposalRepository, ResponseRepository
 from dinnerbell.db.meals import MealLogRepository
 from dinnerbell.db.preferences import PreferenceRepository
 from dinnerbell.db.repositories import MemberRepository
@@ -298,6 +298,7 @@ async def merge_tags(db: AsyncSession, actor: Member, source_id: int, target_id:
     await MemberRepository(db).repoint_dietary_need(household, source.id, target.id)
     await ResponseRepository(db).repoint_guest_need(household, source.id, target.id)
     await ProposalRepository(db).repoint_cuisine(household, source.id, target.id)
+    await NominationRepository(db).repoint_cuisine(household, source.id, target.id)
     await CatalogRepository(db).delete_tag(household, source.id)
     payload = {
         "source": {"id": source.id, "kind": source.kind.value, "name": source.name},

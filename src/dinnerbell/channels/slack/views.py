@@ -362,7 +362,7 @@ def proposal_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     it does it (#74), so the modal says so; items that are picks already are marked (#77). For
     someone who isn't in, it asks first whether they'll join late (#76): adding it does that,
     and the modal names the run it asked about (``origin.run``)."""
-    modes = [option(m.label, m.value) for m in Mode]
+    modes = [option(m.label, m.value) for m in MODE_ORDER]  # dine-in comes with going out (#57)
     late = origin.run is not None
     join_late = f"*{JOIN_LATE_PROMPT}* {JOIN_LATE_TO_ADD} {labels.LATE_VOTE_NOTE[v.late_vote_counts]}"
     blocks: list[Block] = [
@@ -888,7 +888,7 @@ def parse_feedback(values: Any) -> FeedbackInput:
 # Offers and logging a meal (FR-4, spec 5.6) ---------------------------------------------------------
 
 SLOT_OPTIONS = {slot: option(slot.value.capitalize(), slot.value) for slot in Slot}
-MODE_OPTIONS = {mode: option(mode.label, mode.value) for mode in Mode}
+MODE_OPTIONS = {mode: option(mode.label, mode.value) for mode in MODE_ORDER}  # offers and logged meals are at home
 
 
 def _select(options: Iterable[dict[str, Any]], initial: dict[str, Any], placeholder: str) -> Block:

@@ -169,6 +169,9 @@ will do to it, before anything is written. It raises to refuse, and anything it 
 with the offer, or rolls back with it."""
 
 
+NO_DINE_IN_OFFER = "An offer cooks, picks up, or orders a meal. To eat out, nominate a place on the call."
+
+
 async def post_offer(
     db: AsyncSession, actor: Member, data: OfferInput, *, now: datetime, expect: OfferCheck | None = None
 ) -> Posted:
@@ -179,6 +182,8 @@ async def post_offer(
         raise EventRuleViolation("Only active members can make an offer.", code="inactive")
     activity.about(item=data.free_text, item_id=data.item_id, mode=data.mode)
     guest_rules.refuse_guest(actor, GuestAction.OFFER)
+    if not data.mode.home:
+        raise EventRuleViolation(NO_DINE_IN_OFFER, code="not_home")
     async with write_transaction(db):
         household = await HouseholdRepository(db).get(actor.household_id)
         if household is None:  # pragma: no cover - members cascade with their household

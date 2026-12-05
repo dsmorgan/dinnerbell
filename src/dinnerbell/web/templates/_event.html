@@ -11,7 +11,7 @@
 {% from "_buttons.html" import key_icon %}
 {% macro act(eid, path, label, cls="button small", fields={}, confirm=None, pressed=None, current=False, way=None) -%}
 {%- set key = [path.split("/")[3:]|join("-")|replace("unvote", "vote")] -%}
-{%- set key = key + [fields.get("status"), fields.get("role"), fields.get("switch"), fields.get("window"), fields.get("shift"), way or fields.get("mode")] -%}
+{%- set key = key + [fields.get("status"), fields.get("going_out"), fields.get("role"), fields.get("switch"), fields.get("window"), fields.get("shift"), way or fields.get("mode")] -%}
 <form method="post" action="{{ path }}" class="inline" hx-post="{{ path }}" hx-target="#event-{{ eid }}" hx-swap="outerHTML"{% if confirm %} hx-confirm="{{ confirm }}"{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="from" value="{{ from_page }}">
@@ -122,7 +122,14 @@
   <p class="row-label small muted" id="event-{{ e.id }}-answer">Are you in?</p>
   <div class="segmented answer" role="group" aria-labelledby="event-{{ e.id }}-answer">
     {% for status in (labels.GUEST_ANSWER_ORDER if as_guest else labels.ANSWER_ORDER) %}
+    {#- Once someone nominates a place, In is In, at home or Go out (#57). -#}
+    {% if v.can.go_out and status.value == "in" %}
+    {% set is_in = mine is not none and mine.status == status %}
+    {{ act(e.id, base ~ "/respond", labels.IN_AT_HOME, "button answer-option", {"status": status.value}, current=(is_in and not mine.going_out)) }}
+    {{ act(e.id, base ~ "/respond", labels.GO_OUT, "button answer-option", {"status": status.value, "going_out": "1"}, current=(is_in and mine.going_out)) }}
+    {% else %}
     {{ act(e.id, base ~ "/respond", labels.ANSWER_LABELS[status], "button answer-option", {"status": status.value}, current=(mine is not none and mine.status == status)) }}
+    {% endif %}
     {% endfor %}
   </div>
   <p class="row-label small muted" id="event-{{ e.id }}-roles">Can you help? Tap each one that fits.</p>
@@ -197,6 +204,62 @@
   <div class="button-row">{{ act(e.id, base ~ "/coordinate", labels.COORDINATE, "button small") }}</div>
   {% endif %}
 
+  {#- Going out (#57): the places nominated so far, and a way to nominate one, while answers are open. -#}
+  {% if not v.offer and e.state.value == "collecting" and (v.nominations or v.can.nominate) %}
+  <h3>Going out?</h3>
+  {% if v.nominations %}
+  <ul class="nominations">
+    {% for n in v.nominations %}
+    <li>
+      <strong>{{ n.place }}</strong> <span class="small muted">nominated by {{ n.by.name }}</span>
+      {% if n.mine %}{{ act(e.id, base ~ "/nominations/" ~ n.id ~ "/withdraw", "Take back", "button small", {"run": e.run}) }}{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="small muted">{{ labels.GOING_OUT_COUNT }}</p>
+  {% else %}
+  <p class="small muted">{{ labels.GOING_OUT_HINT }}</p>
+  {% endif %}
+  {% if v.can.nominate %}
+  <details class="details-form">
+    <summary class="small">{{ labels.NOMINATE }}</summary>
+    <form method="post" autocomplete="off" action="{{ base }}/nominate" hx-post="{{ base }}/nominate" {{ swap|safe }} class="stack">
+      {{ hidden() }}
+      <input type="hidden" name="run" value="{{ e.run }}">
+      {% if v.dine_in_items %}
+      <label class="field"><span>From the catalog</span>
+        <select name="item_id"><option value="">{{ labels.NOTHING_FROM_CATALOG }}</option>{% for item in v.dine_in_items %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</select>
+      </label>
+      {% endif %}
+      <div class="pair">
+        <label class="field"><span>Or a place by name</span><input type="text" name="free_text" maxlength="100"></label>
+        <label class="field"><span>Cuisine</span>
+          <select name="cuisine_id"><option value="">{{ labels.CHOOSE_CUISINE }}</option>{% for tag in v.cuisine_tags %}<option value="{{ tag.id }}">{{ tag.name }}</option>{% endfor %}</select>
+        </label>
+      </div>
+      <p class="small muted">Nominating answers you Go out. Everyone who answered In, at home hears about it.</p>
+      <button type="submit" class="button primary">Nominate</button>
+    </form>
+    <div class="button-row">{{ act(e.id, base ~ "/nominate", labels.DINNERBELL_PICKS, "button small", {"dinnerbell_picks": "1", "run": e.run}) }}</div>
+  </details>
+  {% endif %}
+  {% endif %}
+
+  {#- The answers tied on going out (#57): the coordinator or an admin chooses, or it's out. -#}
+  {% if v.choosing_going_out %}
+  <div class="going-out-tie">
+    <h3>Home or out?</h3>
+    <p class="small">The answers tied between eating at home and going out. {% if v.info.coordinator %}{{ v.info.coordinator.name }}{% else %}An admin{% endif %} chooses by <strong>{{ e.going_out_due_at|clock(tz) }}</strong>. If nobody does, the household goes out.</p>
+    {% if v.can.choose_going_out %}
+    {% set chooser = "button small" if principal.member.id == e.coordinator_id else "button small admin" %}
+    <div class="button-row" role="group" aria-label="Home or out">
+      {{ act(e.id, base ~ "/going-out", labels.GO_OUT, chooser, {"way": "out", "run": e.run}) }}
+      {{ act(e.id, base ~ "/going-out", labels.STAY_IN, chooser, {"way": "home", "run": e.run}) }}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {#- Each guest once (#238): on the roster, marked as a guest, with what the viewer may do for
       them. A guest with no answer yet gets a row while answers are open, and one no longer
       invited (taken off, removed, or switched off) keeps "Guest" on their answer's row. -#}
@@ -268,8 +331,8 @@
   </form>
   {% endif %}
 
-  {% if v.proposals and e.state.value == "voting" %}
-  <h3>Proposals</h3>
+  {% if v.proposals and e.state.value == "voting" and not v.choosing_going_out %}
+  <h3>{{ "Places to eat out" if v.going_out else "Proposals" }}</h3>
   {#- The coordinator's context line after a shuffle (FR-61): plain words, a name and no more. -#}
   {% if v.info.shuffle_note %}<p class="small muted shuffle-note">{{ v.info.shuffle_note }}</p>{% endif %}
   {% if v.can.break_tie %}<p class="small">Tied for the most votes. As {{ "coordinator" if principal.member.id == e.coordinator_id else "an admin" }}, you can choose one of the tied proposals.</p>{% endif %}
@@ -331,18 +394,22 @@
   {% endif %}
   {% if v.can.propose %}
   <details class="details-form">
-    <summary class="small">Add a proposal</summary>
+    <summary class="small">{{ "Add a place" if v.going_out else "Add a proposal" }}</summary>
     <form method="post" autocomplete="off" action="{{ base }}/proposals" hx-post="{{ base }}/proposals" {{ swap|safe }}{% if v.can.join_late %} hx-confirm="{{ late_prompt }}"{% endif %} class="stack">
       {{ hidden() }}
       {% if v.can.join_late %}
       <input type="hidden" name="join_late" value="1">
       <p class="small">You missed the answers, so adding a proposal joins you late. {{ labels.LATE_VOTE_NOTE[v.late_vote_counts] }}</p>
       {% endif %}
+      {% if v.going_out %}
+      <input type="hidden" name="mode" value="dine_in">
+      {% else %}
       <label class="field"><span>How</span>
         <select name="mode"><option value="pickup">Pickup</option><option value="delivery">Delivery</option><option value="cook">Cook</option></select>
       </label>
+      {% endif %}
       <label class="field"><span>From the catalog</span>
-        <select name="item_id"><option value="">{{ labels.NOTHING_FROM_CATALOG }}</option>{% for item in v.items %}{% set hint = v.meal_hint(item) %}<option value="{{ item.id }}">{{ item.name }}{% if hint %} ({{ hint }}){% endif %}{% if item.id in v.picked_item_ids %} (already proposed){% endif %}</option>{% endfor %}</select>
+        <select name="item_id"><option value="">{{ labels.NOTHING_FROM_CATALOG }}</option>{% for item in (v.dine_in_items if v.going_out else v.items) %}{% set hint = v.meal_hint(item) %}<option value="{{ item.id }}">{{ item.name }}{% if hint %} ({{ hint }}){% endif %}{% if item.id in v.picked_item_ids %} (already proposed){% endif %}</option>{% endfor %}</select>
       </label>
       <div class="pair">
         <label class="field"><span>New place or dish</span><input type="text" name="free_text" maxlength="100"></label>
@@ -350,7 +417,11 @@
           <select name="cuisine_id"><option value="">{{ labels.CHOOSE_CUISINE }}</option>{% for tag in v.cuisine_tags %}<option value="{{ tag.id }}">{{ tag.name }}</option>{% endfor %}</select>
         </label>
       </div>
+      {% if v.going_out %}
+      <p class="small muted">The household is going out, so add a place to eat at.</p>
+      {% else %}
       <p class="small muted">You'll be the one to pick it up, cook it, or order it, whichever way you choose. A home meal with a cook list you're not on needs one of its cooks to have offered to cook.</p>
+      {% endif %}
       <button type="submit" class="button primary">{{ "Join late and add" if v.can.join_late else "Add" }}</button>
     </form>
   </details>
@@ -383,6 +454,7 @@
   <div class="decision">
     <h3>{% if d.proposal.item.url %}<a href="{{ d.proposal.item.url }}" rel="noopener noreferrer" target="_blank">{{ d.proposal.item.name }}</a>{% else %}{{ d.proposal.item.name }}{% endif %} <span class="chip mode">{{ d.proposal.mode.label }}</span></h3>
     <p class="small">{{ d.head_count }} eating: {% for p in d.participants %}{{ p.member.name }}{% if p.late %} (late){% endif %}{% if p.guests %} +{{ p.guests }}{% endif %}{{ ", " if not loop.last }}{% endfor %}{% if d.dietary_notes %}. Dietary needs: {{ d.dietary_notes|join(", ") }}{% endif %}.</p>
+    {% if d.proposal.mode.value == "dine_in" %}<p class="small">{{ labels.EATING_OUT }}{% if v.info.coordinator %} {{ v.info.coordinator.name }} coordinates.{% endif %}</p>{% endif %}
     {% for w in d.proposal.warnings %}<p class="small warning">{{ w }}</p>{% endfor %}
     {% if d.tie_note %}<p class="small tie-note">{{ d.tie_note }}.</p>{% endif %}
     <ul class="chips assignments">

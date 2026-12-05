@@ -38,7 +38,7 @@ restaurants:
   - name: Example Trattoria
     cuisine: [Italian]
     tags: [comfort]
-    modes: [pickup]
+    modes: [pickup, dine_in]
     meals: [dinner]
 
   - name: Example Bagels
@@ -80,7 +80,7 @@ A complete starter file is in [seed/example.yaml](../seed/example.yaml).
 | `name` | Yes | Display name. Unique among restaurants, ignoring case. |
 | `cuisine` | Yes | One or more cuisine tags. Variety tracking uses these. |
 | `tags` | No | Any other tags: protein, dietary, or other. |
-| `modes` | No | `pickup`, `delivery`, or both. Default: `[pickup]`. |
+| `modes` | No | `pickup`, `delivery`, `dine_in`, or any of them. `dine_in` marks a place you can go out to eat at, so members can nominate it (see [members.md](members.md#go-out-to-eat)). Default: `[pickup]`. |
 | `meals` | No | Which meals it's for: `breakfast`, `lunch`, `dinner`, or any mix. Default: `[lunch, dinner]`. See [Meals](#meals). |
 | `url` | No | Menu or website link. |
 | `order_url` | No | Link to order online, such as a delivery app page. |
@@ -117,7 +117,7 @@ An entry without `meals` is for lunch and dinner, because most places don't serv
 - **Unknown fields are errors.** A misspelled field such as `mode:`, or a field of the other kind, such as `servings` on a restaurant, is reported, not ignored.
 - **Imports never delete.** An entry whose name matches an existing item of the same kind updates it: fields in the file replace the stored values, and fields left out, including `meals` and `modes`, stay; defaults apply only to new items. Items missing from the file stay. To retire an item, set `active: false`.
 - **An explicit empty value clears a field.** On an update, `notes: null`, `url: ""`, or `tags: []` removes the stored value.
-- **Imports are all or nothing.** If any entry fails validation, nothing is saved, and the preview lists every error with its location, such as `restaurants[3].modes[0]: "drive-thru" is not one of pickup, delivery`. Positions count from 0, so `restaurants[3]` is the fourth restaurant.
+- **Imports are all or nothing.** If any entry fails validation, nothing is saved, and the preview lists every error with its location, such as `restaurants[3].modes[0]: "drive-thru" is not one of pickup, delivery, dine_in`. Positions count from 0, so `restaurants[3]` is the fourth restaurant.
 - **Plain YAML only.** Dinnerbell refuses anchors and aliases (`&name`, `*name`), repeated keys in one mapping, nesting deeper than 20 levels, more than 50,000 values, and files over 1 MB.
 - **Preferences aren't part of the file.** Each person sets their own preferences in the app.
 

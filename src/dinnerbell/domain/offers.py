@@ -26,6 +26,7 @@ from dinnerbell.domain.events import (
     Event,
     EventRuleViolation,
     EventState,
+    GoingOut,
     InvalidResponse,
     Response,
     Status,
@@ -60,9 +61,12 @@ def offer_path(call: Event | None, mode: Mode, at: datetime) -> OfferPath:
     ``at`` comes before the call opens: a meal that's over by then isn't that call's (#331).
     Once a call is decided or over, an offer stands on its own. With no call at all, a cooking
     offer still stands in for it: the scheduler doesn't open a call for that slot and day while
-    it's live (``replaces_call``)."""
+    it's live (``replaces_call``). An offer stands on its own, too, once the answers said the
+    household goes out or tied on it (#57)."""
     if call is None:
         return OfferPath.NEW
+    if call.state is EventState.VOTING and call.going_out in {GoingOut.OUT, GoingOut.TIED}:
+        return OfferPath.NEW  # a home pick has no place in a vote among places to eat out (#57)
     if call.state in {EventState.COLLECTING, EventState.VOTING}:
         return OfferPath.ATTACH
     if call.state is EventState.SCHEDULED and mode is Mode.COOK and at > call.opens_at:

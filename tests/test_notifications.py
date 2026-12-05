@@ -233,6 +233,20 @@ EXAMPLES: list[tuple[n.Notification, str, str | None, str | None, int | None]] =
         "event:7:run2:call",  # each shuffle is its own note in the call's thread (#87)
         None,
     ),
+    (
+        n.GoingOutNominated(EVENT, SAM, KIM, "Taco Place", 4),
+        f"event:7:run2:going_out_nominated:4:member{SAM.id}",
+        None,
+        None,
+        SAM.id,  # once per nomination per member (#57)
+    ),
+    (
+        n.GoingOutToChoose(EVENT, ALEX, WHEN, 2),
+        f"event:7:run2:going_out_to_choose:member{ALEX.id}",
+        None,
+        None,
+        ALEX.id,  # the coordinator, once a run (#57)
+    ),
 ]
 
 

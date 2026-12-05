@@ -34,6 +34,7 @@ from dinnerbell.db.models import (
     InvitationRow,
     LocalWeatherRow,
     MemberRow,
+    NominationRow,
     PreferenceRow,
     PushRow,
     PushSubscriptionRow,
@@ -110,6 +111,16 @@ async def lived_in(house: House) -> int:
         db.add(
             InvitationRow(
                 household_id=household_id, event_id=event_id, guest_id=guest.id, invited_by=kim, created_at=now
+            )
+        )
+        db.add(
+            NominationRow(
+                household_id=household_id,
+                event_id=event_id,
+                member_id=kim,
+                free_text="Taco Place",
+                free_cuisine_id=house.tags["Mexican"].id,
+                created_at=now,
             )
         )
         db.add(
@@ -284,6 +295,7 @@ EXPECTED_CLEAR = {
     "response",
     "suggestion",
     "proposal",
+    "nomination",  # places nominated to go out to (#57)
     "shown_place",
     "vote",
     "assignment",

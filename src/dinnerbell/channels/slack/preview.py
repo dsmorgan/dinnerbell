@@ -511,6 +511,8 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
         replace(VOTING, coordinator=KIM), KIM, ALEX, ROLES_DUE, late=True
     ),
     "coordinator_picked": lambda: note.CoordinatorPicked(replace(VOTING, coordinator=KIM), KIM),
+    "going_out_nominated": lambda: note.GoingOutNominated(event(), SAM, KIM, "Taco Place", 1),
+    "going_out_to_choose": lambda: note.GoingOutToChoose(replace(VOTING, coordinator=KIM), KIM, ROLES_DUE, 2),
     "assignment_ended": lambda: note.AssignmentEnded(DECIDED, SAM, (AssignmentRole.COOK,), ALEX, ROLES_DUE),
     "assignment_ended_for_guest": lambda: note.AssignmentEnded(
         DECIDED, PAT, (AssignmentRole.PICKUP,), ALEX, ROLES_DUE, via=KIM
