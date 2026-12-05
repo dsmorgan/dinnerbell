@@ -353,7 +353,7 @@ class EventRow(Base):
         CheckConstraint(
             "decided_mode IS NULL OR decided_mode IN ('cook', 'pickup', 'delivery', 'dine_in')", name="mode"
         ),
-        CheckConstraint("going_out IS NULL OR going_out IN ('out', 'home', 'tied')", name="going_out"),
+        CheckConstraint("going_out IS NULL OR going_out IN ('out', 'home', 'tied', 'no_place')", name="going_out"),
         CheckConstraint("end_reason IS NULL OR end_reason IN ('too_few', 'no_coverage', 'missed')", name="end_reason"),
         CheckConstraint(
             "(kind = 'call' AND capacity IS NULL) OR "

@@ -391,9 +391,9 @@ async def respond(
     going_out: Field = "",
     came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
 ) -> Response:
-    """In, Maybe, or Out. Once the call has a nomination, In is **In, at home** or, with
-    ``going_out`` "1", **Go out** (#57)."""
-    out = going_out == "1"
+    """In, Maybe, or Out. Once the call has a nomination, In is **In, at home** (``going_out``
+    "0") or **Go out** ("1") (#57). Without it, an In keeps what it had."""
+    out = {"1": True, "0": False}.get(going_out)
 
     async def action() -> None:
         chosen = choice(Status, status)
@@ -401,7 +401,7 @@ async def respond(
             raise BadFormValue("Pick in, out, or maybe.")
         await calls.respond(db, principal.member, event_id, chosen, going_out=out, now=context.clock())
 
-    said = GOING_OUT_ANSWERED if out and status == Status.IN.value else ANSWERED.get(status, SAVED)
+    said = GOING_OUT_ANSWERED if out is True and status == Status.IN.value else ANSWERED.get(status, SAVED)
     return await _run(request, principal, context, db, event_id, came_from, action, said=said)
 
 

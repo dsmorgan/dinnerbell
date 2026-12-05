@@ -207,6 +207,8 @@ def _render(notification: note.Notification, ctx: RenderContext) -> Message:
             return going_out_nominated_message(notification, ctx)
         case note.GoingOutToChoose():
             return going_out_to_choose_message(notification, ctx)
+        case note.GoingOutNoPlace():
+            return going_out_no_place_message(notification, ctx)
     raise TypeError(f"no Slack rendering for {type(notification).__name__}")  # pragma: no cover
 
 
@@ -605,6 +607,8 @@ def proposals_message(notification: note.ProposalsReady | note.ProposalsUpdated,
     blocks: list[Block] = [section(f"*{_post_title(event, 'proposals')}* for {people}\n{intro}")]
     if voting and event.shuffle_note:  # plain words: an edit pings nobody (#92)
         blocks.append(context(escape(event.shuffle_note)))
+    if event.going_out_note:  # why the household is eating at home after all (#57)
+        blocks.append(context(escape(event.going_out_note)))
     if voting and any(p.tied for p in notification.proposals):
         blocks.append(context(f"Tied for the most votes. {who} can break the tie with ⋯ beside a tied proposal."))
     # Only the first post mentions anyone (an edit that added a mention might ping it), and the
@@ -1330,6 +1334,17 @@ def going_out_nominated_message(notification: note.GoingOutNominated, ctx: Rende
     slot, day = _slot(event), day_label(event.day)
     text = f"{notification.by.name} nominated {notification.place} for {slot} on {day}."
     lines = [f"*{escape(text)}*", "You're in at home. To go out instead, answer Go out on the call's page."]
+    blocks = [section(join_lines(lines)), actions(_web_button(ctx, event), block_id="more")]
+    return _finish(text, blocks)
+
+
+def going_out_no_place_message(notification: note.GoingOutNoPlace, ctx: RenderContext) -> Message:
+    """To a member who answered Go out (#57): more wanted to go out, but no nominated place fits
+    everyone who's in, so the household eats at home."""
+    event = notification.event
+    slot, day = _slot(event), day_label(event.day)
+    text = f"{slot.capitalize()} on {day} is at home after all."
+    lines = [f"*{text}*", "No nominated place works for everyone who's in, so the call goes on at home."]
     blocks = [section(join_lines(lines)), actions(_web_button(ctx, event), block_id="more")]
     return _finish(text, blocks)
 

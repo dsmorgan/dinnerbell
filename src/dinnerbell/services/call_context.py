@@ -49,6 +49,7 @@ from dinnerbell.domain.events import (
     EndReason,
     Event,
     EventState,
+    GoingOut,
     Proposal,
     ProposalTally,
     Response,
@@ -71,7 +72,7 @@ from dinnerbell.domain.events import (
     tied_leaders,
     veto_participants,
 )
-from dinnerbell.domain.going_out import Nomination
+from dinnerbell.domain.going_out import STAYING_IN_NOTE, Nomination
 from dinnerbell.domain.going_out import live as live_nominations
 from dinnerbell.domain.household import Household
 from dinnerbell.domain.meals import MealLog
@@ -300,6 +301,7 @@ def event_info(ctx: CallContext) -> note.EventInfo:
         kind=event.kind,
         plan=plan_info(ctx),
         shuffle_note=event.shuffle_note if event.state is EventState.VOTING else None,
+        going_out_note=STAYING_IN_NOTE if event.going_out is GoingOut.NO_PLACE else None,
     )
 
 

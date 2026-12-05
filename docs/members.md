@@ -16,16 +16,19 @@ Any call can end with the household going out to eat ([spec](spec.md) FR-65, [AD
    - More at home: the call goes on as usual.
    - More going out: the whole household goes out. With one place, it's decided at once. With more, you vote among the places.
    - A tie: the coordinator, or any admin, selects **Go out** or **Stay in** on the call. If nobody does within the household's role-choice wait (**Admin** > **Ranking**), the household goes out.
+   - If no nominated place fits everyone who's in any more, the household eats at home. Everyone who answered Go out gets a message, and the call says why.
 
 Going out has no cook, pickup, or order roles; the coordinator owns the time, the reservation, and who drives. History logs it as eaten out, and feedback works as for any meal.
 
 Keep in mind:
 
 - A nomination counts only while you're in. Answer Out or Maybe, and it's out of play until you answer In again. You can take back your own with **Take back**.
+- If every nomination is taken back, every Go out answer turns back to In, at home, and the next nomination messages you again.
+- After a tie settles into a vote, you get at least 15 minutes to vote, never past the meal time.
 - A place that doesn't fit everyone who's in, because of a veto or a dietary need, is refused, as an added pick is.
 - To make a restaurant nominable from the catalog, tick **Dine in** under **How we get it**, or add `dine_in` to its `modes` in a [catalog file](catalog-format.md).
 - A re-run keeps the nominations and counts again when answers close.
-- Slack shows the two new messages now; the split answer and nominating come to Slack in a later release. Until then, use the web app.
+- Slack shows the new messages now; the split answer and nominating come to Slack in a later release. Until then, use the web app.
 
 ## Join from the channel
 

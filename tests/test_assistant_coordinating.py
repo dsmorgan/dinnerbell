@@ -1075,3 +1075,36 @@ async def test_a_plain_lock_writes_no_roles_assigned_row_or_line(
     actions = [a.action for a in await house.audits()]
     assert "event.decided" in actions and "event.roles_assigned" not in actions
     assert [line["msg"] for line in lines_logged(caplog) if line["msg"] == "assign_roles"] == []
+
+
+async def test_the_plan_moves_a_going_out_meal_and_names_no_role(house: House) -> None:
+    """#57: a decision to go out has no lead role, so a new meal time drafts and saves, and the
+    way, the place, and who does what are refused."""
+    from dinnerbell.domain.events import NO_ROLES_OUT
+    from dinnerbell.services import going_out
+
+    await house.add_item("Noodle Bar", Mode.DINE_IN, cuisine="Thai")
+    house.clock.now = OPENS
+    await house.tick()
+    event_id = await dinner_id(house)
+    for name in ("Alex", "Sam", "Kim", "Lee"):
+        await act(house, calls.respond, house[name], event_id, Status.IN)
+    await act(house, calls.claim_coordinator, house["Kim"], event_id)
+    await act(house, going_out.nominate, house["Kim"], event_id, item_id=house.items["Noodle Bar"].id)
+    for name in ("Sam", "Lee"):
+        await act(house, calls.respond, house[name], event_id, Status.IN, going_out=True)
+    house.clock.now = RESPOND_BY
+    await house.tick()
+    event = await house.event(event_id)
+    assert (event.state, event.decided_mode, event.coordinator_id) == (
+        EventState.DECIDED,
+        Mode.DINE_IN,
+        house["Kim"].id,
+    )
+
+    draft = draft_id(await tool(house, "draft_plan", change(meal_time="19:00")))
+    assert next(iter((await row(house, draft)).lines)) == "The meal time moves from 6:30 PM to 7:00 PM."
+    await confirm(house, "Kim", draft)
+    assert (await house.event(event_id)).meal_time == MEAL + timedelta(minutes=30)
+    refused = await tool(house, "draft_plan", change(lead="Member 3"))
+    assert refused == ToolResult(NO_ROLES_OUT, is_error=True)
