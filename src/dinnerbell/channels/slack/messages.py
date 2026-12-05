@@ -328,7 +328,15 @@ def restart_button(event: note.EventInfo) -> Block:
     return button(f"Start {_slot(event)} again", ids.RESTART, ids.card_value(event.id, event.run), style="primary")
 
 
-def _entry_line(entry: note.RosterEntry, ctx: RenderContext) -> str:
+def no_role_offers(event: note.EventInfo) -> bool:
+    """Whether offers to cook, pick up, or order are beside the point (#57): the household is
+    going out, may be (a tie), or decided to. Going out has no roles, so the roster, the cards,
+    and Home neither show offers nor ask for them."""
+    decided_out = event.plan is not None and event.plan.mode is Mode.DINE_IN
+    return event.going_out in {GoingOut.OUT, GoingOut.TIED} or decided_out
+
+
+def _entry_line(entry: note.RosterEntry, ctx: RenderContext, *, offers: bool = True) -> str:
     parts: list[str] = []
     if entry.late:
         parts.append(f"{LATE}, vote counts" if entry.vote_counts else LATE)
@@ -337,7 +345,7 @@ def _entry_line(entry: note.RosterEntry, ctx: RenderContext) -> str:
         if entry.guest_needs:
             guests += f" ({escape(', '.join(entry.guest_needs))})"
         parts.append(guests)
-    if entry.offers:
+    if entry.offers and offers:
         parts.append("can " + " or ".join(OFFER_WORDS[o] for o in entry.offers))
     window = _window(entry)
     if window:
@@ -371,7 +379,8 @@ def _roster(
     lines: list[str] = []
     if by_status[Status.IN]:
         lines.append(f"*In* · {plural(head_count, 'person', 'people')} eating")
-        lines += [_entry_line(e, ctx) for e in by_status[Status.IN]]
+        offers = not no_role_offers(event)
+        lines += [_entry_line(e, ctx, offers=offers) for e in by_status[Status.IN]]
     for status, label in ((Status.MAYBE, "Maybe"), (Status.OUT, "Out")):
         if by_status[status]:
             lines.append(f"*{label}:* " + ", ".join(_named(e, ctx) for e in by_status[status]))
@@ -1122,8 +1131,9 @@ def answer_word(mine: Response, *, split: bool = False) -> str:
     return ANSWER_WORDS[mine.status]
 
 
-def _offers(mine: Response) -> list[RoleOffer]:
-    return [role for role in RoleOffer if role in mine.offers]
+def _offers(mine: Response, event: note.EventInfo) -> list[RoleOffer]:
+    """The member's offers, in order; none while going out, which has no roles (#57)."""
+    return [] if no_role_offers(event) else [role for role in RoleOffer if role in mine.offers]
 
 
 def _mine_lines(
@@ -1138,15 +1148,15 @@ def _mine_lines(
     status line (FR-63). Mentions would look the same as names here, so names are plain."""
     lines: list[str] = []
     if mine is not None and mine.late:
-        lines.append(_late_answer_line(mine))
+        lines.append(_late_answer_line(mine, event))
     elif mine is not None:
         line = f"Your answer: *{answer_word(mine, split=split)}*"
         if mine.away_until is not None and away_line is None:  # the status line says it otherwise
             line += f" · {labels.away_marker(mine.away_until)}"
         if mine.guests and mine.status is not Status.OUT:
             line += f" · +{plural(mine.guests, 'guest')}"
-        if mine.offers:
-            line += " · can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine))
+        if _offers(mine, event):
+            line += " · can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine, event))
         lines.append(line)
     elif event.state is EventState.COLLECTING:
         lines.append("You haven't answered yet.")
@@ -1163,13 +1173,13 @@ def not_for_you_line(names: tuple[str, ...]) -> str:
     return f"⚠ Not a fit for your preferences: {escape(', '.join(names))}"
 
 
-def _late_answer_line(mine: Response) -> str:
+def _late_answer_line(mine: Response, event: note.EventInfo) -> str:
     """A late joiner's own answer, for their eyes only (#76)."""
     if not mine.is_in:
         return "You joined late, and the coordinator has you out for this one."
     line = "Your answer: *In (joined late)*"
-    if mine.offers:
-        line += " · can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine))
+    if _offers(mine, event):
+        line += " · can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine, event))
     vote = "Your vote counts." if mine.vote_counts else "Your vote shows, but counts only if the coordinator says so."
     return f"{line}\n{vote}"
 
@@ -1199,8 +1209,8 @@ def your_answer_text(
         summary += f" ({labels.away_marker(mine.away_until)})"
     if mine.guests and mine.status is not Status.OUT:
         summary += f" with {plural(mine.guests, 'guest')}"
-    if mine.offers:
-        summary += ", can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine))
+    if _offers(mine, event):
+        summary += ", can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine, event))
     return f"{_title(event)}: your answer is {summary}"
 
 
@@ -1322,8 +1332,8 @@ def _guest_rows(event: note.EventInfo, guests: tuple[CardGuest, ...]) -> list[Bl
         value = ids.guest_value(event.id, event.run, guest.id)
         needs = f" ({escape(', '.join(guest.needs))})" if guest.needs else ""
         line = f"*{escape(guest.name)}*, your guest{needs}: " + (ANSWER_WORDS[mine.status] if mine else "no answer yet")
-        if mine is not None and mine.offers:
-            line += " · can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine))
+        if mine is not None and _offers(mine, event):
+            line += " · can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine, event))
         buttons = [
             choice_button(
                 ANSWER_WORDS[s], ids.GUEST_ACTION_FOR_STATUS[s], value, selected=mine is not None and mine.status is s
@@ -1396,9 +1406,12 @@ def your_answer(
         blocks.append(actions(*more, _web_button(ctx, event), block_id="more"))
         return labelled(_finish(text, blocks), ctx)
     if event.state is EventState.VOTING:  # a late joiner adds roles while voting (#76)
+        roles = answer_actions(event, mine, guest=guest).roles
         until = f" until voting closes at {_vote_closes(event, event.vote_deadline)}" if event.vote_deadline else ""
-        blocks.append(context(f"Only you can see this. Offer to pitch in{until}."))
-        blocks.append(actions(*answer_actions(event, mine, guest=guest).roles, block_id="roles"))
+        pitch_in = f" Offer to pitch in{until}." if not no_role_offers(event) else ""  # going out: no roles (#57)
+        blocks.append(context(f"Only you can see this.{pitch_in}"))
+        if roles:
+            blocks.append(actions(*roles, block_id="roles"))
         blocks.append(actions(_web_button(ctx, event), block_id="more"))
         return labelled(_finish(text, blocks), ctx)
     closes = local_clock(event.respond_deadline, event.timezone)
@@ -1406,7 +1419,8 @@ def your_answer(
     blocks.append(context(f"Only you can see this. Tap to change your answer until *{closes}*{that_day}."))
     answer = answer_actions(event, mine, guest=guest, can_invite=can_invite, away_end=away_end, split=split)
     blocks.append(actions(*answer.participation, block_id="participation"))
-    blocks.append(actions(*answer.roles, block_id="roles"))
+    if answer.roles:
+        blocks.append(actions(*answer.roles, block_id="roles"))
     nominating = going_out.buttons(event) if not guest else []
     if nominating:
         blocks.append(actions(*nominating, block_id="going-out"))
@@ -1453,7 +1467,7 @@ def answer_actions(
     In as **In, at home** and **Go out** (#57)."""
     value = ids.card_value(event.id, event.run)
     roles: list[Block] = []
-    for role in RoleOffer:
+    for role in () if no_role_offers(event) else RoleOffer:  # going out has no roles (#57)
         offered = mine is not None and role in mine.offers
         action = (ids.CARD_ACTION_FOR_WITHDRAW if offered else ids.CARD_ACTION_FOR_OFFER)[role]
         roles.append(choice_button(OFFER_LABELS[role], action, value, selected=offered))

@@ -59,6 +59,7 @@ from dinnerbell.channels.slack.messages import (
     going_out_buttons,
     join_late_button,
     mark_done_button,
+    no_role_offers,
     not_for_you_line,
 )
 from dinnerbell.domain import labels
@@ -1293,7 +1294,7 @@ def _event_card(
     lines = [f"*{v.event.slot.value.capitalize()}*{day} · {state.label}"]
     if v.mine is not None and v.mine.late:  # #76
         mine = "You joined late." if v.mine.is_in else "You joined late, and the coordinator has you out."
-        if v.mine.offers and v.mine.is_in:
+        if v.mine.offers and v.mine.is_in and not no_role_offers(v.info):  # going out has no roles (#57)
             mine += " You offered to " + " or ".join(OFFER_WORDS[o] for o in sorted(v.mine.offers)) + "."
         lines.append(mine)
         if v.not_for_me:  # Home is theirs alone (FR-29)
@@ -1304,7 +1305,7 @@ def _event_card(
             mine = GOING_OUT_WORDS[v.mine.going_out]
         if v.mine.guests and v.mine.status is not Status.OUT:
             mine += f" You're bringing {plural(v.mine.guests, 'guest')}."
-        if v.mine.offers:
+        if v.mine.offers and not no_role_offers(v.info):  # going out has no roles (#57)
             mine += " You offered to " + " or ".join(OFFER_WORDS[o] for o in sorted(v.mine.offers)) + "."
         lines.append(mine)
     elif state is EventState.COLLECTING:
@@ -1337,17 +1338,16 @@ def _event_card(
         )
         if v.away_line is not None:
             lines.append(f"_{escape(v.away_line)}_")
-        rows = [
-            actions(*answer.participation, block_id=f"answer-{v.id}"),
-            actions(*answer.roles, block_id=f"roles-{v.id}"),
-        ]
+        rows = [actions(*answer.participation, block_id=f"answer-{v.id}")]
+        if answer.roles:
+            rows.append(actions(*answer.roles, block_id=f"roles-{v.id}"))
         nominating = going.buttons(v.info)  # #57: a row of its own, at most four buttons
         if nominating:
             rows.append(actions(*nominating, block_id=f"going-out-{v.id}"))
         buttons += answer.more
     elif v.can.late_roles:  # a late joiner pitches in while voting (#76), and can coordinate
         roles = answer_actions(v.info, v.mine, guest=guest).roles
-        rows = [actions(*roles, block_id=f"roles-{v.id}")]
+        rows = [actions(*roles, block_id=f"roles-{v.id}")] if roles else []
     elif v.can.claim:  # someone can still take the vote in hand (#149)
         buttons.append(button(labels.COORDINATE, ids.CARD_COORDINATE, ids.card_value(v.id, v.event.run)))
     if v.can.choose_going_out:  # after a tie, for the coordinator or an admin (#57)

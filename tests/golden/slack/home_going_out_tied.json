@@ -11,7 +11,7 @@
     {
       "block_id": "event-7",
       "text": {
-        "text": "*Dinner* · Voting\nYou're in. You're bringing 1 guest. You offered to cook.\n*Coordinator:* Alex\nIt's a tie between eating at home and going out. Alex chooses by 6:00 PM. If nobody does, the household goes out.",
+        "text": "*Dinner* · Voting\nYou're in. You're bringing 1 guest.\n*Coordinator:* Alex\nIt's a tie between eating at home and going out. Alex chooses by 6:00 PM. If nobody does, the household goes out.",
         "type": "mrkdwn"
       },
       "type": "section"

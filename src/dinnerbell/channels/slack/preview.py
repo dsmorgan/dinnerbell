@@ -1119,6 +1119,7 @@ CARDS: dict[str, CardSample] = {
             going_out=1,
         ),
     ).payload(),
+    "your_answer_late_going_out": _card(GOING_OUT, KIM_LATE, run=1),
     "your_answer_going_out_hint": lambda ctx: your_answer(
         event(), KIM_IN, KIM.id, ctx, run=1, going_out=GoingOutCard(can_nominate=True)
     ).payload(),
