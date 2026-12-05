@@ -671,8 +671,15 @@ async def confirm_call(
     event = await calls.start_call(db, actor, slot, day, now=now, expect=expect, instance_label=instance_label)
     when = day_words(day, today)
     if draft.payload.get("post_now"):
-        # The call exists now, as on the web: a refusal to post leaves it started, and says why.
-        await calls.post_now(db, actor, event.id, run=event.run, now=now)
+        # The call exists now, as on the web. A refusal to post leaves it started, so the result
+        # still says so, and the conversation records the start (``drafts._record``).
+        try:
+            await calls.post_now(db, actor, event.id, run=event.run, now=now)
+        except EventRuleViolation as exc:
+            reason = str(exc).rstrip(".")
+            reason = reason[:1].lower() + reason[1:]
+            text = f"Started the {slot.value} call for {when}; it posts at the usual time because {reason}."
+            return ActionConfirmed(event.id, text)
         return ActionConfirmed(event.id, f"Confirmed. The {slot.value} call for {when} is started and posted.")
     return ActionConfirmed(event.id, f"Confirmed. The {slot.value} call for {when} is started.")
 

@@ -40,7 +40,7 @@ from dinnerbell.domain.events import (
 from dinnerbell.domain.guests import NEEDS_WHILE_OPEN, NOT_THE_INVITER, THEIR_OWN_NEEDS, GuestInput
 from dinnerbell.domain.meals import Slot
 from dinnerbell.services import call_admin, calls, coordinator, guests
-from dinnerbell.services.assistant import admin, call_drafts, drafts, tools
+from dinnerbell.services.assistant import admin, call_drafts, draft_log, drafts, tools
 from dinnerbell.services.assistant.runtime import AssistantConfig
 from dinnerbell.services.assistant.tools import ToolResult, ToolSession
 from dinnerbell.services.database import Database, open_database
@@ -322,6 +322,77 @@ async def test_posting_a_call_that_doesnt_exist_yet_starts_it_and_posts_it(house
     event = await house.event(done.event_id)
     assert (event.slot, event.day, event.state) == (Slot.LUNCH, tomorrow, EventState.COLLECTING)
     assert (await audited(house, "event.opened")).actor_member_id == house["Sam"].id
+
+
+async def test_a_start_and_post_whose_post_is_refused_still_records_the_start(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``start_call`` commits before ``post_now`` runs, as on the web. A refusal to post leaves the
+    call started, so Confirm still returns, and the conversation records the start and why it
+    didn't post."""
+    house.clock.now = OPENS
+    tomorrow = house.clock().date() + timedelta(days=1)
+    draft = draft_id(await tool(house, "draft_post_call", {"slot": "lunch", "day": "tomorrow"}, who="Sam"))
+
+    async def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise EventRuleViolation("It's too late to post this call.", code="too_late")
+
+    recorded: list[str] = []
+    record_use = draft_log.record_use
+
+    async def spy(*args: Any, **kwargs: Any) -> bool:
+        recorded.append(kwargs["outcome"])
+        return await record_use(*args, **kwargs)
+
+    monkeypatch.setattr(calls, "post_now", refuse)
+    monkeypatch.setattr(draft_log, "record_use", spy)
+    done = await confirm(house, "Sam", draft)
+    said = "Started the lunch call for tomorrow; it posts at the usual time because it's too late to post this call."
+    assert done.text == said and recorded == [said]
+    event = await house.event(done.event_id)
+    assert (event.slot, event.day, event.state) == (Slot.LUNCH, tomorrow, EventState.SCHEDULED)
+
+
+async def test_a_start_and_post_is_refused_once_a_member_started_the_call(house: House) -> None:
+    house.clock.now = OPENS
+    tomorrow = house.clock().date() + timedelta(days=1)
+    draft = draft_id(await tool(house, "draft_post_call", {"slot": "lunch", "day": "tomorrow"}, who="Sam"))
+    started = await act(house, calls.start_call, house["Kim"], Slot.LUNCH, tomorrow)
+    with pytest.raises(EventRuleViolation, match="There's a lunch call for that day now"):
+        await confirm(house, "Sam", draft)
+    assert (await house.event(started.id)).state is EventState.SCHEDULED
+    assert (await row(house, draft)).used_at is None
+
+
+async def test_a_start_and_post_is_refused_once_the_scheduler_posted_the_call(house: House) -> None:
+    """Ten minutes before today's dinner opens, there's no call yet; the tick then makes and
+    posts it, so the draft's start would be a second call."""
+    house.clock.now = OPENS - timedelta(minutes=10)
+    draft = draft_id(await tool(house, "draft_post_call", DINNER, who="Sam"))
+    assert (await row(house, draft)).kind == "call"
+    house.clock.now = OPENS
+    await house.tick()
+    event_id = await dinner_id(house)
+    with pytest.raises(EventRuleViolation, match="There's a dinner call for that day now"):
+        await confirm(house, "Sam", draft)
+    opened = [a for a in await house.audits("event.") if a.action == "event.opened"]
+    assert [a.actor_member_id for a in opened] == [None] and (await house.event(event_id)).run == 1
+
+
+async def test_a_start_and_post_for_today_starts_it_and_posting_changes_nothing_more(house: House) -> None:
+    """Today's call opens as it starts, so ``post_now`` finds it posted."""
+    house.clock.now = OPENS - timedelta(minutes=10)
+    draft = draft_id(await tool(house, "draft_post_call", DINNER, who="Sam"))
+    stored = await row(house, draft)
+    assert (stored.title, stored.lines[0]) == (
+        "Start and post today's dinner call now",
+        "It starts today's dinner call now, and Dinnerbell posts it.",
+    )
+    done = await confirm(house, "Sam", draft)
+    assert done.text == "Confirmed. The dinner call for today is started and posted."
+    assert (await house.event(done.event_id)).state is EventState.COLLECTING
+    opened = [a for a in await house.audits("event.") if a.action == "event.opened"]
+    assert [a.actor_member_id for a in opened] == [house["Sam"].id]  # the start's, and no second
 
 
 async def test_posting_a_called_off_call_points_to_draft_call(house: House) -> None:
