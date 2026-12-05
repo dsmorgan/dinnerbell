@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Changed
+
+- **A proposal shows who voted as pills** (#401). On a call's card, each proposal listed its voters as plain text after the count, such as "2 votes: Kim, Sam · not counted: Alex (late)". Now the count comes first, then a pill for each voter that wraps on a phone. Your own pill is filled, bolder, and ringed, and a screen reader hears "(you)". A late vote that doesn't count is a dashed, muted outline that keeps "(late)", and a screen reader hears "not counted". Slack is unchanged.
+
 ## [0.21.0] - 2026-12-02
 
 ### Added

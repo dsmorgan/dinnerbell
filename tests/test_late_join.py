@@ -80,6 +80,7 @@ from tests.support.calls import (
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
 from tests.support.fake_slack import state
+from tests.support.pages import inline_code
 from tests.support.slack import Slack, wire
 from tests.support.web import submit
 from tests.test_auth_flow import member, rows
@@ -888,6 +889,42 @@ def test_web_join_late_vote_and_switches(
     assert (late.status, late.vote_counts) == ("in", True)
     assert "not counted" not in page(admin.get(f"/events/{event_id}"))
     assert submit(admin, f"/events/{event_id}/join-late", {"run": "1"}).status_code == 303  # in already
+
+
+def test_web_shows_each_voter_as_a_pill_yours_marked_and_a_late_vote_outlined(
+    admin: TestClient, provider: FakeProvider, clock: FakeClock, migrated: Settings
+) -> None:
+    """#401: the count, then a pill per voter. Your own pill is marked, and a late vote that
+    doesn't count is marked "(late)". Every page that shows proposals does it, with no inline
+    style."""
+    invite(admin, "kim@example.com", "Kim")
+    event_id = start(admin)
+    web_to_voting(admin, clock, event_id)
+    first, _second = proposal_ids(migrated)
+    assert submit(admin, f"/events/{event_id}/proposals/{first}/vote", {}).status_code == 303
+    sign_in_as(admin, provider, "kim@example.com")
+    assert submit(admin, f"/events/{event_id}/proposals/{first}/vote", {"join_late": "1"}).status_code == 303
+
+    counted = '<li class="chip voter">admin</li>'
+    yours = '<li class="chip voter you">admin<span class="visually-hidden"> (you)</span></li>'
+    late = '<li class="chip voter late">Kim (late)<span class="visually-hidden">, not counted</span></li>'
+    late_yours = (
+        '<li class="chip voter late you">Kim (late)<span class="visually-hidden">, you, not counted</span></li>'
+    )
+    for url in (f"/events/{event_id}", "/"):
+        html = admin.get(url).text
+        assert '<span class="vote-count">1 vote</span>' in html and '<ul class="voters" aria-label="Who voted">' in html
+        assert counted in html and late_yours in html and yours not in html and late not in html, url
+        assert inline_code(html)[1] == [], url
+        assert '<span class="vote-count">0 votes</span>' in html, url  # the other pick, with no pills
+        assert html.count('class="voters"') == 1, url
+
+    admin.cookies.clear()
+    sign_in(admin, provider)  # the admin again
+    for url in (f"/events/{event_id}", "/"):
+        html = admin.get(url).text
+        assert yours in html and late in html and counted not in html and late_yours not in html, url
+        assert inline_code(html)[1] == [], url
 
 
 def test_web_hints_say_a_maybe_answers_closing_early_turned_out_has_a_vote_that_counts(
