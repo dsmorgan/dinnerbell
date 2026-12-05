@@ -783,7 +783,7 @@ async def stay_home_unless_nominated(
     doesn't start over. The last nomination was taken back (``why`` "withdrawn"), its
     nominator answered Out or Maybe ("answer"), or none was live when answers closed
     ("closed", with ``answers_open`` False). Each member it turns gets one message
-    (``GoingOutAtHome``). Audited as ``event.going_out_reset`` and logged as
+    (``GoingOutAtHome``), but ``actor``, whose own tap did it. Audited as ``event.going_out_reset`` and logged as
     ``going_out_reset``. Returns the call as it is now. The caller holds the lock."""
     ctx = await load(db, event)
     going = [r.member_id for r in ctx.responses if r.is_in and r.going_out]
@@ -795,7 +795,12 @@ async def stay_home_unless_nominated(
     activity.action(db, "going_out_reset", event, actor, members=len(going), why=why)
     ctx = await load(db, event)
     info = event_info(ctx)
-    told = [note.GoingOutAtHome(info, ctx.person(m), now, open=answers_open) for m in going]
+    # Whoever's own tap ended the last nomination knows already.
+    told = [
+        note.GoingOutAtHome(info, ctx.person(m), now, open=answers_open)
+        for m in going
+        if actor is None or m != actor.id
+    ]
     await publish(db, ctx, *told, now=now)
     return ctx
 
