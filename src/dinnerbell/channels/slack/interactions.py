@@ -506,7 +506,7 @@ class Interactions:
                 self._spawn(self._home(event["user"]))
 
         app.action(ids.LINK_PATTERN)(link)
-        app.action(re.compile(r"^[a-z_]{1,40}$"))(action)
+        app.action(re.compile(r"^[a-z_]{1,40}(_[1-9])?$"))(action)
         app.view(ids.DETAILS_VIEW)(details)
         app.view(ids.PROPOSAL_VIEW)(proposal)
         app.view(ids.CANCEL_VIEW)(cancel)
@@ -991,7 +991,7 @@ class Interactions:
             return await self._card_tap(member, source, action_id, value, trigger, tap)
         if action_id == ids.NOMINATE:
             return await self._open_nominate(member, source, value, trigger)
-        if action_id == ids.WITHDRAW_NOMINATION:
+        if action_id in ids.WITHDRAW_NOMINATIONS:
             return await self._withdraw_nomination(member, source, value, tap)
         if action_id == ids.SWITCH_GO_OUT:
             return await self._switch_go_out(member, value)
