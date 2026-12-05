@@ -17,7 +17,7 @@
     },
     {
       "text": {
-        "text": "*In* · 3 people eating\n• <@U01ALEX> · can pick up\n• <@U02SAM> · +1 guest (Vegetarian) · can cook · eats after 6:40 PM · suggests Sam's Tacos\n    “Home late, but I'll cook if it's easy.”\n*Maybe:* <@U03KIM>\n*Coordinator:* <@U01ALEX>",
+        "text": "*In* · 3 people eating\n• <@U01ALEX>\n• <@U02SAM> · +1 guest (Vegetarian) · eats after 6:40 PM · suggests Sam's Tacos\n    “Home late, but I'll cook if it's easy.”\n*Maybe:* <@U03KIM>\n*Coordinator:* <@U01ALEX>",
         "type": "mrkdwn"
       },
       "type": "section"
