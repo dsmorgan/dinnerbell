@@ -21,7 +21,7 @@ from dinnerbell.db.models import AssistantDraftRow
 from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain.assistant import AssistantSettings, web_key
 from dinnerbell.domain.assistant_drafts import DIRECT_KINDS, DraftKind, acts_directly
-from dinnerbell.domain.catalog import TagKind
+from dinnerbell.domain.catalog import Mode, TagKind
 from dinnerbell.domain.events import Details, EventRuleViolation, EventState, RoleOffer, Status
 from dinnerbell.domain.feedback import FeedbackInput, Rating
 from dinnerbell.domain.guests import GuestInput
@@ -30,6 +30,7 @@ from dinnerbell.domain.members import Capabilities
 from dinnerbell.domain.preferences import Stance, TargetType
 from dinnerbell.domain.schedule import FEEDBACK_KEY
 from dinnerbell.services import away, calls, feedback, guests, meals, preferences
+from dinnerbell.services import going_out as going_out_service
 from dinnerbell.services.assistant import admin, call_drafts, direct, drafts, own_drafts, tools
 from dinnerbell.services.assistant.conversation import AT_CAP, Assistant, converse
 from dinnerbell.services.assistant.drafts import TURNED_OFF, DraftUnavailable
@@ -849,3 +850,88 @@ async def test_an_undo_after_a_change_reads_as_changed_not_as_closing_a_call(hou
     await act(house, away.set_my_away, await house.refresh("Sam"), day + timedelta(days=3), day + timedelta(days=4))
     with pytest.raises(EventRuleViolation, match="changed since the assistant did it"):
         await undo(house, "Sam", record.id)
+
+
+# Going out (#57) --------------------------------------------------------------------------------
+
+
+async def going_out(house: House) -> int:
+    """Sam nominates the Noodle Bar, which answers him Go out, and Kim answers Go out too."""
+    await house.add_item("Noodle Bar", Mode.DINE_IN, cuisine="Thai")
+    event_id = await collecting(house, "Sam", "Kim")
+    await act(house, going_out_service.nominate, house["Sam"], event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    return event_id
+
+
+async def test_undo_keeps_a_go_out(house: House) -> None:
+    """Kim answers Go out, tells the assistant she can cook, and undoes it: she's Go out still."""
+    event_id = await going_out(house)
+    kim = house["Kim"].id
+    before = await whole_answer(house, event_id, kim)
+    assert before.going_out
+    await tool(house, "draft_role", DINNER | {"role": "cook", "offer": True}, who="Kim")
+    [record] = [r for r in await rows(house) if r.kind == DraftKind.ROLE.value]
+    assert record.payload["undo"]["answer"]["going_out"] is True
+    await undo(house, "Kim", record.id)
+    assert await whole_answer(house, event_id, kim) == before
+
+
+async def test_an_undo_from_before_going_out_keeps_the_members_go_out(house: House) -> None:
+    """An Undo written before #57 has no ``going_out``: it puts the rest back and keeps Kim's."""
+    event_id = await going_out(house)
+    kim = house["Kim"].id
+    before = await whole_answer(house, event_id, kim)
+    await tool(house, "draft_role", DINNER | {"role": "cook", "offer": True}, who="Kim")
+    [record] = [r for r in await rows(house) if r.kind == DraftKind.ROLE.value]
+    async with house.sessionmaker() as db:
+        row = await db.get(AssistantDraftRow, record.id)
+        assert row is not None
+        old = row.payload["undo"]
+        written = {side: {k: v for k, v in old[side].items() if k != "going_out"} for side in ("answer", "after")}
+        row.payload = {**row.payload, "undo": {**old, **written}}  # a new value, so the row saves it
+        await db.commit()
+    [record] = [r for r in await rows(house) if r.kind == DraftKind.ROLE.value]
+    assert "going_out" not in record.payload["undo"]["answer"]
+    await undo(house, "Kim", record.id)
+    assert await whole_answer(house, event_id, kim) == before
+
+
+async def test_the_only_nominator_out_through_the_assistant_and_back(house: House) -> None:
+    """Sam, the only nominator, answers Out through the assistant: nothing is live, so Kim is in
+    at home again and told. Sam's Undo makes him Go out again, with his nomination; Kim stays
+    in at home, where the reset left her, and can answer Go out again."""
+    event_id = await going_out(house)
+    sam, kim = house["Sam"].id, house["Kim"].id
+    before = await whole_answer(house, event_id, sam)
+    await tool(house, "draft_answer", DINNER | {"answer": "out"})
+    [record] = [r for r in await rows(house) if r.kind == DraftKind.ANSWER.value]
+    assert not (await whole_answer(house, event_id, kim)).going_out
+    assert [e.kind for e in await house.outbox()].count("going_out_at_home") == 1  # Kim's, not Sam's
+    await undo(house, "Sam", record.id)
+    assert await whole_answer(house, event_id, sam) == before
+    async with house.sessionmaker() as db:
+        ctx = await load(db, await house.event(event_id))
+    assert ctx.live_nominations and not ctx.response_of(kim).going_out  # type: ignore[union-attr]
+
+
+async def test_undo_back_to_maybe_ends_the_last_nomination(house: House) -> None:
+    """Sam was a maybe; the assistant answers him in, he nominates the only place and stays in
+    at home, and Kim answers Go out. His Undo makes him a maybe again, so nothing is live: Kim
+    is in at home again, told so, and audited."""
+    await house.add_item("Noodle Bar", Mode.DINE_IN, cuisine="Thai")
+    event_id = await collecting(house, "Kim")
+    await act(house, calls.respond, house["Sam"], event_id, Status.MAYBE)
+    await tool(house, "draft_answer", DINNER | {"answer": "in"})
+    [record] = [r for r in await rows(house) if r.kind == DraftKind.ANSWER.value]
+    await act(house, going_out_service.nominate, house["Sam"], event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.respond, house["Sam"], event_id, Status.IN, going_out=False)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await undo(house, "Sam", record.id)
+    kim = house["Kim"].id
+    assert (await answer_of(house, event_id, house["Sam"].id))[0] is Status.MAYBE
+    assert not (await whole_answer(house, event_id, kim)).going_out
+    told = [e for e in await house.outbox() if e.kind == "going_out_at_home"]
+    assert [e.payload["member"]["id"] for e in told] == [kim]
+    reset = (await house.audits("event.going_out_reset"))[-1]
+    assert (reset.actor_member_id, reset.payload) == (house["Sam"].id, {"members": [kim], "why": "answer"})

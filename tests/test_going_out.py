@@ -466,7 +466,9 @@ async def test_taking_back_the_last_nomination_turns_go_out_back_to_at_home(hous
     ctx = await house.context(event_id)
     assert not any(r.going_out for r in ctx.responses)
     assert ctx.response_of(house["Kim"].id).updated_at == answered.updated_at  # type: ignore[union-attr]
-    assert at_home_to(await house.outbox()) == sorted([house["Sam"].id, house["Kim"].id])
+    assert at_home_to(await house.outbox()) == [house["Kim"].id]  # Sam took it back, so he knows
+    reset_members = (await house.audits("event.going_out_reset"))[-1].payload["members"]
+    assert sorted(reset_members) == sorted([house["Sam"].id, house["Kim"].id])  # both are at home now
     reset = (await house.audits("event.going_out_reset"))[-1]
     assert (reset.actor_member_id, reset.payload["why"]) == (house["Sam"].id, "withdrawn")
     second = await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)

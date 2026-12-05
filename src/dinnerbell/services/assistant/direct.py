@@ -206,6 +206,7 @@ def _response_json(response: Response | None) -> dict[str, Any] | None:
         "late": response.late,
         "vote_counts": response.vote_counts,
         "usual_offers_done": response.usual_offers_done,
+        "going_out": response.going_out,  # #57: Go out or In, at home
         # Only an out can be away's, as the call keeps it.
         "away_until": response.away_until.isoformat()
         if response.away_until and response.status is Status.OUT
@@ -231,8 +232,17 @@ def _response(raw: Mapping[str, Any]) -> Response:
         late=bool(raw["late"]),
         vote_counts=bool(raw["vote_counts"]),
         usual_offers_done=bool(raw["usual_offers_done"]),
+        going_out=bool(raw.get("going_out", False)),
         away_until=date.fromisoformat(str(raw["away_until"])) if raw["away_until"] else None,
     )
+
+
+def _same_answer(now: dict[str, Any] | None, after: Mapping[str, Any] | None) -> bool:
+    """Whether the answer is still as the action left it. An Undo written before going out
+    (#57) has no ``going_out``, so it isn't compared."""
+    if now is not None and after is not None and "going_out" not in after:
+        now = {k: v for k, v in now.items() if k != "going_out"}
+    return now == after
 
 
 def _suggested(ctx: CallContext, member_id: int) -> dict[str, list[Any]]:
@@ -648,13 +658,17 @@ async def _inverse_call(
             await calls.unvote(db, actor, event.id, pick.id, now=now)
             return ActionConfirmed(event.id, f"Undone. You took back your vote for {name}.")
         earlier = _response(back["answer"])
+        if "going_out" not in back["answer"]:
+            # An Undo written before going out (#57) never saw Go out, so it keeps the member's.
+            current = (await load(db, event)).response_of(earlier.member_id)
+            earlier = replace(earlier, going_out=current is not None and current.going_out)
         suggestions = None
         if kind is DraftKind.SUGGESTION:
             kept = back["suggestions"]
             suggestions = (tuple(int(i) for i in kept["items"]), tuple(str(t) for t in kept["texts"]))
 
         def expect(ctx: CallContext) -> None:
-            if _response_json(ctx.response_of(earlier.member_id)) != back.get("after"):
+            if not _same_answer(_response_json(ctx.response_of(earlier.member_id)), back.get("after")):
                 raise _moved(kind)
             if kind is DraftKind.SUGGESTION and _suggested(ctx, actor.id) != back.get("after_suggestions"):
                 raise _moved(kind)
