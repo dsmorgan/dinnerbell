@@ -145,6 +145,20 @@ def _connection_threads() -> list[threading.Thread]:
 
 
 @pytest.fixture(autouse=True)
+def _no_invalid_blocks() -> Iterator[None]:
+    """Every message and view a fake Slack receives passes ``tests/support/blockkit.py``. Slack
+    answers ``invalid_blocks`` for one that doesn't, which the app may only log, so a card or the
+    whole Home tab would vanish while the test still passed."""
+    from tests.support import fake_slack
+
+    fake_slack.INVALID.clear()
+    yield
+    invalid, fake_slack.INVALID[:] = list(fake_slack.INVALID), []
+    if invalid:
+        pytest.fail("Slack would refuse these blocks:\n  " + "\n  ".join(invalid), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_env(monkeypatch: pytest.MonkeyPatch) -> None:
     import os
 

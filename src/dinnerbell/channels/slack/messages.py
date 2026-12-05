@@ -1228,9 +1228,9 @@ class GoingOutCard:
         out: list[Block] = []
         if self.can_nominate:
             out.append(button(labels.NOMINATE, ids.NOMINATE, ids.card_value(event.id, event.run)))
-        for nomination_id, place in self.yours[:MAX_OWN_NOMINATIONS]:
+        for n, (nomination_id, place) in enumerate(self.yours[:MAX_OWN_NOMINATIONS], start=1):
             value = ids.nomination_value(event.id, event.run, nomination_id)
-            out.append(button(f"Take back {clip(place, 50)}", ids.WITHDRAW_NOMINATION, value))
+            out.append(button(f"Take back {clip(place, 50)}", ids.withdraw_nomination_action(n), value))
         return out
 
     def lines(self) -> list[str]:

@@ -80,7 +80,21 @@ NOMINATE = "nominate"
 """**Nominate a place** on a member's card and Home while answers are open (#57): opens the
 nominate modal for the run it names. A ``card_value``."""
 WITHDRAW_NOMINATION = "withdraw_nomination"
-"""**Take back** beside your own nomination on your card and Home (#57). A ``nomination_value``."""
+"""The prefix of **Take back** beside your own nominations on your card and Home (#57). Slack
+refuses two buttons with one action ID in a block, so each is ``withdraw_nomination_<n>``, its
+place in the row (``withdraw_nomination_action``). Each a ``nomination_value``."""
+WITHDRAW_NOMINATIONS = frozenset(f"{WITHDRAW_NOMINATION}_{n}" for n in range(1, 4))
+"""Every **Take back** action ID: a member nominates at most three places."""
+
+
+def withdraw_nomination_action(n: int) -> str:
+    """The action ID of the ``n``-th **Take back** in a row, from 1."""
+    action_id = f"{WITHDRAW_NOMINATION}_{n}"
+    if action_id not in WITHDRAW_NOMINATIONS:
+        raise ValueError(f"no Take back button {n}")
+    return action_id
+
+
 SWITCH_GO_OUT = "switch_go_out"
 """**Go out** on the direct message about a new nomination (#57): answers you Go out on the run
 the message named. A ``card_value``."""
