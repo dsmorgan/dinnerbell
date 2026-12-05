@@ -64,7 +64,7 @@ from dinnerbell.channels.slack.messages import (
 from dinnerbell.domain import labels
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.badges import BADGES, BadgeKey, Tier, highest_tiers, next_up
-from dinnerbell.domain.catalog import MODE_ORDER, CatalogItem, ItemKind, Mode, Tag
+from dinnerbell.domain.catalog import MODE_ORDER, CatalogItem, ItemKind, Mode, Tag, name_key
 from dinnerbell.domain.events import (
     CANCEL_NOTE_MAX,
     JOIN_LATE_PROMPT,
@@ -456,7 +456,12 @@ def nominate_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     """**Nominate a place** (#57): a restaurant marked dine-in, a place by name with its cuisine,
     or **Let Dinnerbell pick**. ``origin.run`` is the run of the call, which nominating checks."""
     blocks: list[Block] = [_intro(v), context(NOMINATE_NOTE)]
-    groups, _ = _item_groups(v.dine_in_items)
+    nominated = {name_key(n.place) for n in v.nominations if not n.dinnerbell_picks}
+
+    def already(item: CatalogItem) -> str | None:  # as the add modal marks a pick (#77)
+        return "already nominated" if name_key(item.name) in nominated else None
+
+    groups, _ = _item_groups(v.dine_in_items, hint=already)
     if groups:
         catalog = {"type": "static_select", "option_groups": _with_none(groups), **NOTHING_PICKED}
         blocks.append(_input("item", "From the catalog", catalog))
@@ -497,6 +502,21 @@ def parse_nomination(values: Any) -> NominationInput:
     if item is not None and text is not None:
         raise FormError("free_text", BOTH_ITEMS)
     return NominationInput(item_id=item, free_text=text, cuisine_id=_picked(values, "cuisine") if text else None)
+
+
+def nomination_errors(v: EventView, form: NominationInput) -> dict[str, str]:
+    """Before the nominate modal closes: a place by name with no cuisine, unless the catalog has
+    it as a dine-in restaurant, as ``going_out.nominate`` reads it. The error shows under
+    **Cuisine**, or under the name when the household has no cuisines to choose from."""
+    if form.free_text is None or form.cuisine_id is not None:
+        return {}
+    key = name_key(form.free_text)
+    if any(i.kind is ItemKind.RESTAURANT and name_key(i.name) == key for i in v.dine_in_items):
+        return {}
+    return {"cuisine" if v.cuisine_tags else "free_text": NAMED_PLACE_NEEDS_CUISINE}
+
+
+NAMED_PLACE_NEEDS_CUISINE = "Choose a cuisine for a place by name, so variety and vetoes still work."
 
 
 GOING_OUT_MODALS = {
