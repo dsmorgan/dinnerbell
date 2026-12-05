@@ -1409,9 +1409,15 @@ def ranked_places(proposals: Iterable[Proposal]) -> frozenset[int]:
     )
 
 
+NO_OFFERS_OUT = "Going out has no cooking, pickup, or ordering, so there's nothing to offer."
+
+
 def check_can_offer_role(event: Event, actor: Member, mine: Response | None, *, invited: bool = False) -> None:
     """FR-8 and #76: role offers go with answering, while answers are open; a late joiner who's
-    taking part can still offer one while voting, as part of their late answer."""
+    taking part can still offer one while voting, as part of their late answer. Not while the
+    household is going out, may be (a tie), or decided to: going out has no roles (#57)."""
+    if event.going_out in {GoingOut.OUT, GoingOut.TIED} or event.decided_mode is Mode.DINE_IN:
+        raise EventRuleViolation(NO_OFFERS_OUT, code="going_out")
     if event.state is EventState.VOTING and mine is not None and mine.late and mine.is_in and actor.active:
         return
     check_can_respond(event, actor, invited=invited)
