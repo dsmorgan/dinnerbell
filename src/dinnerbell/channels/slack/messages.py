@@ -1256,8 +1256,9 @@ GOING_OUT_REFUSALS: dict[str, str | None] = {
 }
 """A short line for each refusal of going out (#57), by the service's code. None keeps the
 service's own words, which name the place."""
-SHARED_CODES = frozenset({"not_in", "no_cuisine", "doesnt_fit", "not_tied", "not_coordinator"})
-"""Codes other rules raise too, such as voting's ``not_in``: their line is only for a going-out
+SHARED_CODES = frozenset({"not_in", "no_cuisine", "doesnt_fit", "not_tied", "not_coordinator", "going_out"})
+"""Codes other rules raise too, such as voting's ``not_in``, or ``going_out`` from Assign roles on
+a decision to go out, whose own words say to re-run the call: their line is only for a going-out
 action (``going_out_refusal(..., going_out_action=True)``)."""
 
 
