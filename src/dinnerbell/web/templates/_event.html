@@ -347,8 +347,19 @@
         {% for c in p.info.item.cuisines %}<span class="chip tag-cuisine">{{ c }}</span>{% endfor %}
       </div>
       <p class="small reasons">{{ p.info.reasons|join(" ") }}</p>
-      <p class="small votes">{{ p.info.votes }} vote{{ "" if p.info.votes == 1 else "s" }}{% if p.info.counted %}: {{ p.info.counted|map(attribute="name")|join(", ") }}{% endif %}
-        {%- if p.info.not_counted %} · not counted: {% for n in p.info.not_counted %}{{ n.name }} (late){{ ", " if not loop.last }}{% endfor %}{% endif %}</p>
+      {#- Who voted, as pills after the count (#401): yours marked, a late vote that doesn't count
+          outlined with "(late)". The names stay text, so a screen reader reads them. -#}
+      <div class="small votes"><span class="vote-count">{{ p.info.votes }} vote{{ "" if p.info.votes == 1 else "s" }}</span>
+        {%- if p.info.voters %}
+        <ul class="voters" role="list" aria-label="Who voted">
+          {%- for n in p.info.counted %}
+          <li class="chip voter{% if n.id == principal.member.id %} you{% endif %}">{{ n.name }}{% if n.id == principal.member.id %}<span class="visually-hidden"> (you)</span>{% endif %}</li>
+          {%- endfor %}
+          {%- for n in p.info.not_counted %}
+          <li class="chip voter late{% if n.id == principal.member.id %} you{% endif %}">{{ n.name }} (late)<span class="visually-hidden">{% if n.id == principal.member.id %}, you{% endif %}, not counted</span></li>
+          {%- endfor %}
+        </ul>
+        {%- endif %}</div>
       {% for w in p.info.warnings %}<p class="small warning">{{ w }}</p>{% endfor %}
       {#- Only the late joiner sees which picks miss their own stances or needs (FR-29). -#}
       {% if p.not_for_me %}<p class="small warning">⚠ This proposal doesn't fit your preferences.</p>{% endif %}

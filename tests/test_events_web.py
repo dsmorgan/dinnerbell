@@ -229,7 +229,8 @@ def test_vote_lock_and_mark_done(admin: TestClient, clock: FakeClock, migrated: 
     assert "Proposals" in html and "Lock this" in html and "New to the household." in html
     first, second = proposal_ids(migrated)
     voted = htmx(admin, f"/events/{event_id}/proposals/{first}/vote", {})
-    assert voted.status_code == 200 and "1 vote: admin" in page(voted)
+    assert voted.status_code == 200 and "1 vote</span>" in voted.text
+    assert '<li class="chip voter you">admin<span class="visually-hidden"> (you)</span></li>' in voted.text
     htmx(admin, f"/events/{event_id}/proposals/{first}/unvote", {})
     assert rows(migrated, VoteRow) == []
     added = htmx(admin, f"/events/{event_id}/proposals", {"mode": "pickup", "free_text": "Pho Place", "cuisine_id": ""})

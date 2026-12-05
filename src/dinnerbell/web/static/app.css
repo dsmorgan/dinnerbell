@@ -795,6 +795,19 @@ ins { color: var(--ok); text-decoration: none; }
 .proposal { border: 1px solid var(--line); border-radius: var(--radius-control); padding: 0.7rem 0.8rem; margin-bottom: 0.5rem; }
 .proposal p { margin: 0.3rem 0; }
 .proposal .button-row { margin: 0.4rem 0 0; }
+/* Who voted (#401): a pill per voter after the count, wrapping on a phone. A counted vote is
+   --text on --button inside --button-line. Yours is --accent-text on --accent, heavier, with an
+   --accent ring, so it doesn't rest on color alone. A late vote that doesn't count is --muted
+   inside a dashed --button-line, with no fill, and keeps "(late)". A late vote that's yours keeps
+   the late style, plus the weight and the ring. The pills fill the rest of the count's line, then
+   wrap. Each edge or fill keeps 3:1 on --surface and --bg, and each text 4.5:1 on its pill, in
+   both themes. role="list" keeps the list and its label in Safari, which drops them with
+   list-style: none. */
+.proposal .votes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.5rem; margin: 0.3rem 0; }
+.voters { flex: 1 1 12rem; display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0; padding: 0; min-width: 0; }
+.chip.voter { max-width: 100%; overflow-wrap: anywhere; background: var(--button); border-color: var(--button-line); color: var(--text); }
+.chip.voter.you { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 800; outline: 2px solid var(--accent); outline-offset: 1px; }
+.chip.voter.late { background: transparent; border-style: dashed; border-color: var(--button-line); color: var(--muted); }
 .decision { border-top: 1px solid var(--hair); padding-top: 0.6rem; margin-top: 0.4rem; }
 .decision h3 { margin-top: 0; }
 .assignments { list-style: none; padding: 0; margin: 0.3rem 0 0.7rem; }

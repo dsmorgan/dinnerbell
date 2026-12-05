@@ -927,7 +927,8 @@ async def test_slack_clears_the_way_with_either_way(slack: Slack, house: House) 
 
 def _proposal_card(html: str, item_id: int) -> str:
     """The proposal on the event page whose way posts to ``item_id``'s pick, as one string."""
-    cards = re.findall(r'<li class="proposal">.*?</li>', html, re.S)
+    # Up to the next proposal or the list's end: a proposal holds its voters' pills as list items (#401).
+    cards = re.findall(r'<li class="proposal">.*?(?=<li class="proposal">|</ol>)', html, re.S)
     (card,) = [c for c in cards if f"/proposals/{item_id}/" in c]
     return card
 
