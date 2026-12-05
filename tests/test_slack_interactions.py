@@ -413,7 +413,13 @@ async def test_add_proposal_modal_and_submission(slack: Slack, house: House) -> 
     assert body(await slack.submit("Sam", ids.PROPOSAL_VIEW, nothing, event_id))["errors"] == {
         "free_text": "Pick something from the catalog, or type something new."
     }
-    no_mode = state(free_text={"value": "Enchiladas"}, cuisine={"selected_option": {"value": str(mexican)}})
+    # Slack sends every input block, an empty select as null; a modal with no How at all is one
+    # drawn while the household is going out (#57).
+    no_mode = state(
+        mode={"selected_option": None},
+        free_text={"value": "Enchiladas"},
+        cuisine={"selected_option": {"value": str(mexican)}},
+    )
     assert "mode" in body(await slack.submit("Sam", ids.PROPOSAL_VIEW, no_mode, event_id))["errors"]
 
     good = state(
@@ -523,6 +529,7 @@ async def test_home_shows_todays_calls_and_quick_buttons(slack: Slack, house: Ho
         "card_offer_pickup",
         "card_offer_order",
         "card_coordinate",
+        "nominate",  # Nominate a place to go out (#57)
         "card_details",
         "invite_guest",
         "link_event",

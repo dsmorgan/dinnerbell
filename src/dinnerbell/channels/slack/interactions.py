@@ -28,7 +28,7 @@ import contextlib
 import contextvars
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -62,6 +62,7 @@ from dinnerbell.channels.slack.messages import (
     Message,
     RenderContext,
     card_live,
+    going_out_refusal,
     join_late_vote_prompt,
     labelled,
     posted_reply,
@@ -76,6 +77,7 @@ from dinnerbell.channels.slack.views import (
     FormError,
     HomeLinks,
     InviteInput,
+    NominationInput,
     adjust_modal,
     adjust_opened,
     art_wanted,
@@ -86,10 +88,13 @@ from dinnerbell.channels.slack.views import (
     decision_time_modal,
     details_modal,
     feedback_modal,
+    going_out_card,
+    going_out_modal,
     held_badges,
     home_view,
     invite_modal,
     log_modal,
+    nominate_modal,
     offer_modal,
     parse_adjust,
     parse_assign,
@@ -100,15 +105,18 @@ from dinnerbell.channels.slack.views import (
     parse_feedback,
     parse_invite,
     parse_log,
+    parse_nomination,
     parse_offer,
     parse_proposal,
     pick_modal,
     proposal_modal,
 )
 from dinnerbell.config import is_test_instance
+from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import (
+    CHOOSING_GOING_OUT,
     GUESTS_DONT,
     LEAD_ROLE,
     MODE_ROLES,
@@ -120,6 +128,7 @@ from dinnerbell.domain.events import (
     InvalidResponse,
     JoinLateFirst,
     RoleOffer,
+    Status,
     Window,
     check_can_break_tie,
     check_can_cancel,
@@ -155,6 +164,7 @@ from dinnerbell.services import (
     discard,
     event_views,
     feedback,
+    going_out,
     guests,
     meals,
     offers,
@@ -235,6 +245,17 @@ LATE_SWITCHED = {
     (ids.LateSwitch.VOTE_COUNTS, False): "{name}'s vote doesn't count now.",
 }
 UNVOTED = "Vote taken back."
+GOING_OUT_SAID = {
+    True: "You're in, and you'd go out. Thanks!",
+    False: "You're in, at home. Thanks!",
+}
+"""The reply to **Go out** and **In, at home** (#57)."""
+KEPT_GOING_OUT = "You're in, and still going out. To eat at home instead, tap In, at home."
+"""The reply to **In** on a card from before the split, from someone who answered Go out: In keeps
+it (#57), and says so."""
+NOMINATED = "Place nominated. You're in, and you'd go out."
+TAKEN_BACK = "Nomination taken back. Your answer stays as it is."
+CHOSEN = {True: "The household is going out.", False: "The household is eating at home."}
 FEEDBACK_SAVED = "Thanks for the feedback! Only you see it."
 FEEDBACK_NONE = "Got it: no feedback from you on this meal."
 SETTLE_TIMEOUT_SECONDS = 10.0
@@ -456,6 +477,15 @@ class Interactions:
         async def decision_time_view(ack: Ack, body: dict[str, Any]) -> None:
             await self._submission(ack, body, "decision_time")
 
+        async def nominate_view(ack: Ack, body: dict[str, Any]) -> None:
+            await self._submission(ack, body, "nominate")
+
+        async def go_out_view(ack: Ack, body: dict[str, Any]) -> None:
+            await self._submission(ack, body, "go_out")
+
+        async def stay_in_view(ack: Ack, body: dict[str, Any]) -> None:
+            await self._submission(ack, body, "stay_in")
+
         async def lock_view(ack: Ack, body: dict[str, Any]) -> None:
             await self._submission(ack, body, "lock")
 
@@ -487,6 +517,9 @@ class Interactions:
         app.view(ids.ADJUST_VIEW)(adjust_view)
         app.view(ids.AWAY_VIEW)(away_view)
         app.view(ids.DECISION_TIME_VIEW)(decision_time_view)
+        app.view(ids.NOMINATE_VIEW)(nominate_view)
+        app.view(ids.GO_OUT_VIEW)(go_out_view)
+        app.view(ids.STAY_IN_VIEW)(stay_in_view)
         app.view(ids.LOCK_VIEW)(lock_view)
         app.view(ids.BREAK_TIE_VIEW)(break_tie_view)
         app.view(ids.OFFER_VIEW)(offer_view)
@@ -841,7 +874,7 @@ class Interactions:
             else:
                 notice = done
         except SHOWN_ERRORS as exc:
-            notice = str(exc)
+            notice = going_out_refusal(exc)
             activity.refused(exc, notice, member)
         except IllegalTransition as exc:
             lost = friendly(exc)
@@ -956,6 +989,15 @@ class Interactions:
             return await self._admin_guest(member, action_id, value)
         if action_id in ids.CARD_ACTIONS:
             return await self._card_tap(member, source, action_id, value, trigger, tap)
+        if action_id == ids.NOMINATE:
+            return await self._open_nominate(member, source, value, trigger)
+        if action_id == ids.WITHDRAW_NOMINATION:
+            return await self._withdraw_nomination(member, source, value, tap)
+        if action_id == ids.SWITCH_GO_OUT:
+            return await self._switch_go_out(member, value)
+        if action_id in ids.CHOOSE_GOING_OUT:
+            event_id, run = ids.parse_card(value)
+            return await self._choose_going_out(member, event_id, ids.CHOOSE_GOING_OUT[action_id], run)
         if action_id == ids.ANSWER:
             await self._answer(member, source, value, tap)
             return None
@@ -1002,7 +1044,10 @@ class Interactions:
             if action_id in ids.RESPOND:
                 event_id = ids.parse_event(value)
                 await calls.respond(db, member, event_id, ids.RESPOND[action_id], now=now)
-                return await self._confirm(db, member, source, event_id, action_id)
+                kept = await self._kept_going_out(db, member, event_id, action_id)
+                if kept is not None and not self._on_call_message(source):
+                    return kept
+                return await self._confirm(db, member, source, event_id, action_id, notice=kept)
             if action_id in ids.OFFER:
                 role = ids.OFFER[action_id]
                 event_id = ids.parse_event(value)
@@ -1063,12 +1108,19 @@ class Interactions:
         raise ids.BadValue("unknown action")
 
     async def _confirm(
-        self, db: AsyncSession, member: Member, source: Source, event_id: int, action_id: str
+        self,
+        db: AsyncSession,
+        member: Member,
+        source: Source,
+        event_id: int,
+        action_id: str,
+        *,
+        notice: str | None = None,
     ) -> str | None:
         """The answer to a tap that worked: a Your answer card on the call message, or a line of
         text on the Home tab and an older reminder, whose buttons don't name a run."""
         if self._on_call_message(source):
-            await self._post_card(db, member, source, event_id)
+            await self._post_card(db, member, source, event_id, notice=notice)
             return None
         view = await event_views.event_view(db, member, event_id, now=self.clock())
         return CONFIRM[action_id].format(slot=view.event.slot.value)
@@ -1165,6 +1217,7 @@ class Interactions:
             not_for_you=view.not_for_me,
             away_line=view.away_line,
             away_end=view.away_end,
+            going_out=going_out_card(view),
         )
 
     @contextlib.asynccontextmanager
@@ -1188,14 +1241,30 @@ class Interactions:
                 del self.card_locks[key]
 
     async def _post_card(
-        self, db: AsyncSession, member: Member, source: Source, event_id: int, *, run: int | None = None
+        self,
+        db: AsyncSession,
+        member: Member,
+        source: Source,
+        event_id: int,
+        *,
+        run: int | None = None,
+        notice: str | None = None,
     ) -> None:
         """After a tap on the call message: a new card. Never through the tap's response_url,
         which belongs to the call message everyone sees. ``run`` is the run the tapped button
         named, if it named one; a card for an earlier run says the call moved on."""
         async with self._card_lock(source.user_id, event_id):
             view = await event_views.event_view(db, member, event_id, now=self.clock())
-            await self._send_card(source, self._card(view, member, run=run), member)
+            await self._send_card(source, self._card(view, member, run=run, notice=notice), member)
+
+    async def _kept_going_out(self, db: AsyncSession, member: Member, event_id: int, action_id: str) -> str | None:
+        """After **In** from before the split (#57): ``KEPT_GOING_OUT`` when it kept the member
+        going out, so the tap says what it did. None otherwise."""
+        if ids.RESPOND.get(action_id, ids.CARD_RESPOND.get(action_id)) is not Status.IN:
+            return None
+        view = await event_views.event_view(db, member, event_id, now=self.clock())
+        mine = view.mine
+        return KEPT_GOING_OUT if mine is not None and mine.is_in and mine.going_out else None
 
     async def _answer(self, member: Member, source: Source, value: object, tap: Tap) -> None:
         """**Answer** on the call message: post the tapper's card for the run the message showed.
@@ -1277,8 +1346,9 @@ class Interactions:
             view = await event_views.event_view(db, member, event_id, now=self.clock())
         if refusal is not None:
             moved_on = view.event.run != run or not card_live(view.info, view.mine)
-            _refused(refusal, str(refusal), member, event_id, action_id, moved_on=moved_on)
-            return str(refusal)
+            shown = going_out_refusal(refusal)
+            _refused(refusal, shown, member, event_id, action_id, moved_on=moved_on)
+            return shown
         return said or home_done(action_id, view.event.slot.value)
 
     async def _card_tap_locked(
@@ -1299,9 +1369,11 @@ class Interactions:
             try:
                 if action_id == ids.CARD_DETAILS:
                     return await self._card_details(db, member, source, event_id, run, trigger)
-                await self._card_change(db, member, action_id, event_id, run)
+                said = await self._card_change(db, member, action_id, event_id, run)
+                if said == KEPT_GOING_OUT:  # the card says what In did (#57)
+                    notice = said
             except SHOWN_ERRORS as exc:
-                notice, refusal = str(exc), exc
+                notice, refusal = going_out_refusal(exc), exc
             except IllegalTransition as exc:
                 notice, refusal = str(friendly(exc)), friendly(exc)
             view = await event_views.event_view(db, member, event_id, now=self.clock())
@@ -1327,7 +1399,13 @@ class Interactions:
         now = self.clock()
         if action_id in ids.CARD_RESPOND:
             await calls.respond(db, member, event_id, ids.CARD_RESPOND[action_id], run=run, now=now)
-        elif action_id in ids.CARD_OFFER:
+            return await self._kept_going_out(db, member, event_id, action_id)
+        if action_id in ids.CARD_GOING_OUT:  # In, at home or Go out (#57)
+            out = ids.CARD_GOING_OUT[action_id]
+            with _going_out_words():
+                await calls.respond(db, member, event_id, Status.IN, going_out=out, run=run, now=now)
+            return GOING_OUT_SAID[out]
+        if action_id in ids.CARD_OFFER:
             await calls.offer_role(db, member, event_id, ids.CARD_OFFER[action_id], True, run=run, now=now)
         elif action_id in ids.CARD_WITHDRAW:
             await calls.offer_role(db, member, event_id, ids.CARD_WITHDRAW[action_id], False, run=run, now=now)
@@ -1359,7 +1437,8 @@ class Interactions:
         ordinary message, and the bot's own. ``_action`` checked that the DM is this member's.
         If it can't be edited, a line of text says what happened instead."""
         me = PersonInfo(member.id, member.display_name)
-        reminder: ResponseReminder | GuestInvited = ResponseReminder(view.info, me, member.is_guest)
+        split = going_out_card(view).split
+        reminder: ResponseReminder | GuestInvited = ResponseReminder(view.info, me, member.is_guest, going_out=split)
         if member.is_guest:  # their invitation, which has In and Out only (#38)
             inviter = next((g.invited_by for g in view.guests if g.person.id == member.id), None)
             reminder = GuestInvited(view.info, me, inviter or PersonInfo(0, "A member"))
@@ -1371,7 +1450,7 @@ class Interactions:
                 return notice
             except SLACK_ERRORS as exc:
                 log.warning("slack reminder not updated", extra={"error": str(exc), "member_id": member.id})
-        return notice or your_answer_text(view.info, view.mine, run=run)  # tell() escapes it
+        return notice or your_answer_text(view.info, view.mine, run=run, split=split)  # tell() escapes it
 
     async def _open_modal(
         self, db: AsyncSession, member: Member, source: Source, action_id: str, event_id: int, trigger: object
@@ -1386,6 +1465,8 @@ class Interactions:
             # Named for the run it was drawn for, so a save after a restart changes nothing.
             await self.api.open_view(trigger, details_modal(view, replace(origin, run=view.event.run)))
         else:
+            if view.choosing_going_out:  # #57
+                return going_out_refusal(EventRuleViolation(CHOOSING_GOING_OUT, code="choosing_going_out"))
             if not view.can.propose:
                 return "You can add proposals only while voting is open."
             # Someone who isn't in is asked to join late on the modal, which names the run (#76).
@@ -1482,7 +1563,7 @@ class Interactions:
         # The rules Adjust saves with, with nothing to change: anyone who may not is told why.
         await coordinator.plan_adjustment(db, member, event_id, Adjustment(), opened=Adjustment(), run=run)
         view = await event_views.event_view(db, member, event_id, now=self.clock())
-        if view.roles is None:  # pragma: no cover - a decided call has its pick and mode
+        if view.decision is None:  # pragma: no cover - plan_adjustment refuses a call that isn't decided
             raise EventRuleViolation("There's no decision to change.", code="not_decided")
         opened = adjust_opened(view)
         origin = ids.ViewOrigin(event_id, source.channel_id, home=source.home, run=run, opened=opened)
@@ -1526,6 +1607,90 @@ class Interactions:
             view = await event_views.event_view(db, member, event_id, now=self.clock())
         return adjusted(changed, view, opened)
 
+    # Going out (#57) ---------------------------------------------------------------------------
+
+    async def _open_nominate(self, member: Member, source: Source, value: object, trigger: object) -> str | None:
+        """**Nominate a place** on a card or Home: open the modal for the run it names, for someone
+        who may nominate. Anyone else is told why not. Nominating checks it all again."""
+        event_id, run = ids.parse_card(value)
+        if not isinstance(trigger, str) or not trigger:
+            raise ids.BadValue("no trigger")
+        async with self.sessionmaker() as db:
+            view = await event_views.event_view(db, member, event_id, now=self.clock())
+        check_run(view.event, run)
+        if not view.can.nominate:
+            with _going_out_words():
+                going_out_rules.check_can_nominate(view.event, member, view.mine)
+            mine = sum(1 for n in view.nominations if n.mine)
+            if mine >= going_out_rules.MAX_NOMINATIONS_PER_MEMBER:
+                raise EventRuleViolation(going_out_rules.NOMINATED_ENOUGH, code="nominated_enough")
+            raise EventRuleViolation(going_out_rules.TOO_MANY_NOMINATIONS, code="too_many_nominations")
+        origin = ids.ViewOrigin(event_id, source.channel_id, home=source.home, run=run)
+        await self.api.open_view(trigger, nominate_modal(view, origin))
+        return None
+
+    async def _nominate(self, member: Member, event_id: int, form: NominationInput, run: int | None) -> str:
+        async with self.sessionmaker() as db:
+            with _going_out_words():
+                await going_out.nominate(
+                    db,
+                    member,
+                    event_id,
+                    item_id=form.item_id,
+                    free_text=form.free_text,
+                    cuisine_id=form.cuisine_id,
+                    dinnerbell_picks=form.dinnerbell_picks,
+                    run=run,
+                    now=self.clock(),
+                )
+        return NOMINATED
+
+    async def _withdraw_nomination(self, member: Member, source: Source, value: object, tap: Tap) -> Done:
+        """**Take back** on a card or Home, for the run it names. On a card, the card is drawn
+        again, as for any card tap; on Home, Home is."""
+        event_id, run, nomination_id = ids.parse_nomination(value)
+        on_card = self._on_call_message(source) and tap.ephemeral
+        if not source.home and not on_card:
+            raise ids.BadValue("Take back is drawn only on cards and Home")
+        async with self._card_lock(source.user_id, event_id):
+            notice: str | None = TAKEN_BACK
+            refusal: Exception | None = None
+            async with self.sessionmaker() as db:
+                try:
+                    with _going_out_words():
+                        await going_out.withdraw(db, member, event_id, nomination_id, run=run, now=self.clock())
+                except SHOWN_ERRORS as exc:
+                    notice, refusal = str(exc), exc
+                view = await event_views.event_view(db, member, event_id, now=self.clock())
+            moved_on = view.event.run != run or view.event.state is not EventState.COLLECTING
+            if refusal is not None and notice is not None:
+                _refused(refusal, notice, member, event_id, ids.WITHDRAW_NOMINATION, moved_on=moved_on)
+            if source.home:
+                await self._republish_home(source, member, notice)
+                return Published.HOME
+            if moved_on:
+                await self._send_card(source, self._card(view, member, run=run), member, tap)
+                return notice
+            await self._send_card(source, self._card(view, member, run=run, notice=notice), member, tap)
+        return None
+
+    async def _switch_go_out(self, member: Member, value: object) -> str:
+        """**Go out** on the direct message about a new nomination: answer Go out on the run the
+        message named."""
+        event_id, run = ids.parse_card(value)
+        async with self.sessionmaker() as db:
+            with _going_out_words():
+                await calls.respond(db, member, event_id, Status.IN, going_out=True, run=run, now=self.clock())
+        return GOING_OUT_SAID[True]
+
+    async def _choose_going_out(self, member: Member, event_id: int, out: bool, run: int | None) -> str:
+        """**Go out** or **Stay in** after a tie, from the coordinator's message, Home, or the ⋯'s
+        confirmation, on the run it was drawn for."""
+        async with self.sessionmaker() as db:
+            with _going_out_words():
+                await going_out.choose(db, member, event_id, out=out, run=run, now=self.clock())
+        return CHOSEN[out]
+
     # Call it off and Close now (FR-56) ---------------------------------------------------------
 
     async def _open_end(
@@ -1547,6 +1712,10 @@ class Interactions:
         elif choice is ids.MenuChoice.MOVE:
             check_can_move_decision_time(view.event, member, now=self.clock())
             await self.api.open_view(trigger, decision_time_modal(view, origin))
+        elif choice in GOING_OUT_CHOICES:  # after a tie (#57)
+            with _going_out_words():
+                going_out_rules.check_can_choose(view.event, member)
+            await self.api.open_view(trigger, going_out_modal(view, GOING_OUT_CHOICES[choice], origin))
         else:
             window = check_can_close_window(view.event, member)
             # Past the window's deadline the call is advancing, so there's nothing to confirm.
@@ -1847,6 +2016,8 @@ class Interactions:
                 form = origin.window
             elif kind in CONFIRMS_A_PICK:
                 form = origin.proposal
+            elif kind in CHOOSES_GOING_OUT:
+                form = CHOOSES_GOING_OUT[kind]
             else:
                 form = FORMS[kind](values)
         except FormError as exc:
@@ -1888,6 +2059,10 @@ class Interactions:
                 return await self._adjust(member, origin, form)
             if kind == "away":
                 return await self._away(member, event_id, form)
+            if kind == "nominate":
+                return await self._nominate(member, event_id, form, origin.run)
+            if kind in CHOOSES_GOING_OUT:
+                return await self._choose_going_out(member, event_id, form, origin.run)
             async with self.sessionmaker() as db:
                 if kind == "details":
                     await calls.save_details(db, member, event_id, form, run=origin.run, now=self.clock())
@@ -2214,12 +2389,30 @@ FORMS: dict[str, Callable[[Any], Any]] = {
     "adjust": parse_adjust,
     "away": parse_away,
     "decision_time": parse_decision_time,
+    "nominate": parse_nomination,
 }
 """Each modal's form parser, by kind. The confirmations of Close now and ``CONFIRMS_A_PICK`` have
 no fields."""
 CONFIRMS_A_PICK = frozenset({"lock", "break_tie"})
 """The modals that confirm Lock this or Break the tie, whose metadata names the pick (#214)."""
-NAMES_A_RUN = frozenset({"cancel", "close", "feedback", "assign", "adjust", "away", "decision_time", *CONFIRMS_A_PICK})
+CHOOSES_GOING_OUT = {"go_out": True, "stay_in": False}
+"""The confirmations of **Go out** and **Stay in** from the call's ⋯ after a tie (#57): whether each
+goes out. They have no fields."""
+GOING_OUT_CHOICES = {ids.MenuChoice.GO_OUT: True, ids.MenuChoice.STAY_IN: False}
+NAMES_A_RUN = frozenset(
+    {
+        "cancel",
+        "close",
+        "feedback",
+        "assign",
+        "adjust",
+        "away",
+        "decision_time",
+        "nominate",
+        *CHOOSES_GOING_OUT,
+        *CONFIRMS_A_PICK,
+    }
+)
 """The modals whose metadata names the run they were opened for."""
 
 
@@ -2399,6 +2592,8 @@ def parse_cancel_args(
 
 def home_done(action_id: str, slot: str) -> str:
     """The line Home shows after a card button there worked (#84), as its older buttons did."""
+    if action_id in ids.CARD_GOING_OUT:
+        return GOING_OUT_SAID[ids.CARD_GOING_OUT[action_id]]
     if action_id in ids.CARD_RESPOND:
         return CONFIRM[ids.ACTION_FOR_STATUS[ids.CARD_RESPOND[action_id]]].format(slot=slot)
     if action_id in ids.CARD_OFFER:
@@ -2414,6 +2609,19 @@ def _get(data: object, *path: str) -> object:
             return None
         data = data.get(key)
     return data
+
+
+@contextlib.contextmanager
+def _going_out_words() -> Iterator[None]:
+    """Around a going-out action (#57): a refusal shows ``GOING_OUT_REFUSALS``' line for its code,
+    the shared codes too, with the code kept for the log."""
+    try:
+        yield
+    except EventRuleViolation as exc:
+        shown = going_out_refusal(exc, going_out_action=True)
+        if shown == str(exc):
+            raise
+        raise EventRuleViolation(shown, code=exc.code) from None
 
 
 def _refused(exc: Exception, notice: str, member: Member, event_id: int, action_id: str, *, moved_on: bool) -> None:

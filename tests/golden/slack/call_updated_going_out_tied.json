@@ -1,0 +1,97 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": "Dinner call · Thursday, Oct 22",
+        "type": "plain_text"
+      },
+      "type": "header"
+    },
+    {
+      "text": {
+        "text": "Thanks for answering! It's a tie between eating at home and going out. Alex chooses by *6:00 PM*. If nobody does, the household goes out.\nMissed the answers? Tap *I'm in (late)* to join.",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*In* · 3 people eating\n• <@U01ALEX> · can pick up\n• <@U02SAM> · +1 guest (Vegetarian) · can cook · eats after 6:40 PM · suggests Sam's Tacos\n    “Home late, but I'll cook if it's easy.”\n*Maybe:* <@U03KIM>\n*Coordinator:* <@U01ALEX>",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "roles",
+      "elements": [
+        {
+          "action_id": "join_late",
+          "text": {
+            "emoji": true,
+            "text": "I'm in (late)",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "block_id": "more",
+      "elements": [
+        {
+          "action_id": "link_event",
+          "text": {
+            "emoji": true,
+            "text": "View on web",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://dinnerbell.example.com/events/7"
+        },
+        {
+          "action_id": "call_menu",
+          "options": [
+            {
+              "text": {
+                "emoji": true,
+                "text": "Call it off",
+                "type": "plain_text"
+              },
+              "value": "cancel:7:1"
+            },
+            {
+              "text": {
+                "emoji": true,
+                "text": "Go out",
+                "type": "plain_text"
+              },
+              "value": "out:7:1"
+            },
+            {
+              "text": {
+                "emoji": true,
+                "text": "Stay in",
+                "type": "plain_text"
+              },
+              "value": "home:7:1"
+            },
+            {
+              "text": {
+                "emoji": true,
+                "text": "Move the decision time",
+                "type": "plain_text"
+              },
+              "value": "move:7:1"
+            }
+          ],
+          "type": "overflow"
+        }
+      ],
+      "type": "actions"
+    }
+  ],
+  "text": "Dinner call · Thursday, Oct 22: Thanks for answering! It's a tie between eating at home and going out. Alex chooses by 6:00 PM. If nobody does, the household goes out."
+}

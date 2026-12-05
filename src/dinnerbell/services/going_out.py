@@ -22,7 +22,6 @@ from dinnerbell.domain.events import EventRuleViolation, EventState, Proposal, P
 from dinnerbell.domain.going_out import (
     ALREADY_NOMINATED,
     DINNERBELL_PICKS_ALREADY,
-    DINNERBELL_PICKS_LABEL,
     NO_SUCH_NOMINATION,
     NOMINATIONS_CLOSED,
     NOT_YOUR_NOMINATION,
@@ -46,12 +45,7 @@ NO_CUISINE = "Choose a cuisine for it, so variety and vetoes still work."
 
 def place_name(ctx: CallContext, nomination: Nomination) -> str:
     """A nomination in words: the place's name, or "Let Dinnerbell pick"."""
-    if nomination.dinnerbell_picks:
-        return DINNERBELL_PICKS_LABEL
-    if nomination.item_id is not None:
-        item = ctx.items.get(nomination.item_id)
-        return item.name if item is not None else "A removed place"
-    return nomination.free_text or ""
+    return cc.nomination_place(ctx, nomination)
 
 
 def as_proposal(ctx: CallContext, nomination: Nomination) -> Proposal:

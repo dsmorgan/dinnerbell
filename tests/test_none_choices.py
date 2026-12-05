@@ -311,9 +311,10 @@ def test_every_slack_select_has_a_placeholder() -> None:
     assert [where for where, _, placeholder in found if not placeholder] == []
 
 
-CHECKBOXES = {o["text"]["text"] for o in views.CLEAR_TIMES.values()}
+CHECKBOXES = {*(o["text"]["text"] for o in views.CLEAR_TIMES.values()), labels.DINNERBELL_PICKS}
 """**No earliest time** and **No latest time** are checkboxes that clear a time, not choices in a
-menu, so they read as plain words."""
+menu, so they read as plain words. So is **Let Dinnerbell pick** on the nominate modal (#57), a
+real choice that only reads like none."""
 
 
 def test_slack_source_none_choices_are_bracketed() -> None:

@@ -255,6 +255,9 @@ class EventView:
     """The places nominated to go out to that count now: their nominators are in (#57)."""
     dine_in_items: tuple[CatalogItem, ...] = ()
     """Active restaurants marked dine-in, for **Nominate a place** (#57)."""
+    going_out_count: going_out_rules.GoingOutCount | None = None
+    """While answers are open on a call with a nomination, members in on time each way so far
+    (#57): In, at home against Go out. None otherwise."""
 
     @property
     def going_out(self) -> bool:
@@ -449,6 +452,12 @@ def _check_nominate(ctx: CallContext, actor: Member) -> None:
     going_out_rules.check_nomination_room(ctx.live_nominations, actor)
 
 
+def _going_out_count(ctx: CallContext) -> going_out_rules.GoingOutCount | None:
+    if ctx.event.is_offer or ctx.event.state is not EventState.COLLECTING or not ctx.live_nominations:
+        return None
+    return going_out_rules.count(ctx.responses, ctx.members)
+
+
 def _nominations(ctx: CallContext, actor: Member) -> tuple[NominationView, ...]:
     return tuple(
         NominationView(
@@ -585,6 +594,7 @@ def view(ctx: CallContext, actor: Member, today: date, now: datetime, *, any_tim
         meal=ctx.meal,
         nominations=_nominations(ctx, actor) if not ctx.event.is_offer else (),
         dine_in_items=tuple(i for i in active if Mode.DINE_IN in i.modes),
+        going_out_count=_going_out_count(ctx),
         # The viewer as the call read them, so a window they just set or ended shows (FR-63).
         **_away(ctx.members.get(actor.id, actor), today),
     )
