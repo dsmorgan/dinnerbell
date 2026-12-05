@@ -1293,6 +1293,8 @@ def _event_card(
     if coordinating is not None:
         lines.append(coordinating)
     lines += going.lines() if v.can.respond else []
+    if v.info.going_out_note and state in OPEN_STATES:  # why the household is eating at home after all (#57)
+        lines.append(f"_{escape(v.info.going_out_note)}_")
     if v.decision is not None:
         lines += _plan_lines(v, member_id)
     elif state is EventState.VOTING and v.choosing_going_out:  # #57: no picks are posted yet
