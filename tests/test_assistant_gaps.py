@@ -515,13 +515,16 @@ async def test_a_guests_needs_changed_since_the_draft_are_refused(house: House) 
 
 
 async def test_the_inviter_is_refused_for_a_guest_with_slack(house: House) -> None:
-    """A guest with Slack keeps sole control of their own needs, as of their own answers."""
+    """A guest with Slack keeps sole control of their own needs, as of their own answers. The
+    assistant's refusal reads as for no guest at all, so the model never learns who has Slack;
+    the service says why, as the call page does."""
     veg = await house.tag("Vegetarian", TagKind.DIETARY)
     event_id = await collecting(house)
     pat = await add_guest(house, "Pat", slack="U07PAT")
     await act(house, guests.invite, house["Kim"], event_id, guest_id=pat.id)
     args = DINNER | {"name": "Pat", "add": ["Vegetarian"], "remove": []}
-    assert await tool(house, "draft_guest_needs", args, who="Kim") == ToolResult(THEIR_OWN_NEEDS, is_error=True)
+    result = await tool(house, "draft_guest_needs", args, who="Kim")
+    assert result == ToolResult(call_drafts.NOT_YOUR_GUEST, is_error=True)
     with pytest.raises(EventRuleViolation) as refused:
         await act(house, guests.set_invited_guest_needs, house["Kim"], event_id, pat.id, frozenset({veg.id}))
     assert str(refused.value) == THEIR_OWN_NEEDS
