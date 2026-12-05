@@ -390,18 +390,20 @@ async def set_invited_guest_needs(
     run: int | None = None,
     now: datetime,
 ) -> Member:
-    """Whoever invited a guest to a call changes the guest's dietary needs while its answers are
-    open (FR-57, #400): the saved guest's needs, which hold on every call they're in. A call the
-    guest is in that's voting refuses it, as a member's own change is refused (``_check_needs``).
-    Audited as ``guest.updated``, as an admin's change is, with ``by`` the inviter, unless they
-    were those already. An admin changes any guest's on Admin > Members (``update_guest``)."""
+    """Whoever invited a guest without Slack to a call changes the guest's dietary needs while its
+    answers are open (FR-57, #400): the saved guest's needs, which hold on every call they're in,
+    so every call taking answers with them in it gets its messages refreshed. A guest with Slack
+    changes their own (``set_my_needs``). A call the guest is in that's voting refuses it, as a
+    member's own change is refused (``_check_needs``). Audited as ``guest.updated``, as an
+    admin's change is, with ``by`` the inviter, unless they were those already. An admin
+    changes any guest's on Admin > Members (``update_guest``)."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         check_run(event, run)
         ctx = await load(db, event)
         guest = ctx.members.get(guest_id)
         if guest is None or not guest.is_guest or guest_id not in ctx.invitations:
             raise NotFound(NO_SUCH_GUEST)
-        check_can_change_guest_needs(event, actor, ctx.invitations[guest_id])
+        check_can_change_guest_needs(event, actor, guest, ctx.invitations[guest_id])
         if needs == guest.dietary_needs:
             check_dietary_needs(needs, dietary_tag_ids=await _dietary_tag_ids(db, actor.household_id))
             return guest
@@ -409,10 +411,23 @@ async def set_invited_guest_needs(
         updated = await MemberRepository(db).update(actor.household_id, guest.id, now, dietary_needs=needs)
         payload = {"name": updated.display_name, "dietary_needs": sorted(needs), "by": "inviter"}
         await audit(db, actor.household_id, actor, "guest.updated", f"member:{guest.id}", payload, now)
-        ctx = await load(db, event)
-        await publish(db, ctx, cc.call_updated(ctx), now=now)
+        await _refresh_calls_with(db, guest, now=now)
         activity.action(db, "guest_needs", event, actor, guest_id=guest.id)
         return updated
+
+
+async def _refresh_calls_with(db: AsyncSession, guest: Member, *, now: datetime) -> None:
+    """The messages of every call taking answers that ``guest`` is invited to: their needs show
+    on each, not only on the call they were changed on."""
+    events = EventRepository(db)
+    invitations = InvitationRepository(db)
+    for event_id in await events.open_ids(guest.household_id):
+        event = await events.get(guest.household_id, event_id)
+        if event is None or event.is_offer or event.state is not EventState.COLLECTING:
+            continue
+        if guest.id in await invitations.for_event(guest.household_id, event.id):
+            ctx = await load(db, event)
+            await publish(db, ctx, cc.call_updated(ctx), now=now)
 
 
 async def check_my_needs(db: AsyncSession, actor: Member, needs: frozenset[int]) -> None:

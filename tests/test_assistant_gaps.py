@@ -4,9 +4,10 @@ member's role, and each a draft with **Confirm**, never an action at once:
 
 - In private only, for the coordinator: **Start the vote now** and **Decide now**
   (``draft_close_window``, FR-56), and moving the decision time (``draft_decision_time``, #198).
-- In any conversation: **I'll coordinate** (``draft_coordinate``), posting a scheduled call early
-  (``draft_post_call``, #59), and, for the guest's inviter only, taking a guest off the call
-  (``draft_uninvite_guest``) and changing the guest's dietary needs (``draft_guest_needs``, FR-57).
+- In any conversation: **I'll coordinate** (``draft_coordinate``), posting a call early, starting
+  it first if there's none yet (``draft_post_call``, #59), and, for the guest's inviter only,
+  taking a guest off the call (``draft_uninvite_guest``) and changing the dietary needs of a guest
+  without Slack (``draft_guest_needs``, FR-57).
 
 For each: the member who may gets a draft and Confirm does it, someone who may not is refused
 (an admin included), and Confirm writes the use case's audit row with the member as the actor.
@@ -17,8 +18,9 @@ Lee. The assistant is on.
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -27,8 +29,15 @@ from dinnerbell.config import Settings
 from dinnerbell.db.models import AssistantDraftRow
 from dinnerbell.domain.assistant import AssistantSettings, Pseudonyms, slack_key
 from dinnerbell.domain.catalog import TagKind
-from dinnerbell.domain.events import EventRuleViolation, EventState, RoleOffer, Status, WindowMoved
-from dinnerbell.domain.guests import NEEDS_WHILE_OPEN, NOT_THE_INVITER, GuestInput
+from dinnerbell.domain.events import (
+    DECISION_TIME_MOVERS,
+    EventRuleViolation,
+    EventState,
+    RoleOffer,
+    Status,
+    WindowMoved,
+)
+from dinnerbell.domain.guests import NEEDS_WHILE_OPEN, NOT_THE_INVITER, THEIR_OWN_NEEDS, GuestInput
 from dinnerbell.domain.meals import Slot
 from dinnerbell.services import call_admin, calls, coordinator, guests
 from dinnerbell.services.assistant import admin, call_drafts, drafts, tools
@@ -37,6 +46,7 @@ from dinnerbell.services.assistant.tools import ToolResult, ToolSession
 from dinnerbell.services.database import Database, open_database
 from tests.support.calls import OPENS, RESPOND_BY, House, dinner_id, furnish, make_house
 from tests.support.clock import FakeClock
+from tests.test_guests import add_guest
 
 pytestmark = pytest.mark.anyio
 
@@ -199,7 +209,7 @@ async def test_the_coordinator_drafts_moving_the_decision_time_and_confirm_moves
     assert (await house.event(event_id)).vote_deadline == before
 
     done = await confirm(house, "Kim", draft)
-    assert done.text == "Confirmed. The decision time for today's dinner is 5:30 PM."
+    assert done.text == "Confirmed. The decision time for today's dinner call is 5:30 PM."
     assert (await house.event(event_id)).vote_deadline == before + timedelta(minutes=15)
     moved = await audited(house, "event.deadline_moved")
     assert moved.actor_member_id == house["Kim"].id and moved.payload["as"] == "coordinator"
@@ -215,7 +225,7 @@ async def test_an_earlier_decision_time_says_it_can_close_voting(house: House) -
 async def test_only_the_coordinator_moves_the_decision_time(house: House, who: str) -> None:
     await voting(house)
     result = await tool(house, "draft_decision_time", DINNER | {"move": "plus30"}, who=who)
-    assert result.is_error and "coordinator" in result.content
+    assert result == ToolResult(DECISION_TIME_MOVERS, is_error=True)
 
 
 async def test_a_decision_time_moved_since_the_draft_is_refused(house: House) -> None:
@@ -250,6 +260,20 @@ async def test_a_member_drafts_taking_on_coordinating_and_confirm_puts_them_in(h
     assert (await audited(house, "event.coordinator_claimed")).actor_member_id == house["Alex"].id
 
 
+async def test_taking_on_coordinating_is_refused_once_the_members_answer_changed_since_the_draft(
+    house: House,
+) -> None:
+    """Lee is in when the card says coordinating keeps them as they are; answering Out after it
+    would make Confirm put them back in, which the card never said."""
+    event_id = await collecting(house, coordinator_name=None)
+    draft = draft_id(await tool(house, "draft_coordinate", DINNER, who="Lee"))
+    assert (await row(house, draft)).payload == {"state": "collecting", "joins": ""}
+    await act(house, calls.respond, house["Lee"], event_id, Status.OUT)
+    with pytest.raises(EventRuleViolation, match="changed since the draft"):
+        await confirm(house, "Lee", draft)
+    assert (await house.event(event_id)).coordinator_id is None
+
+
 async def test_taking_on_coordinating_is_refused_while_someone_coordinates(house: House) -> None:
     await collecting(house)
     result = await tool(house, "draft_coordinate", DINNER, who="Lee")
@@ -281,9 +305,50 @@ async def test_a_member_drafts_posting_tomorrows_call_now_and_confirm_posts_it(h
     assert again == ToolResult(call_drafts.POSTED_ALREADY, is_error=True)
 
 
-async def test_posting_a_call_that_isnt_scheduled_points_to_draft_call(house: House) -> None:
+async def test_posting_a_call_that_doesnt_exist_yet_starts_it_and_posts_it(house: House) -> None:
+    """As the web's **Post now** and ``/dinnerbell call lunch tomorrow now`` do: no call is
+    started first."""
+    house.clock.now = OPENS
+    tomorrow = house.clock().date() + timedelta(days=1)
+    args = {"slot": "lunch", "day": "tomorrow"}
+    draft = draft_id(await tool(house, "draft_post_call", args, who="Sam", private=False))
+    stored = await row(house, draft)
+    assert (stored.kind, stored.title, stored.event_id) == ("call", "Start and post tomorrow's lunch call now", None)
+    assert stored.lines[0] == "It starts a lunch call for tomorrow and posts it now, so answers open at once."
+    assert stored.payload == {"slot": "lunch", "day": tomorrow.isoformat(), "post_now": True}
+
+    done = await confirm(house, "Sam", draft)
+    assert done.text == "Confirmed. The lunch call for tomorrow is started and posted."
+    event = await house.event(done.event_id)
+    assert (event.slot, event.day, event.state) == (Slot.LUNCH, tomorrow, EventState.COLLECTING)
+    assert (await audited(house, "event.opened")).actor_member_id == house["Sam"].id
+
+
+async def test_posting_a_called_off_call_points_to_draft_call(house: House) -> None:
+    house.clock.now = OPENS
+    tomorrow = house.clock().date() + timedelta(days=1)
+    event = await act(house, calls.start_call, house["Kim"], Slot.LUNCH, tomorrow)
+    await act(house, calls.cancel_call, house["Kim"], event.id)
     result = await tool(house, "draft_post_call", {"slot": "lunch", "day": "tomorrow"}, who="Sam")
-    assert result.is_error and "use draft_call" in result.content
+    assert result == ToolResult(call_drafts.CALLED_OFF_TO_POST, is_error=True)
+
+
+async def test_posting_a_call_the_scheduler_posted_since_the_draft_changes_nothing_more(house: House) -> None:
+    """Confirm takes ``post_now``'s path, which finds the call posted and leaves it as it is."""
+    house.clock.now = OPENS
+    friday = house.clock().date() + timedelta(days=1)
+    event = await act(house, calls.start_call, house["Kim"], Slot.DINNER, friday)
+    house.clock.now = datetime(2026, 10, 23, 19, 50, tzinfo=UTC)  # ten minutes before Friday's dinner opens
+    draft = draft_id(await tool(house, "draft_post_call", DINNER, who="Sam"))
+    house.clock.now = datetime(2026, 10, 23, 20, 0, tzinfo=UTC)
+    await house.tick()
+    assert (await house.event(event.id)).state is EventState.COLLECTING
+
+    done = await confirm(house, "Sam", draft)
+    assert done.text == "Confirmed. Today's dinner call is posted."
+    assert (await house.event(event.id)).state is EventState.COLLECTING
+    opened = [a for a in await house.audits("event.") if a.action == "event.opened"]
+    assert [a.actor_member_id for a in opened] == [None]  # the scheduler's, and no other
 
 
 # A guest the member invited ---------------------------------------------------------------------
@@ -360,7 +425,7 @@ async def test_a_guests_needs_are_refused_once_answers_close(house: House) -> No
     await act(house, calls.close_window, house["Kim"], event_id)
     assert (await house.event(event_id)).state is EventState.VOTING
     assert await tool(house, "draft_guest_needs", args, who="Kim") == ToolResult(NEEDS_WHILE_OPEN, is_error=True)
-    with pytest.raises(EventRuleViolation):  # the draft from before is refused by the use case
+    with pytest.raises(EventRuleViolation, match=re.escape(NEEDS_WHILE_OPEN)):  # the draft from before
         await confirm(house, "Kim", draft)
     assert veg.id not in (await house.context(event_id)).members[jo].dietary_needs
 
@@ -376,6 +441,53 @@ async def test_a_guests_needs_changed_since_the_draft_are_refused(house: House) 
         await confirm(house, "Kim", draft)
     assert (await house.context(event_id)).members[jo].dietary_needs == {vegan.id}
     assert veg.id not in (await house.context(event_id)).members[jo].dietary_needs
+
+
+async def test_the_inviter_is_refused_for_a_guest_with_slack(house: House) -> None:
+    """A guest with Slack keeps sole control of their own needs, as of their own answers."""
+    veg = await house.tag("Vegetarian", TagKind.DIETARY)
+    event_id = await collecting(house)
+    pat = await add_guest(house, "Pat", slack="U07PAT")
+    await act(house, guests.invite, house["Kim"], event_id, guest_id=pat.id)
+    args = DINNER | {"name": "Pat", "add": ["Vegetarian"], "remove": []}
+    assert await tool(house, "draft_guest_needs", args, who="Kim") == ToolResult(THEIR_OWN_NEEDS, is_error=True)
+    with pytest.raises(EventRuleViolation) as refused:
+        await act(house, guests.set_invited_guest_needs, house["Kim"], event_id, pat.id, frozenset({veg.id}))
+    assert str(refused.value) == THEIR_OWN_NEEDS
+    assert (await house.context(event_id)).members[pat.id].dietary_needs == frozenset()
+
+
+async def tomorrows_lunch(house: House) -> int:
+    """Tomorrow's lunch, posted now so it takes answers."""
+    tomorrow = house.clock().date() + timedelta(days=1)
+    event = await act(house, calls.start_call, house["Sam"], Slot.LUNCH, tomorrow)
+    await act(house, calls.post_now, house["Sam"], event.id)
+    return int(event.id)
+
+
+async def test_the_inviter_is_refused_while_a_call_the_guest_is_in_is_voting(house: House) -> None:
+    """Jo is in tonight's dinner, which is voting; Kim invites Jo to tomorrow's lunch too, and
+    can't change Jo's needs there until dinner is decided: its picks fit Jo's needs as they were."""
+    veg = await house.tag("Vegetarian", TagKind.DIETARY)
+    dinner, jo = await invited(house)
+    lunch = await tomorrows_lunch(house)
+    await act(house, guests.invite, house["Kim"], lunch, guest_id=jo)
+    await act(house, calls.close_window, house["Kim"], dinner)
+    assert (await house.event(dinner)).state is EventState.VOTING
+    with pytest.raises(EventRuleViolation, match="is voting now"):
+        await act(house, guests.set_invited_guest_needs, house["Kim"], lunch, jo, frozenset({veg.id}))
+    assert (await house.context(lunch)).members[jo].dietary_needs == frozenset()
+
+
+async def test_a_guests_new_needs_refresh_every_call_taking_answers_they_are_in(house: House) -> None:
+    veg = await house.tag("Vegetarian", TagKind.DIETARY)
+    dinner, jo = await invited(house)
+    lunch = await tomorrows_lunch(house)
+    await act(house, guests.invite, house["Kim"], lunch, guest_id=jo)
+    house.clock.advance(timedelta(minutes=1))
+    await act(house, guests.set_invited_guest_needs, house["Kim"], dinner, jo, frozenset({veg.id}))
+    refreshed = {e.event_id for e in await house.outbox() if e.kind == "call_updated" and e.updated_at == house.clock()}
+    assert refreshed == {dinner, lunch}
 
 
 async def test_the_service_refuses_a_member_who_didnt_invite_the_guest(house: House) -> None:

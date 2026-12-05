@@ -581,17 +581,22 @@ def guest_answer_lines(
     return (f"{name} will be down to {doing} for {call}, and in.",)
 
 
-def call_lines(*, slot: Slot, when: str, now: bool, restart: bool) -> tuple[str, ...]:
+def call_lines(*, slot: Slot, when: str, now: bool, restart: bool, post_now: bool = False) -> tuple[str, ...]:
     """What confirming an ad-hoc call does (``calls.start_call``, FR-3): today's opens now; a
-    later day's opens at that day's usual time; a called-off call starts again as a new run.
-    Whoever starts it may call it off until it's decided (``check_can_cancel``)."""
+    later day's opens at that day's usual time, or at once with ``post_now`` (#59); a
+    called-off call starts again as a new run. Whoever starts it may call it off until it's
+    decided (``check_can_cancel``)."""
+    starter = "You'll be its starter, so you can call it off until it's decided."
     if restart:
         first = f"It starts the called-off {slot.value} call for {when} again."
     elif now:
         first = f"It starts {when}'s {slot.value} call now, and Dinnerbell posts it."
+    elif post_now:
+        first = f"It starts a {slot.value} call for {when} and posts it now, so answers open at once."
+        return (first, "The answer deadline, the reminder, and voting keep that day's usual times.", starter)
     else:
         first = f"It starts a {slot.value} call for {when}, which opens at the usual time."
-    return (first, "You'll be its starter, so you can call it off until it's decided.")
+    return (first, starter)
 
 
 # Claiming coordinating, posting early, and guests on a call (#400) -----------------------------
