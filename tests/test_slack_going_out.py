@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import time
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -26,7 +27,18 @@ from dinnerbell.channels.slack.messages import (
 from dinnerbell.channels.slack.views import NO_PLACE, PICKS_AND_PLACE, PICKS_FOR_YOU, nominate_modal, parse_nomination
 from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels
-from dinnerbell.domain.events import NO_ROLES_OUT, STALE_CALL, EventRuleViolation, EventState, GoingOut, Status
+from dinnerbell.domain.events import (
+    NO_OFFERS_OUT,
+    NO_ROLES_OUT,
+    STALE_CALL,
+    EventRuleViolation,
+    EventState,
+    GoingOut,
+    Response,
+    RoleOffer,
+    Status,
+    check_can_offer_role,
+)
 from dinnerbell.services import call_admin, calls, event_views
 from tests.support.calls import House
 from tests.support.fake_slack import CHANNEL, state
@@ -463,6 +475,47 @@ async def test_while_going_out_the_picks_are_places_and_never_shuffle(slack: Sla
     blocks = {b.get("block_id") for b in view["blocks"]}
     assert "mode" not in blocks and view["title"]["text"] == "Add a place"
     assert "Taco Place" in text_of(view) and "Siam Garden" not in text_of(view)
+
+
+async def going_out_vote(house: House) -> int:
+    """Kim and Sam go out, Alex stays in, and Dinnerbell picks places: a going-out vote. Lee
+    missed the answers."""
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, dinnerbell_picks=True)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await close_answers(house, event_id)
+    assert (await house.event(event_id)).going_out is GoingOut.OUT
+    return event_id
+
+
+async def test_a_late_joiner_offers_no_roles_while_the_household_goes_out(slack: Slack, house: House) -> None:
+    event_id = await going_out_vote(house)
+    assert await act(house, calls.join_late, house["Lee"], event_id)
+    view = await act(house, event_views.event_view, house["Lee"], event_id)
+    assert not view.can.late_roles
+    with pytest.raises(EventRuleViolation) as refused:
+        await act(house, calls.offer_role, house["Lee"], event_id, RoleOffer.PICKUP, True)
+    assert (refused.value.code, str(refused.value)) == ("going_out", NO_OFFERS_OUT)
+    with pytest.raises(EventRuleViolation):
+        await act(house, calls.toggle_role, house["Lee"], event_id, RoleOffer.COOK)
+    # Slack: Home has no role buttons for Lee, and a stale card's offer says why, in the rule's words.
+    await slack.open_home("Lee")
+    home = action_ids(slack.last_home("Lee")["blocks"])
+    assert not {"card_offer_cook", "card_offer_pickup", "card_offer_order"} & set(home)
+    await slack.click("Lee", "card_offer_pickup", ids.card_value(event_id, 1), home=True, channel=None)
+    assert NO_OFFERS_OUT in text_of(slack.last_home("Lee"))
+    lee = (await house.context(event_id)).response_of(house["Lee"].id)
+    assert lee is not None and RoleOffer.PICKUP not in lee.offers
+
+
+async def test_no_role_offers_while_tied(house: House) -> None:
+    event_id = await tied(house)
+    event = await house.event(event_id)
+    late = Response(member_id=house["Kim"].id, status=Status.IN, late=True)
+    with pytest.raises(EventRuleViolation) as refused:
+        check_can_offer_role(event, house["Kim"], late)
+    assert refused.value.code == "going_out"
+    check_can_offer_role(replace(event, going_out=GoingOut.HOME), house["Kim"], late)  # eating at home: fine
 
 
 async def test_adjust_on_a_decision_to_go_out_changes_the_time_and_hands_off(slack: Slack, house: House) -> None:
