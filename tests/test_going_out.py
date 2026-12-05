@@ -6,7 +6,7 @@ re-running or calling off a call that had nominations."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import time
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -25,7 +25,13 @@ from dinnerbell.domain.events import (
     Status,
     Step,
 )
-from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL
+from dinnerbell.domain.going_out import (
+    ALREADY_CHOSEN,
+    DINNERBELL_PICKS_LABEL,
+    NO_PLACE_FITS,
+    STAYING_IN_NOTE,
+    WAIT_RAN_OUT,
+)
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.preferences import Stance, TargetType
 from dinnerbell.services import call_admin, calls, coordinator, event_views, going_out, offers
@@ -305,11 +311,13 @@ async def test_choosing_stay_in_drops_the_places(house: House) -> None:
     ctx = await house.context(event_id)
     assert ctx.proposals and all(p.mode.home for p in ctx.proposals)
     chosen = [a.payload for a in await house.audits("event.going_out_chosen")]
-    assert chosen == [{"out": False, "by": chooser.id, "as": "coordinator", "dropped": 2}]
+    assert chosen == [{"out": False, "outcome": "home", "by": chooser.id, "as": "coordinator", "dropped": 2}]
+    dropped = [a.payload["mode"] for a in await house.audits("event.pick_dropped")]
+    assert dropped == ["dine_in", "dine_in"]  # each place audited as it goes
     assert "proposals_ready" in await house.kinds()
     with pytest.raises(EventRuleViolation) as again:
-        await act(house, going_out.choose, chooser, event_id, out=True)
-    assert again.value.code == "not_tied"
+        await act(house, going_out.choose, house["Alex"], event_id, out=True)
+    assert (str(again.value), again.value.code) == (ALREADY_CHOSEN, "already_chosen")
 
 
 async def test_an_admin_chooses_go_out_and_the_vote_is_among_places(house: House) -> None:
@@ -332,6 +340,121 @@ async def test_nobody_choosing_after_a_tie_goes_out(house: House) -> None:
     assert event.state is EventState.VOTING  # two places: the vote is among them
     chosen = (await house.audits("event.going_out_chosen"))[-1]
     assert (chosen.actor_member_id, chosen.payload["out"]) == (None, True)
+    with pytest.raises(EventRuleViolation) as late:
+        await act(house, going_out.choose, house["Alex"], event_id, out=False)
+    assert (str(late.value), late.value.code) == (WAIT_RAN_OUT, "already_chosen")
+
+
+async def tied_on_one_place(house: House) -> int:
+    """Alex and Kim at home; Sam and Lee going out to the Noodle Bar, the only place."""
+    event_id = await open_dinner(house, home=("Alex", "Kim", "Sam", "Lee"))
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.respond, house["Lee"], event_id, Status.IN, going_out=True)
+    await close_answers(house, event_id)
+    assert (await house.event(event_id)).going_out is GoingOut.TIED
+    return event_id
+
+
+async def test_a_veto_during_the_tie_keeps_the_household_in_and_says_why(house: House) -> None:
+    """The only place stops fitting while the coordinator could choose: Go out is refused with a
+    reason, and the wait running out keeps the household in, once, without an error."""
+    event_id = await tied_on_one_place(house)
+    thai = house.tags["Thai"].id
+    await act(house, set_my_preference, house["Kim"], TargetType.TAG, thai, Stance(veto=True))
+    with pytest.raises(EventRuleViolation) as refused:
+        await act(house, going_out.choose, house["Alex"], event_id, out=True)
+    assert (str(refused.value), refused.value.code) == (NO_PLACE_FITS, "no_place_fits")
+    event = await house.event(event_id)
+    house.clock.now = event.going_out_due_at  # type: ignore[assignment]
+    assert await house.tick() == [Step.SETTLE_GOING_OUT]
+    assert await house.tick() == []  # settled once: the scheduler doesn't try again
+    event = await house.event(event_id)
+    assert (event.state, event.going_out) == (EventState.VOTING, GoingOut.NO_PLACE)
+    ctx = await house.context(event_id)
+    assert ctx.proposals and all(p.mode.home for p in ctx.proposals)
+    told = sorted(recipient(e) for e in await house.outbox() if e.kind == "going_out_no_place")
+    assert told == sorted([house["Sam"].id, house["Lee"].id])
+    view = await act(house, event_views.event_view, house["Lee"], event_id)
+    assert view.info.going_out_note == STAYING_IN_NOTE
+
+
+async def test_going_out_with_no_place_that_fits_stays_in_and_says_why(house: House) -> None:
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    mexican = house.tags["Mexican"].id
+    await act(house, set_my_preference, house["Alex"], TargetType.TAG, mexican, Stance(veto=True))
+    await close_answers(house, event_id)
+    event = await house.event(event_id)
+    assert (event.state, event.going_out) == (EventState.VOTING, GoingOut.NO_PLACE)
+    told = sorted(recipient(e) for e in await house.outbox() if e.kind == "going_out_no_place")
+    assert told == sorted([house["Sam"].id, house["Kim"].id])
+    assert (await house.audits("event.going_out_counted"))[-1].payload["outcome"] == "no_place"
+    page = await act(house, event_views.event_view, house["Kim"], event_id)
+    assert page.info.going_out_note == STAYING_IN_NOTE
+
+
+async def test_a_tie_that_settles_late_still_leaves_time_to_vote_at_breakfast(house: House) -> None:
+    """Breakfast votes for 15 minutes, and the wait to choose takes them all. Settling going out
+    with two places gives the vote 15 minutes more, never past the meal time, and says so."""
+    breakfast_day = OPENS.date()
+    house.clock.now = datetime(2026, 10, 22, 11, 30, tzinfo=UTC)  # 6:30 AM in Chicago
+    async with house.sessionmaker() as db:
+        started = await calls.start_call(db, house["Kim"], Slot.BREAKFAST, breakfast_day, now=house.clock())
+    event_id = started.id
+    for name in ("Alex", "Kim", "Sam", "Lee"):
+        await act(house, calls.respond, house[name], event_id, Status.IN)
+    await act(house, calls.offer_role, house["Alex"], event_id, RoleOffer.PICKUP, True)
+    for name, place in (("Sam", "Noodle Bar"), ("Lee", "Taco Place")):
+        await nominate(house, name, event_id, item_id=house.items[place].id)
+    event = await house.event(event_id)
+    house.clock.now = event.respond_deadline
+    assert await house.tick() == [Step.CLOSE_RESPONSES]
+    event = await house.event(event_id)
+    assert event.going_out is GoingOut.TIED and event.going_out_due_at == event.vote_deadline  # no vote left
+    house.clock.now = event.going_out_due_at  # type: ignore[assignment]
+    assert await house.tick() == [Step.SETTLE_GOING_OUT]
+    settled = await house.event(event_id)
+    assert settled.state is EventState.VOTING and settled.going_out is GoingOut.OUT
+    assert settled.vote_deadline == house.clock() + timedelta(minutes=15)
+    moved = (await house.audits("event.deadline_moved"))[-1].payload
+    assert (moved["why"], moved["to"]) == ("going_out", settled.vote_deadline.isoformat())
+
+
+# Answers ----------------------------------------------------------------------------------------
+
+
+async def test_a_plain_in_keeps_go_out_and_false_answers_at_home(house: House) -> None:
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN)  # a surface that doesn't ask
+    assert (await house.context(event_id)).response_of(house["Kim"].id).going_out  # type: ignore[union-attr]
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=False)
+    assert not (await house.context(event_id)).response_of(house["Kim"].id).going_out  # type: ignore[union-attr]
+    await act(house, calls.respond, house["Kim"], event_id, Status.MAYBE)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN)
+    assert not (await house.context(event_id)).response_of(house["Kim"].id).going_out  # type: ignore[union-attr]
+
+
+async def test_the_only_nominator_can_come_back_from_maybe_as_go_out(house: House) -> None:
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.respond, house["Sam"], event_id, Status.MAYBE)
+    await act(house, calls.respond, house["Sam"], event_id, Status.IN, going_out=True)
+    assert (await house.context(event_id)).response_of(house["Sam"].id).going_out  # type: ignore[union-attr]
+
+
+async def test_taking_back_the_last_nomination_turns_go_out_back_to_at_home(house: House) -> None:
+    event_id = await open_dinner(house)
+    first = await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await act(house, going_out.withdraw, house["Sam"], event_id, first.id)
+    ctx = await house.context(event_id)
+    assert not any(r.going_out for r in ctx.responses)
+    second = await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    told = nominated_to(await house.outbox())
+    assert (house["Kim"].id, str(second.id)) in told  # Kim hears about the new one
 
 
 # Re-run and call off ----------------------------------------------------------------------------

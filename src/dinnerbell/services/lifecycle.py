@@ -29,6 +29,7 @@ from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.catalog import DEFAULT_MEALS, CatalogItem, ItemKind, Mode
 from dinnerbell.domain.events import (
+    LAST_MINUTE,
     LEAD_ROLE,
     MAX_PROPOSALS,
     MIN_HEAD_COUNT,
@@ -537,7 +538,7 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
         if outing is GoingOut.TIED and not ranked and not attached:
             outing = GoingOut.OUT  # nothing fits at home, so there's nothing to choose
         if outing is not GoingOut.HOME and not places:
-            outing = GoingOut.HOME  # no place fits everyone, so the household stays in
+            outing = GoingOut.NO_PLACE  # no place fits everyone, so the household stays in, and hears why
         tally = {"home": counted.home, "out": counted.out, "outcome": outing.value, "places": len(places)}
         await audit(db, event.household_id, None, "event.going_out_counted", _target(event), tally, now)
     if outing is GoingOut.OUT:
@@ -590,6 +591,8 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
     info = cc.event_info(ctx)
     await publish(db, ctx, *(note.MaybeResolved(info, ctx.person(r.member_id)) for r in resolved), now=now)
     single = outing is GoingOut.OUT and len(stored) == 1
+    if outing is GoingOut.NO_PLACE:
+        await publish(db, ctx, *going_out_no_place(ctx), now=now)
     if tied:
         await publish(db, ctx, *going_out_to_choose(ctx), now=now)
     elif not single:
@@ -702,32 +705,103 @@ async def settle_going_out(
 ) -> None:
     """End a tie on going out (#57): ``out`` keeps the places and drops the picks for home, and
     otherwise the other way round. ``actor`` chose, as coordinator or admin (``capacity``), or
-    None when the wait ran out, which goes out. One place in all is decided at once; otherwise
-    the vote opens on what's left, with the decision time it had. The caller holds the lock.
-    Audited as ``event.going_out_chosen`` and logged as ``going_out_chosen``."""
+    None when the wait ran out, which goes out. The caller holds the lock.
+
+    Going out takes only places that still fit everyone who's in: a veto or a dietary need can
+    have changed during the wait. With none, an actor's **Go out** is refused (``NO_PLACE_FITS``),
+    and a wait that ran out stays in, telling whoever answered Go out why. One place that fits is
+    decided at once. Otherwise the vote opens on what's left, with at least
+    ``SETTLED_VOTE_MINUTES`` to vote (``_vote_time_after``). Each dropped pick is audited as
+    ``event.pick_dropped``; the choice as ``event.going_out_chosen``, and logged as
+    ``going_out_chosen``. Never raises for the scheduler."""
     ctx = await load(db, event)
-    dropped = [p for p in ctx.proposals if p.mode.home is out]
+    group = await group_preferences(db, event.household_id, ctx.veto_people)
+    places = [p for p in ctx.proposals if not p.mode.home]
+    fitting = [p for p in places if misfit(ctx, await as_catalog_item(db, ctx, p), group, settled=True) is None]
+    outcome = GoingOut.OUT if out else GoingOut.HOME
+    if out and not fitting:
+        if actor is not None:
+            raise EventRuleViolation(going_out_rules.NO_PLACE_FITS, code="no_place_fits")
+        outcome = GoingOut.NO_PLACE
+    going = outcome is GoingOut.OUT
+    # Going out keeps the places that fit; staying in keeps the picks for home.
+    dropped = [p for p in ctx.proposals if (p not in fitting if going else not p.mode.home)]
     for proposal in dropped:
-        await ProposalRepository(db).delete(event.household_id, proposal.id)
-    kept = [p for p in ctx.proposals if p.mode.home is not out]
+        await _drop_pick(db, ctx, proposal, now)
+    kept = [p for p in ctx.proposals if p not in dropped]
     for position, proposal in enumerate(kept, start=1):
         await ProposalRepository(db).set_rank(event.household_id, proposal.id, position)
     settled = replace(
         event,
-        going_out=GoingOut.OUT if out else GoingOut.HOME,
+        going_out=outcome,
         going_out_due_at=None,
         going_out_by=actor.id if actor is not None else None,
     )
     settled = await EventRepository(db).save(settled, now)
-    payload = {"out": out, "by": actor.id if actor is not None else None, "as": capacity, "dropped": len(dropped)}
+    payload = {
+        "out": going,
+        "outcome": outcome.value,
+        "by": actor.id if actor is not None else None,
+        "as": capacity,
+        "dropped": len(dropped),
+    }
     await audit(db, event.household_id, actor, "event.going_out_chosen", _target(event), payload, now)
-    activity.action(db, "going_out_chosen", event, actor, out=out, capacity=capacity, waited_out=actor is None)
-    ctx = await load(db, settled)
-    if out and len(ctx.picks) == 1:
+    activity.action(db, "going_out_chosen", event, actor, out=going, capacity=capacity, waited_out=actor is None)
+    if going and len(kept) == 1:
+        ctx = await load(db, settled)
         await publish(db, ctx, cc.call_updated(ctx), now=now)
-        await decide(db, settled, now, locked=ctx.picks[0], only_place=True)
+        await decide(db, settled, now, locked=kept[0], only_place=True)
         return
+    settled = await _vote_time_after(db, settled, now, actor=actor, capacity=capacity)
+    ctx = await load(db, settled)
+    if outcome is GoingOut.NO_PLACE:
+        await publish(db, ctx, *going_out_no_place(ctx), now=now)
     await publish(db, ctx, cc.proposals_ready(ctx), cc.call_updated(ctx), now=now)
+
+
+SETTLED_VOTE_MINUTES = 15
+"""The least time to vote after a tie on going out settles (#57): the wait to choose can run to
+the decision time, which would leave no vote at all, as on a short breakfast call."""
+
+
+async def _vote_time_after(
+    db: AsyncSession, event: Event, now: datetime, *, actor: Member | None, capacity: str | None
+) -> Event:
+    """Give the vote at least ``SETTLED_VOTE_MINUTES`` after a tie settles, never past the meal
+    time or the day's last minute. A later decision time stays. A move is audited as
+    ``event.deadline_moved``, as the coordinator's is (FR-61), with ``why`` "going_out"."""
+    ctx = await load(db, event)
+    current = event.vote_deadline
+    if current is None:  # pragma: no cover - voting always has a decision time
+        return event
+    meal = meal_time(ctx.responses, day=event.day, zone=ctx.zone, default=ctx.schedule.meal_time, not_before=now)
+    latest = min(meal, call_ends_at(event.day, ctx.zone) - LAST_MINUTE)
+    wanted = min(now + timedelta(minutes=SETTLED_VOTE_MINUTES), latest)
+    if wanted <= current:
+        return event
+    moved = await EventRepository(db).save(replace(event, vote_deadline=wanted), now)
+    payload = {
+        "window": Window.VOTE.value,
+        "from": current.isoformat(),
+        "to": wanted.isoformat(),
+        "as": capacity,
+        "why": "going_out",
+    }
+    await audit(db, event.household_id, actor, "event.deadline_moved", _target(event), payload, now)
+    activity.action(db, "move_deadline", event, actor, window=Window.VOTE.value, to=wanted.isoformat(), why="going_out")
+    return moved
+
+
+def going_out_no_place(ctx: CallContext) -> list[note.Notification]:
+    """Each household member who answered Go out on time hears that no nominated place fits
+    everyone who's in, so the household eats at home (#57)."""
+    info = cc.event_info(ctx)
+    told: list[note.Notification] = []
+    for response in ctx.responses:
+        member = ctx.members.get(response.member_id)
+        if member is not None and member.is_member and member.active and response.is_in and response.going_out:
+            told.append(note.GoingOutNoPlace(info, ctx.person(member.id)))
+    return told
 
 
 async def _settle_due(db: AsyncSession, event: Event, now: datetime) -> None:
@@ -1007,7 +1081,7 @@ async def decide(
     # since ``meal_time`` keeps a decision made on the day on that day (#215).
     meal = meal_time(ctx.responses, day=event.day, zone=ctx.zone, default=ctx.schedule.meal_time, not_before=now)
     if meal.astimezone(ctx.zone).date() != event.day:
-        if locked is not None:
+        if locked is not None and not only_place:  # the scheduler's only place expires quietly instead
             raise EventRuleViolation("It's too late to decide: this call's day is over.", code="too_late")
         await expire(db, event, now)
         return

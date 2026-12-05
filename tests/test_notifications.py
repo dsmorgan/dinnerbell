@@ -247,6 +247,13 @@ EXAMPLES: list[tuple[n.Notification, str, str | None, str | None, int | None]] =
         None,
         ALEX.id,  # the coordinator, once a run (#57)
     ),
+    (
+        n.GoingOutNoPlace(EVENT, SAM),
+        f"event:7:run2:going_out_no_place:member{SAM.id}",
+        None,
+        None,
+        SAM.id,  # each member who answered Go out, once a run (#57)
+    ),
 ]
 
 

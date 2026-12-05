@@ -72,6 +72,9 @@ class EventInfo:
     """The result, once a call is decided, so the call message can name it."""
     shuffle_note: str | None = None
     """The picks message's context line after the coordinator shuffled them (#87), plain words."""
+    going_out_note: str | None = None
+    """Why the household is eating at home after more answered Go out (#57): no nominated place
+    fits everyone who's in. Plain words, for the call's page and its picks message."""
     replaced: bool = False
     """An admin re-ran the call from voting or decided (FR-6), so this run's messages are
     replaced by the next run's: they say so, with no buttons, and an ``AssignmentCancelled``
@@ -786,6 +789,24 @@ class GoingOutNominated(_Notification):
 
 
 @dataclass(frozen=True, slots=True)
+class GoingOutNoPlace(_Notification):
+    """More answered Go out, but no nominated place fits everyone who's in (#57): one direct
+    message to each member who answered **Go out**, saying the household eats at home and why."""
+
+    kind: ClassVar[str] = "going_out_no_place"
+    event: EventInfo
+    member: PersonInfo
+
+    @property
+    def idempotency_key(self) -> str:
+        return f"{self.event.key}:{self.kind}:member{self.member.id}"
+
+    @property
+    def recipient_id(self) -> int | None:
+        return self.member.id
+
+
+@dataclass(frozen=True, slots=True)
 class GoingOutToChoose(_Notification):
     """The answers tied on going out (#57): one direct message to the coordinator, who chooses
     stay in or go out by ``due_at``. Otherwise the household goes out."""
@@ -1144,6 +1165,7 @@ Notification = Union[  # noqa: UP007 - a runtime union, used for isinstance chec
     MonthlyRecap,
     GoingOutNominated,
     GoingOutToChoose,
+    GoingOutNoPlace,
 ]
 NOTIFICATION_TYPES: dict[str, type[Notification]] = {cls.kind: cls for cls in get_args(Notification)}
 UPDATE_KINDS = frozenset(kind for kind, cls in NOTIFICATION_TYPES.items() if cls.is_update)
@@ -1161,6 +1183,7 @@ CALL_OFF_SUPERSEDES = frozenset(
         PlaceChanged.kind,
         GoingOutNominated.kind,
         GoingOutToChoose.kind,
+        GoingOutNoPlace.kind,
     }
 )
 """Direct messages a call-off makes wrong: "You're cooking" or "Are you in?" must never arrive

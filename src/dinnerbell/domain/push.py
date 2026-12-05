@@ -33,6 +33,7 @@ DIRECT_PUSHES = frozenset(
         note.CoordinatingGiven.kind,  # hand-offs
         note.GoingOutNominated.kind,  # going out (#57)
         note.GoingOutToChoose.kind,
+        note.GoingOutNoPlace.kind,
         note.AssignmentEnded.kind,
         note.ResponseReminder.kind,  # reminders
         note.FeedbackReminder.kind,
@@ -436,6 +437,8 @@ def message(notification: note.Notification, now: datetime) -> PushMessage:
             body = "Someone asked Dinnerbell to pick a place to go out to. Answer Go out if you'd rather."
     elif isinstance(notification, note.GoingOutToChoose):
         title, body = f"{meal}: stay in or go out?", f"It's a tie. Choose by {at(notification.due_at)}, or it's out."
+    elif isinstance(notification, note.GoingOutNoPlace):
+        title, body = f"{meal}: eating at home", "No nominated place works for everyone who's in."
     elif isinstance(notification, note.AssignmentEnded):
         title = f"{meal}: plans changed"
         body = f"{whose(notification.via).capitalize()} no longer {_roles(notification.roles)}."

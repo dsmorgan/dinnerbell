@@ -45,6 +45,15 @@ NOT_YOUR_NOMINATION = "You can take back only your own nomination."
 NO_SUCH_NOMINATION = "No such nomination."
 CHOOSERS = "Only the coordinator or an admin can choose whether the household goes out."
 NOT_TIED = "The answers didn't tie, so there's nothing to choose."
+ALREADY_CHOSEN = "Someone already chose whether the household goes out."
+WAIT_RAN_OUT = "It's already settled: nobody chose in time."
+NO_PLACE_FITS = (
+    "No nominated place works for everyone who's in any more, so the household can't go out. Choose Stay in."
+)
+STAYING_IN_NOTE = (
+    "More of you answered Go out, but no nominated place works for everyone who's in, so the household is eating "
+    "at home."
+)
 DINNERBELL_PICKS_LABEL = "Let Dinnerbell pick"
 
 
@@ -146,6 +155,10 @@ def check_can_choose(event: Event, actor: Member) -> ActingAs:
         raise EventRuleViolation("Only active members can do that.", code="inactive")
     if actor.is_guest:
         raise EventRuleViolation(GUESTS_DONT, code="guests_dont")
+    if event.going_out_tied and not event.choosing_going_out:
+        if event.going_out_by is not None:
+            raise EventRuleViolation(ALREADY_CHOSEN, code="already_chosen")
+        raise EventRuleViolation(WAIT_RAN_OUT, code="already_chosen")
     if event.state is not EventState.VOTING or not event.choosing_going_out:
         raise EventRuleViolation(NOT_TIED, code="not_tied")
     if is_coordinator(event, actor):

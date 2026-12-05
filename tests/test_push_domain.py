@@ -255,6 +255,7 @@ SAMPLES: dict[str, note.Notification] = {
         note.OfferPosted(OFFERED, SAMS_OFFER, audience=(KIM, SAM)),
         note.GoingOutNominated(EVENT, KIM, SAM, "Taco Place", 1),
         note.GoingOutToChoose(EVENT, KIM, NOW + timedelta(minutes=15), 2),
+        note.GoingOutNoPlace(EVENT, KIM),
     )
 }
 """One of each kind that pushes."""

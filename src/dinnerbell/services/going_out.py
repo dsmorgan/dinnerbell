@@ -191,7 +191,9 @@ def nominated(ctx: CallContext, nomination: Nomination) -> list[note.Notificatio
 async def withdraw(
     db: AsyncSession, actor: Member, event_id: int, nomination_id: int, *, run: int | None = None, now: datetime
 ) -> None:
-    """Take back your own nomination while answers are open (#57). Your answer stays as it is."""
+    """Take back your own nomination while answers are open (#57). Your answer stays as it is.
+    Taking back the call's last nomination turns every Go out back into **In, at home**: there's
+    nowhere to go, and a later nomination then tells them, as it tells anyone in at home."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, GuestAction.PROPOSE)
         check_run(event, run)
@@ -205,6 +207,12 @@ async def withdraw(
             raise EventRuleViolation(NOMINATIONS_CLOSED, code="responses_closed")
         await NominationRepository(db).delete(actor.household_id, nomination.id)
         ctx = await load(db, event)
+        if not ctx.nominations:
+            answers = ResponseRepository(db)
+            for response in ctx.responses:
+                if response.going_out:
+                    await answers.save(actor.household_id, event.id, replace(response, going_out=False), now)
+            ctx = await load(db, event)
         await publish(db, ctx, cc.call_updated(ctx), now=now)
         activity.action(db, "withdraw_nomination", event, actor, item_id=nomination.item_id)
 
