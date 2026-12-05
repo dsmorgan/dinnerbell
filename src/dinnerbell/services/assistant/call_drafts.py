@@ -510,11 +510,13 @@ async def guest_answer(
     return DraftSpec(DraftKind.GUEST_ANSWER, payload, title, lines, event)
 
 
-def _own_guest(ctx: CallContext, actor: Member, name: str) -> Member:
+def _own_guest(ctx: CallContext, actor: Member, name: str, *, without_slack: bool = False) -> Member:
     """The one guest the member invited to this call by ``name``. Every other guest, invited by a
-    housemate or by nobody, reads as ``NOT_YOUR_GUEST``."""
+    housemate or by nobody, reads as ``NOT_YOUR_GUEST``. With ``without_slack``, so does the
+    member's own guest with Slack, as in ``guest_answer``."""
     typed = " ".join(name.split()).casefold()
-    found = [g for g in _invited_by(ctx, actor) if g.display_name.casefold() == typed]
+    mine = (g for g in _invited_by(ctx, actor) if not (without_slack and g.is_registered_guest))
+    found = [g for g in mine if g.display_name.casefold() == typed]
     if not found:
         raise ToolRefusal(NOT_YOUR_GUEST)
     if len(found) > 1:
@@ -543,10 +545,12 @@ async def guest_needs(
     household's dietary tags. Always a draft: needs are hard constraints, and they change the
     saved guest for every call. Nothing the model reads holds the guest's stored needs (ADR
     0009): the lines say only what the member asked to change, and the payload, which keeps the
-    needs as they were for Confirm's check, never goes to the model."""
+    needs as they were for Confirm's check, never goes to the model. A guest with Slack, who
+    changes their own needs, reads as no guest of the member's at all, as in ``guest_answer``:
+    the model never learns who has Slack."""
     ctx = await load(db, event)
     event = ctx.event
-    guest, typed = _own_guest(ctx, actor, name), " ".join(name.split())
+    guest, typed = _own_guest(ctx, actor, name, without_slack=True), " ".join(name.split())
     check_can_change_guest_needs(event, actor, guest, ctx.invitations.get(guest.id))
     added, removed = await _needs(db, actor, add), await _needs(db, actor, remove)
     if not added and not removed:
