@@ -38,6 +38,8 @@ DINE_IN_HINT = (
 )
 """On a restaurant's catalog page."""
 DINNERBELL_PICKS = DINNERBELL_PICKS_LABEL
+DINNERBELL_PICKS_HINT = "Dinnerbell draws only from the places marked Go out that suit everyone."
+"""Beside **Let Dinnerbell pick**, where you nominate a place."""
 USUAL_WAYS_HINT = (
     "Proposals lean toward these ways to eat at home. To go out, anyone who's in can nominate a place on any call."
 )

@@ -79,7 +79,7 @@
       </div>
       <div class="chips">
         {% for m in sorted_meals(item.meals) %}<a class="chip meal-chip" href="/catalog?meal={{ m.value }}">{{ m.label }}</a>{% endfor %}
-        {% for m in sorted_modes(item.modes) %}<span class="chip mode">{{ m.label }}</span>{% endfor %}
+        {% for m in sorted_modes(item.modes) %}<a class="chip mode" href="/catalog?mode={{ m.value }}">{{ m.label }}</a>{% endfor %}
         {% for tag_id in item.tag_ids|sort %}{% set t = tags[tag_id] %}<a class="chip tag-{{ t.kind.value }}" href="/catalog?tag={{ t.id }}">{{ t.name }}</a>{% endfor %}
       </div>
       <p class="muted small item-meta">{{ eaten[item.id] }}{% if item.default_servings %} · Serves {{ item.default_servings }}{% endif %}{% if item.cook_ids %} · Cooks: {% for c in item.cook_ids|sort %}{{ members[c].display_name if c in members else "?" }}{{ ", " if not loop.last }}{% endfor %}{% endif %}</p>

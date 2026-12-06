@@ -497,8 +497,7 @@ def nominate_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
         cuisines = {"type": "static_select", "options": _tag_options(v.cuisine_tags), **CHOOSE_CUISINE}
         blocks.append(_input("cuisine", "Cuisine", cuisines, hint=labels.NAMED_PLACE_HINT))
     picks: Block = {"type": "checkboxes", "options": [option(labels.DINNERBELL_PICKS, PICKS_FOR_YOU)]}
-    hint = "Dinnerbell draws from the places marked Go out that suit everyone."
-    blocks.append(_input("dinnerbell_picks", "Or", picks, hint=hint))
+    blocks.append(_input("dinnerbell_picks", "Or", picks, hint=labels.DINNERBELL_PICKS_HINT))
     return _modal("Nominate a place", ids.NOMINATE_VIEW, origin, blocks, "Nominate")
 
 

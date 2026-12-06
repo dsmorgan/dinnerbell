@@ -288,6 +288,24 @@ def test_search_and_filters(client: TestClient, provider: FakeProvider, migrated
     assert "Nothing matches" in page(client.get("/catalog?q=sushi"))
 
 
+def test_each_way_chip_filters_by_its_way(client: TestClient, provider: FakeProvider) -> None:
+    sign_in(client, provider)
+    add_item(client, "Siam Garden", modes=["pickup", "delivery", "dine_in"])
+    add_item(client, "Chicken tacos", kind="home")
+    chips = re.findall(r'<a class="chip mode" href="([^"]+)">([^<]+)</a>', page(client.get("/catalog")))
+    assert chips == [
+        ("/catalog?mode=cook", "Cook"),
+        ("/catalog?mode=pickup", "Pickup"),
+        ("/catalog?mode=delivery", "Delivery"),
+        ("/catalog?mode=dine_in", "Go out"),
+    ]
+    for href, way in chips:
+        html = page(client.get(href))
+        assert f"selected>{way}</option>" in html
+        listed = re.findall(r'class="item-name">([^<]+)<', html)
+        assert listed == (["Chicken tacos"] if way == "Cook" else ["Siam Garden"])
+
+
 def test_filter_works_over_htmx(client: TestClient, provider: FakeProvider) -> None:
     sign_in(client, provider)
     add_item(client, "Siam Garden")

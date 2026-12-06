@@ -82,13 +82,14 @@ def test_the_way_filter_finds_the_places_to_go_out_to(admin: TestClient) -> None
     html = page(admin.get("/catalog?mode=dine_in"))
     assert '<option value="dine_in" selected>Go out</option>' in html
     assert re.findall(r'class="item-name">([^<]+)<', html) == ["Taco Place"]
-    assert '<span class="chip mode">Go out</span>' in html
+    assert '<a class="chip mode" href="/catalog?mode=dine_in">Go out</a>' in html
 
 
 def test_nominate_and_take_it_back(admin: TestClient, migrated: Settings) -> None:
     event_id = start(admin)
     card = htmx(admin, f"/events/{event_id}/respond", {"status": "in", "from": "today"}).text
     assert "Going out?" in card and "Nominate a place to go out" in card
+    assert labels.DINNERBELL_PICKS_HINT in page_text(card)
     assert current(card) == ["In"] and go_out(card) is None  # nothing nominated yet
     (taco,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Taco Place"]
     form = card.split(f'action="/events/{event_id}/nominate"')[1].split("</form>")[0]
