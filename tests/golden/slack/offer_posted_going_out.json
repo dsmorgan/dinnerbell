@@ -1,0 +1,102 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": "Lunch offer · Thursday, Oct 22",
+        "type": "plain_text"
+      },
+      "type": "header"
+    },
+    {
+      "text": {
+        "text": "Alex is going out to *Taco Place* for lunch at *12:30 PM*.\n1 seat spare. Tap Count me in to join.",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "text": {
+        "text": "*Eating* · 3 people\n• <@U01ALEX>\n• <@U02SAM> · +1 guest",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "join",
+      "elements": [
+        {
+          "accessibility_label": "Join Alex's lunch offer",
+          "action_id": "join_offer",
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "Count me in",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "9:1"
+        },
+        {
+          "action_id": "add_guest",
+          "text": {
+            "emoji": true,
+            "text": "+1 guest",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "9:1"
+        },
+        {
+          "accessibility_label": "Bring one guest fewer",
+          "action_id": "drop_guest",
+          "text": {
+            "emoji": true,
+            "text": "−1 guest",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "9:1"
+        },
+        {
+          "action_id": "leave_offer",
+          "text": {
+            "emoji": true,
+            "text": "Can't make it",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "9:1"
+        }
+      ],
+      "type": "actions"
+    },
+    {
+      "block_id": "more",
+      "elements": [
+        {
+          "action_id": "link_event",
+          "text": {
+            "emoji": true,
+            "text": "View on web",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://dinnerbell.example.com/events/9"
+        },
+        {
+          "action_id": "cancel_call",
+          "text": {
+            "emoji": true,
+            "text": "Call it off",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "cancel:9:1"
+        }
+      ],
+      "type": "actions"
+    }
+  ],
+  "text": "Alex is going out to Taco Place for lunch at 12:30 PM. 1 seat spare. Tap Count me in to join."
+}

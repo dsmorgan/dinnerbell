@@ -78,6 +78,7 @@ from dinnerbell.channels.slack.views import (
     HomeLinks,
     InviteInput,
     NominationInput,
+    ProposalInput,
     adjust_modal,
     adjust_opened,
     art_wanted,
@@ -94,8 +95,8 @@ from dinnerbell.channels.slack.views import (
     home_view,
     invite_modal,
     log_modal,
+    named_place_errors,
     nominate_modal,
-    nomination_errors,
     offer_modal,
     parse_adjust,
     parse_assign,
@@ -181,6 +182,7 @@ from dinnerbell.services.coordinator import Adjustment
 from dinnerbell.services.errors import Forbidden, NotFound
 from dinnerbell.services.event_views import EventView, TodayView
 from dinnerbell.services.lifecycle import CallExists
+from dinnerbell.services.offers import OfferForm, OfferInput
 from dinnerbell.services.stats import MemberStats
 
 log = logging.getLogger(__name__)
@@ -250,10 +252,14 @@ GOING_OUT_SAID = {
     True: "You're in, and you'd go out. Thanks!",
     False: "You're in, at home. Thanks!",
 }
-"""The reply to **Go out** and **In, at home** (#57)."""
-KEPT_GOING_OUT = "You're in, and still going out. To eat at home instead, tap In, at home."
-"""The reply to **In** on a card from before the split, from someone who answered Go out: In keeps
-it (#57), and says so."""
+"""The reply to **Go out** and **In, at home**, from when In was two buttons (#57)."""
+WOULD_GO_OUT = {
+    True: "Thanks! You'd go out. Tap again to take it back.",
+    False: "Got it: you'd eat at home.",
+}
+"""Home's line for **I'll go out**, turned on or off (#57)."""
+SWITCHED_OUT = "Thanks! You'd go out. To change that, tap Answer on the call."
+"""The reply to **I'll go out** on the message about a nomination."""
 NOMINATED = "Place nominated. You're in, and you'd go out."
 TAKEN_BACK = "Nomination taken back. Your answer stays as it is."
 CHOSEN = {True: "The household is going out.", False: "The household is eating at home."}
@@ -1045,10 +1051,7 @@ class Interactions:
             if action_id in ids.RESPOND:
                 event_id = ids.parse_event(value)
                 await calls.respond(db, member, event_id, ids.RESPOND[action_id], now=now)
-                kept = await self._kept_going_out(db, member, event_id, action_id)
-                if kept is not None and not self._on_call_message(source):
-                    return kept
-                return await self._confirm(db, member, source, event_id, action_id, notice=kept)
+                return await self._confirm(db, member, source, event_id, action_id)
             if action_id in ids.OFFER:
                 role = ids.OFFER[action_id]
                 event_id = ids.parse_event(value)
@@ -1115,13 +1118,11 @@ class Interactions:
         source: Source,
         event_id: int,
         action_id: str,
-        *,
-        notice: str | None = None,
     ) -> str | None:
         """The answer to a tap that worked: a Your answer card on the call message, or a line of
         text on the Home tab and an older reminder, whose buttons don't name a run."""
         if self._on_call_message(source):
-            await self._post_card(db, member, source, event_id, notice=notice)
+            await self._post_card(db, member, source, event_id)
             return None
         view = await event_views.event_view(db, member, event_id, now=self.clock())
         return CONFIRM[action_id].format(slot=view.event.slot.value)
@@ -1258,18 +1259,6 @@ class Interactions:
             view = await event_views.event_view(db, member, event_id, now=self.clock())
             await self._send_card(source, self._card(view, member, run=run, notice=notice), member)
 
-    async def _kept_going_out(self, db: AsyncSession, member: Member, event_id: int, action_id: str) -> str | None:
-        """After **In** from before the split (#57): ``KEPT_GOING_OUT`` when it kept the member
-        going out, so the tap says what it did. None otherwise, and whenever Go out isn't an answer
-        now (``can.go_out``), such as with no place nominated: then In is In, at home, as the card
-        it draws shows."""
-        if ids.RESPOND.get(action_id, ids.CARD_RESPOND.get(action_id)) is not Status.IN:
-            return None
-        view = await event_views.event_view(db, member, event_id, now=self.clock())
-        mine = view.mine
-        going = view.can.go_out and mine is not None and mine.is_in and mine.going_out
-        return KEPT_GOING_OUT if going else None
-
     async def _answer(self, member: Member, source: Source, value: object, tap: Tap) -> None:
         """**Answer** on the call message: post the tapper's card for the run the message showed.
         It changes nothing itself; the card is where they choose."""
@@ -1373,9 +1362,7 @@ class Interactions:
             try:
                 if action_id == ids.CARD_DETAILS:
                     return await self._card_details(db, member, source, event_id, run, trigger)
-                said = await self._card_change(db, member, action_id, event_id, run)
-                if said == KEPT_GOING_OUT:  # the card says what In did (#57)
-                    notice = said
+                await self._card_change(db, member, action_id, event_id, run)
             except SHOWN_ERRORS as exc:
                 notice, refusal = going_out_refusal(exc), exc
             except IllegalTransition as exc:
@@ -1403,8 +1390,12 @@ class Interactions:
         now = self.clock()
         if action_id in ids.CARD_RESPOND:
             await calls.respond(db, member, event_id, ids.CARD_RESPOND[action_id], run=run, now=now)
-            return await self._kept_going_out(db, member, event_id, action_id)
-        if action_id in ids.CARD_GOING_OUT:  # In, at home or Go out (#57)
+            return None
+        if action_id in ids.CARD_TOGGLE_GO_OUT:  # I'll go out (#57)
+            with _going_out_words():
+                await calls.offer_going_out(db, member, event_id, ids.CARD_TOGGLE_GO_OUT[action_id], run=run, now=now)
+            return None
+        if action_id in ids.CARD_GOING_OUT:  # from when In was two buttons (#57)
             out = ids.CARD_GOING_OUT[action_id]
             with _going_out_words():
                 await calls.respond(db, member, event_id, Status.IN, going_out=out, run=run, now=now)
@@ -1441,8 +1432,9 @@ class Interactions:
         ordinary message, and the bot's own. ``_action`` checked that the DM is this member's.
         If it can't be edited, a line of text says what happened instead."""
         me = PersonInfo(member.id, member.display_name)
-        split = going_out_card(view).split
-        reminder: ResponseReminder | GuestInvited = ResponseReminder(view.info, me, member.is_guest, going_out=split)
+        reminder: ResponseReminder | GuestInvited = ResponseReminder(
+            view.info, me, member.is_guest, going_out=going_out_card(view).can_go_out
+        )
         if member.is_guest:  # their invitation, which has In and Out only (#38)
             inviter = next((g.invited_by for g in view.guests if g.person.id == member.id), None)
             reminder = GuestInvited(view.info, me, inviter or PersonInfo(0, "A member"))
@@ -1454,7 +1446,7 @@ class Interactions:
                 return notice
             except SLACK_ERRORS as exc:
                 log.warning("slack reminder not updated", extra={"error": str(exc), "member_id": member.id})
-        return notice or your_answer_text(view.info, view.mine, run=run, split=split)  # tell() escapes it
+        return notice or your_answer_text(view.info, view.mine, run=run)  # tell() escapes it
 
     async def _open_modal(
         self, db: AsyncSession, member: Member, source: Source, action_id: str, event_id: int, trigger: object
@@ -1595,9 +1587,12 @@ class Interactions:
                 return {}
         return {}
 
-    async def _nomination_errors(self, user: str, origin: ids.ViewOrigin, form: NominationInput) -> dict[str, str]:
-        """Before the nominate modal closes: a place by name that needs its cuisine (#57). It only
-        reads; anything else is left to the save."""
+    async def _named_place_errors(
+        self, user: str, event_id: int | None, form: NominationInput | ProposalInput | OfferInput
+    ) -> dict[str, str]:
+        """Before a modal that names a place to go out to closes: a place by name that needs its
+        cuisine (#57). ``event_id`` is the call's, or None for an offer. It only reads; anything
+        else is left to the save."""
         if form.free_text is None or form.cuisine_id is not None:
             return {}
         async with self.sessionmaker() as db:
@@ -1605,10 +1600,15 @@ class Interactions:
             if member is None or not member.active:
                 return {}  # the save tells them
             try:
-                view = await event_views.event_view(db, member, origin.event_id, now=self.clock())
+                now = self.clock()
+                menus: EventView | OfferForm = (
+                    await event_views.event_view(db, member, event_id, now=now)
+                    if event_id is not None
+                    else await offers.offer_form(db, member, now=now)
+                )
             except (*SHOWN_ERRORS, IllegalTransition):
                 return {}
-        return nomination_errors(view, form)
+        return named_place_errors(menus.places, menus.cuisine_tags, form.free_text, form.cuisine_id)
 
     async def _adjust(self, member: Member, origin: ids.ViewOrigin, form: Adjustment) -> str:
         event_id, run = origin.event_id, origin.run
@@ -1651,8 +1651,8 @@ class Interactions:
     async def _nominate(
         self, member: Member, source: Source, event_id: int, form: NominationInput, run: int | None
     ) -> str | None:
-        """The nominate modal's save. Opened from a card, a fresh card shows the new answer, Go
-        out, with ``NOMINATED``, as ``_confirm`` does; from Home, Home is drawn again with it."""
+        """The nominate modal's save. Opened from a card, a fresh card shows **I'll go out** on,
+        with ``NOMINATED``, as ``_confirm`` does; from Home, Home is drawn again with it."""
         async with self.sessionmaker() as db:
             with _going_out_words():
                 await going_out.nominate(
@@ -1701,13 +1701,13 @@ class Interactions:
         return None
 
     async def _switch_go_out(self, member: Member, value: object) -> str:
-        """**Go out** on the direct message about a new nomination: answer Go out on the run the
+        """**I'll go out** on the direct message about a nomination: turn it on, on the run the
         message named."""
         event_id, run = ids.parse_card(value)
         async with self.sessionmaker() as db:
             with _going_out_words():
-                await calls.respond(db, member, event_id, Status.IN, going_out=True, run=run, now=self.clock())
-        return GOING_OUT_SAID[True]
+                await calls.offer_going_out(db, member, event_id, True, run=run, now=self.clock())
+        return SWITCHED_OUT
 
     async def _choose_going_out(self, member: Member, event_id: int, out: bool, run: int | None) -> str:
         """**Go out** or **Stay in** after a tie, from the coordinator's message, Home, or the ⋯'s
@@ -1855,6 +1855,11 @@ class Interactions:
             log.warning("slack modal with values this app didn't write")
             await ack()
             return
+        if isinstance(form, OfferInput) and form.mode is Mode.DINE_IN:  # #57
+            errors = await self._named_place_errors(user, None, form)
+            if errors:
+                await ack(response_action="errors", errors=errors)
+                return
         await ack()
         source = Source(user, channel_id=origin.channel_id, home=origin.home)
         self._spawn_once(body, self._save_form(source, kind, form))
@@ -2053,11 +2058,12 @@ class Interactions:
             log.warning("slack modal with values this app didn't write")
             await ack()
             return
-        if kind in {"adjust", "nominate"}:  # their rules need the call, and show next to the field they refuse
+        places = kind == "nominate" or (isinstance(form, ProposalInput) and form.mode is Mode.DINE_IN)
+        if kind == "adjust" or places:  # their rules need the call, and show next to the field they refuse
             errors = await (
                 self._adjust_errors(user, origin, form)
                 if kind == "adjust"
-                else self._nomination_errors(user, origin, form)
+                else self._named_place_errors(user, origin.event_id, form)
             )
             if errors:
                 await ack(response_action="errors", errors=errors)
@@ -2360,8 +2366,8 @@ HELP = (
     "• `{command} catalog` and `{command} history` link to the catalog and meal history.\n"
     "• `{command} version` says which version of Dinnerbell is answering.\n"
     "• `{command} schedule` shows when calls go out, with a link to change it.\n"
-    "• `{command} offer` offers a meal you're making or getting, with seats to spare. Lunch offers start as "
-    "pickup at the usual lunch time.\n"
+    "• `{command} offer` offers a meal you're making, getting, or going out to, with seats to spare. Lunch offers "
+    "start as pickup at the usual lunch time.\n"
     "• `{command} log` records a meal the household ate outside Dinnerbell.\n"
     "Open the Dinnerbell app's Home tab for today's calls, or <{today}|the web app>."
 )
@@ -2561,6 +2567,16 @@ def seat_reply(seat: offers.Seat) -> str:
 
 def posted_offer_reply(posted: offers.Posted) -> str:
     slot, day = posted.slot.value, day_label(posted.day)
+    if posted.path is OfferPath.NOMINATE:
+        return (
+            f"The {slot} call for {day} is taking answers, so {posted.item_name} is nominated on it now. You're in, "
+            "and you'd go out. Thanks!"
+        )
+    if posted.path is OfferPath.ATTACH and posted.mode is Mode.DINE_IN:
+        return (
+            f"The household is going out for {slot} on {day}, so {posted.item_name} is one of the places to vote on "
+            "now. Thanks!"
+        )
     if posted.path is OfferPath.ATTACH:
         return (
             f"The {slot} call for {day} is open, so {posted.item_name} is a proposal on it now, and you're in to "
@@ -2622,6 +2638,8 @@ def parse_cancel_args(
 
 def home_done(action_id: str, slot: str) -> str:
     """The line Home shows after a card button there worked (#84), as its older buttons did."""
+    if action_id in ids.CARD_TOGGLE_GO_OUT:
+        return WOULD_GO_OUT[ids.CARD_TOGGLE_GO_OUT[action_id]]
     if action_id in ids.CARD_GOING_OUT:
         return GOING_OUT_SAID[ids.CARD_GOING_OUT[action_id]]
     if action_id in ids.CARD_RESPOND:

@@ -58,11 +58,12 @@
   </form>
 </details>
 {% if offer_form %}
+{% from "_places.html" import place_options %}
 {% set f = offer_form %}
 <details class="card today-action"{% if offer_error %} open{% endif %}>
-  <summary><h2>Make an offer</h2><span class="small muted">Say what you're already making or getting, so others can join.</span></summary>
+  <summary><h2>Make an offer</h2><span class="small muted">Say what you're already making, getting, or going out to, so others can join.</span></summary>
   {% if offer_error %}<p class="alert error" role="alert">{{ offer_error }}</p>{% endif %}
-  <p class="small muted">Others join until your spare servings are taken. If that meal's call is open already, your offer becomes a proposal on it. A cooking offer for after that meal's call time stands in for that day's call.</p>
+  <p class="small muted">{{ labels.OFFER_EXPLAINED }}</p>
   <form method="post" action="/offers" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="pair">
@@ -73,12 +74,14 @@
     </div>
     <div class="pair">
       <label class="field"><span>How</span>
-        <select name="mode">{% for mode, label in (("pickup", "Pickup"), ("delivery", "Delivery"), ("cook", "Cook")) %}<option value="{{ mode }}"{% if mode == f.defaults[f.slot].mode.value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        <select name="mode">{% for mode, label in labels.OFFER_WAYS.items() %}<option value="{{ mode.value }}"{% if mode == f.defaults[f.slot].mode %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
       </label>
       <label class="field"><span>Time</span><input type="time" name="at" value="{{ f.defaults[f.slot].at|hhmm }}" required></label>
     </div>
     <label class="field"><span>From the catalog</span>
-      <select name="item_id"><option value="">{{ labels.NOTHING_FROM_CATALOG }}</option>{% for item in f.items %}{% set hint = f.meal_hint(item) %}<option value="{{ item.id }}">{{ item.name }}{% if hint %} ({{ hint }}){% endif %}</option>{% endfor %}</select>
+      <select name="item_id"><option value="">{{ labels.NOTHING_FROM_CATALOG }}</option>
+        {%- if f.home_meals %}<optgroup label="{{ labels.HOME_MEALS }}">{% for item in f.home_meals %}{% set hint = f.meal_hint(item) %}<option value="{{ item.id }}">{{ item.name }}{% if hint %} ({{ hint }}){% endif %}</option>{% endfor %}</optgroup>{% endif %}
+        {{- place_options(f.places, labels, f.meal_hint) }}</select>
     </label>
     <div class="pair">
       <label class="field"><span>New place or dish</span><input type="text" name="free_text" maxlength="100"></label>
@@ -86,8 +89,8 @@
         <select name="cuisine_id"><option value="">{{ labels.CHOOSE_CUISINE }}</option>{% for tag in f.cuisine_tags %}<option value="{{ tag.id }}">{{ tag.name }}</option>{% endfor %}</select>
       </label>
     </div>
-    <label class="field"><span>Spare servings</span><input type="number" name="capacity" min="1" max="20" inputmode="numeric" value="{{ f.capacity }}" required></label>
-    <p class="small muted">Lunch offers start as pickup at the usual lunch time. Times are the household's.</p>
+    <label class="field"><span>{{ labels.OFFER_SPARE }}</span><input type="number" name="capacity" min="1" max="20" inputmode="numeric" value="{{ f.capacity }}" required></label>
+    <p class="small muted">{{ labels.NAMED_OUT_HINT }} Lunch offers start as pickup at the usual lunch time. Times are the household's.</p>
     <button type="submit" class="button primary block">Post the offer</button>
   </form>
 </details>

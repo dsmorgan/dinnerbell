@@ -11,20 +11,10 @@
       "block_id": "participation",
       "elements": [
         {
-          "action_id": "card_in_home",
+          "action_id": "card_in",
           "text": {
             "emoji": true,
-            "text": "In, at home",
-            "type": "plain_text"
-          },
-          "type": "button",
-          "value": "7:1"
-        },
-        {
-          "action_id": "card_go_out",
-          "text": {
-            "emoji": true,
-            "text": "Go out",
+            "text": "In",
             "type": "plain_text"
           },
           "type": "button",
@@ -91,6 +81,16 @@
           "text": {
             "emoji": true,
             "text": "I'll order",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "card_offer_go_out",
+          "text": {
+            "emoji": true,
+            "text": "I'll go out",
             "type": "plain_text"
           },
           "type": "button",

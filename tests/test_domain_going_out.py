@@ -22,7 +22,9 @@ from dinnerbell.domain.events import (
     EventRuleViolation,
     EventState,
     GoingOut,
+    InvalidResponse,
     Response,
+    RoleOffer,
     Status,
     Step,
     check_can_shuffle,
@@ -33,7 +35,11 @@ from dinnerbell.domain.events import (
     due_step,
     early_close_at,
     lead_role,
+    resolve_maybes,
     roles_unclear,
+    with_going_out,
+    with_status,
+    with_usual_offers,
 )
 from dinnerbell.domain.going_out import (
     ALREADY_CHOSEN,
@@ -44,15 +50,16 @@ from dinnerbell.domain.going_out import (
     check_can_choose,
     check_can_go_out,
     check_can_nominate,
-    check_dine_in,
+    check_eat_out,
     check_nomination_room,
     choice_due,
     count,
     live,
+    places_to_eat,
 )
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Capabilities, Member, Role
-from dinnerbell.domain.offers import OfferPath, offer_path
+from dinnerbell.domain.offers import OfferPath, check_capacity, offer_path, replaces_call, spare_word
 from dinnerbell.domain.ranking import GroupPreferences, RankingSnapshot, RankItem, rank
 from dinnerbell.domain.schedule import Weights
 
@@ -127,12 +134,12 @@ def test_who_may_nominate_and_go_out() -> None:
             check_can_nominate(*args)  # type: ignore[arg-type]
         assert caught.value.code == refused
     with pytest.raises(EventRuleViolation) as none_yet:
-        check_can_go_out(event(), member(2), [])
+        check_can_go_out(member(2), [])
     assert none_yet.value.code == "no_nomination"
     nominated = [Nomination(1, 1, member_id=1, item_id=5)]
-    check_can_go_out(event(), member(2), nominated)
+    check_can_go_out(member(2), nominated)
     with pytest.raises(EventRuleViolation):
-        check_can_go_out(event(), member(4, guest=True), nominated)
+        check_can_go_out(member(4, guest=True), nominated)
 
 
 def test_room_for_nominations() -> None:
@@ -147,12 +154,63 @@ def test_room_for_nominations() -> None:
     assert too_many.value.code == "too_many_nominations"
 
 
-def test_a_catalog_nomination_must_be_dine_in() -> None:
-    place = CatalogItem(1, 1, ItemKind.RESTAURANT, "Taco Place", frozenset({Mode.PICKUP}), frozenset(), frozenset())
-    with pytest.raises(EventRuleViolation) as not_dine_in:
-        check_dine_in(place)
-    assert str(not_dine_in.value) == "Taco Place isn't marked dine-in in the catalog."
-    check_dine_in(replace(place, modes=frozenset({Mode.DINE_IN})))
+def item(item_id: int, name: str, *modes: Mode, kind: ItemKind = ItemKind.RESTAURANT) -> CatalogItem:
+    return CatalogItem(item_id, 1, kind, name, frozenset(modes), frozenset(), frozenset())
+
+
+def test_you_can_go_out_to_any_active_restaurant() -> None:
+    check_eat_out(item(1, "Taco Place", Mode.PICKUP))
+    check_eat_out(item(1, "Taco Place", Mode.DINE_IN))
+    for place, code in (
+        (item(2, "Tacos", Mode.COOK, kind=ItemKind.HOME), "not_a_restaurant"),
+        (replace(item(1, "Taco Place", Mode.DINE_IN), active=False), "not_in_catalog"),
+    ):
+        with pytest.raises(EventRuleViolation) as refused:
+            check_eat_out(place)
+        assert refused.value.code == code
+
+
+def test_places_marked_dine_in_come_first_and_a_typed_name_finds_either() -> None:
+    marked, unmarked = item(1, "Noodle Bar", Mode.DINE_IN), item(2, "Taco Place", Mode.PICKUP)
+    home, gone = item(3, "Tacos", Mode.COOK, kind=ItemKind.HOME), replace(item(4, "Old Place"), active=False)
+    places = places_to_eat([unmarked, home, gone, marked])
+    assert (places.dine_in, places.others, places.all) == ((marked,), (unmarked,), (marked, unmarked))
+    assert places.named("  taco PLACE ") == unmarked
+    assert places.named("noodle bar") == marked
+    assert places.named("Tacos") is None and places.named("Old Place") is None and places.named("") is None
+
+
+# I'll go out ------------------------------------------------------------------------------------
+
+
+def test_ill_go_out_counts_you_in_and_keeps_your_other_offers() -> None:
+    fresh = with_going_out(None, 2, True, NOW)
+    assert fresh is not None and fresh.is_in and fresh.going_out
+    cooking = replace(answer(2), offers=frozenset({RoleOffer.COOK}))
+    both = with_going_out(cooking, 2, True, NOW)
+    assert both is not None and both.going_out and both.offers == {RoleOffer.COOK}
+    home = with_going_out(both, 2, False, NOW)
+    assert home is not None and not home.going_out and home.offers == {RoleOffer.COOK}
+    assert with_going_out(both, 2, True, NOW) is None  # nothing to change
+    assert with_going_out(None, 2, False, NOW) is None and with_going_out(cooking, 2, False, NOW) is None
+
+
+def test_a_maybe_keeps_ill_go_out_and_an_out_drops_it() -> None:
+    maybe = with_going_out(answer(2, Status.MAYBE), 2, True, NOW)
+    assert maybe is not None and (maybe.status, maybe.going_out) == (Status.MAYBE, True)
+    assert with_status(maybe, 2, Status.IN, NOW).going_out
+    assert not with_status(maybe, 2, Status.OUT, NOW).going_out
+    back = with_going_out(answer(2, Status.OUT), 2, True, NOW)
+    assert back is not None and back.is_in and back.going_out
+    (resolved,) = resolve_maybes([maybe])
+    assert (resolved.status, resolved.going_out) == (Status.OUT, False)
+
+
+def test_ill_go_out_leaves_your_usual_offers_their_turn() -> None:
+    cook = replace(member(2), capabilities=Capabilities(can_cook=True))
+    on = with_going_out(None, 2, True, NOW)
+    assert on is not None
+    assert with_usual_offers(on, cook).offers == {RoleOffer.COOK}
 
 
 def test_the_coordinator_or_an_admin_chooses_after_a_tie() -> None:
@@ -252,6 +310,40 @@ def test_an_offer_stands_alone_once_the_household_goes_out() -> None:
     for way in (GoingOut.OUT, GoingOut.TIED):
         assert offer_path(event(EventState.VOTING, going_out=way), Mode.PICKUP, at) is OfferPath.NEW
     assert offer_path(event(EventState.VOTING, going_out=GoingOut.HOME), Mode.PICKUP, at) is OfferPath.ATTACH
+
+
+def test_an_offer_to_go_out_joins_the_call_or_waits_for_the_household() -> None:
+    at = NOW + timedelta(hours=2)
+    assert offer_path(None, Mode.DINE_IN, at) is OfferPath.NEW
+    assert offer_path(event(), Mode.DINE_IN, at) is OfferPath.NOMINATE
+    assert offer_path(event(EventState.VOTING, going_out=GoingOut.OUT), Mode.DINE_IN, at) is OfferPath.ATTACH
+    for way in (None, GoingOut.HOME, GoingOut.NO_PLACE, GoingOut.TIED):
+        with pytest.raises(EventRuleViolation) as refused:
+            offer_path(event(EventState.VOTING, going_out=way), Mode.DINE_IN, at)
+        assert refused.value.code == "household_deciding"
+        assert ("choosing whether to go out" in str(refused.value)) is (way is GoingOut.TIED)
+    scheduled = event(EventState.SCHEDULED, opens_at=NOW + timedelta(hours=1))
+    assert offer_path(scheduled, Mode.DINE_IN, at) is OfferPath.REPLACE
+    assert offer_path(scheduled, Mode.DINE_IN, NOW) is OfferPath.NEW  # over before the call opens
+    for over in (EventState.DECIDED, EventState.DONE, EventState.CANCELLED, EventState.ABANDONED):
+        assert offer_path(event(over), Mode.DINE_IN, at) is OfferPath.NEW
+
+
+def test_an_offer_to_go_out_stands_in_for_the_call_like_a_cooking_offer() -> None:
+    offer = event(kind=EventKind.OFFER, decided_mode=Mode.DINE_IN, meal_time=NOW + timedelta(hours=2))
+    assert replaces_call(offer, NOW)
+    assert replaces_call(replace(offer, decided_mode=Mode.COOK), NOW)
+    assert not replaces_call(replace(offer, decided_mode=Mode.PICKUP), NOW)
+    assert not replaces_call(offer, NOW + timedelta(hours=3))
+    assert not replaces_call(replace(offer, state=EventState.CANCELLED), NOW)
+
+
+def test_going_out_has_seats_and_other_offers_have_servings() -> None:
+    assert [spare_word(Mode.DINE_IN, n) for n in (0, 1, 2)] == ["seats", "seat", "seats"]
+    assert [spare_word(Mode.COOK, n) for n in (0, 1, 2)] == ["servings", "serving", "servings"]
+    for mode, word in ((Mode.DINE_IN, "seats"), (Mode.PICKUP, "servings"), (None, "servings")):
+        with pytest.raises(InvalidResponse, match=f"Spare {word} run from 1 to 20"):
+            check_capacity(21, mode)
 
 
 def test_a_dine_in_draw_ranks_only_places_to_eat_at() -> None:

@@ -21,22 +21,47 @@ ANSWER_ORDER = (Status.IN, Status.MAYBE, Status.OUT)
 GUEST_ANSWER_ORDER = (Status.IN, Status.OUT)
 """A guest is in or out (#38)."""
 ANSWER_LABELS = {Status.IN: "In", Status.MAYBE: "Maybe", Status.OUT: "Out"}
-IN_AT_HOME = "In, at home"
+ILL_GO_OUT = "I'll go out"
+"""Beside your role offers once a call has a nomination (#57): on counts you for going out."""
+WOULD_GO_OUT = "Would go out"
+"""Someone else's **I'll go out**, on a roster, as ``OFFERED_LABELS`` are."""
 GO_OUT = "Go out"
-"""Once a call has a nomination, In splits into these two (#57)."""
 STAY_IN = "Stay in"
+"""The two choices after a tie (#57)."""
 NOMINATE = "Nominate a place to go out"
+NAMED_PLACE_HINT = "A restaurant that's in the catalog needs no cuisine."
+NAMED_OUT_HINT = "To go out to a restaurant that's in the catalog, its name is enough."
+DINE_IN_HINT = (
+    "Dine in makes this place eligible for going out: it's listed first when you nominate a place, and Dinnerbell can "
+    "pick it."
+)
+"""On a restaurant's catalog page."""
 DINNERBELL_PICKS = DINNERBELL_PICKS_LABEL
 GOING_OUT_HINT = "Rather go out? Nominate a place, or let Dinnerbell pick one."
 GOING_OUT_COUNT = (
-    "When answers close, members who are in count: In, at home against Go out. More go out, and the whole "
-    "household goes out. A tie goes to the coordinator."
+    "When answers close, members who are in count: with I'll go out on, for going out; without it, for home. The "
+    "majority decides for the whole household. A tie goes to the coordinator."
 )
 EATING_OUT = "The household is going out to eat."
 
 OFFER_LABELS = {RoleOffer.COOK: "I can cook", RoleOffer.PICKUP: "I can pick up", RoleOffer.ORDER: "I'll order"}
 """Your own role offers, on your answer buttons."""
 OFFER_WORDS = {RoleOffer.COOK: "cook", RoleOffer.PICKUP: "pick up", RoleOffer.ORDER: "order"}
+OFFER_VERBS = {
+    Mode.COOK: "is making",
+    Mode.PICKUP: "is picking up",
+    Mode.DELIVERY: "is ordering",
+    Mode.DINE_IN: "is going out to",
+}
+"""What an offer's offerer is doing, before the item's name (FR-4)."""
+OFFER_WAYS = {Mode.PICKUP: "Pickup", Mode.DELIVERY: "Delivery", Mode.COOK: "Cook", Mode.DINE_IN: "Go out"}
+"""**How** on the offer form."""
+OFFER_SPARE = "Spare servings, or seats if you're going out"
+OFFER_EXPLAINED = (
+    "Others join until your spare servings, or seats, are taken. If that meal's call is open already, your offer joins "
+    "it: going out is a nomination, and anything else is a proposal. An offer to cook or go out for after that meal's "
+    "call time stands in for that day's call."
+)
 OFFERED_LABELS = {role: f"Can {word}" for role, word in OFFER_WORDS.items()}
 """Someone else's role offers: on a roster, and on the buttons for a guest you answer for. They
 say what a person can do, never what they're assigned to."""
@@ -61,6 +86,10 @@ WAY_LABELS = {Mode.PICKUP: "Make it pickup", Mode.DELIVERY: "Make it delivery"}
 # ("[Nobody]"); a menu that needs a pick asks for one ("[Choose someone]"). Square brackets mean
 # nothing to Slack's mrkdwn, unlike angle brackets. tests/test_none_choices.py checks every menu.
 
+DINE_IN_PLACES = "Dine in"
+OTHER_PLACES = "Other restaurants"
+HOME_MEALS = "Home meals"
+"""The groups of a catalog menu that can name a place to go out to (#57)."""
 NOTHING_FROM_CATALOG = "[Nothing from the catalog]"
 NO_SAVED_GUEST = "[No saved guest]"
 NO_ANSWER = "[No answer]"

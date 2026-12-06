@@ -80,7 +80,7 @@ from dinnerbell.domain.going_out import Nomination
 from dinnerbell.domain.household import Household
 from dinnerbell.domain.meals import MemberRef, Slot, TagRef
 from dinnerbell.domain.members import Member
-from dinnerbell.domain.offers import replaces_call
+from dinnerbell.domain.offers import INSTEAD, replaces_call
 from dinnerbell.domain.ranking import GroupPreferences, RankingSnapshot, RankItem, rank, ranking_seed
 from dinnerbell.domain.schedule import (
     feedback_cap,
@@ -109,15 +109,15 @@ class CallExists(EventRuleViolation):
 
 
 class OfferedInstead(EventRuleViolation):
-    """A cooking offer stands in for that slot's call on that day (FR-5)."""
+    """An offer to cook or go out stands in for that slot's call on that day (FR-5)."""
 
     code = "offered_instead"
 
 
-async def cooking_offer(
+async def replacing_offer(
     db: AsyncSession, household_id: int, slot: Slot, day: date, *, call_at: datetime | None = None
 ) -> Event | None:
-    """The live cooking offer that replaces ``slot``'s call on ``day``, if there is one (FR-5):
+    """The live offer, to cook or go out to eat, that replaces ``slot``'s call on ``day``, if there is one (FR-5):
     one for a time after the call opens, at ``call_at``, or else at the slot's call time that
     day (``replaces_call``)."""
     offers = await EventRepository(db).offers_for(household_id, slot, day)
@@ -137,15 +137,16 @@ async def slot_call_time(db: AsyncSession, household_id: int, slot: Slot, day: d
     return schedule.opens_at(day, ZoneInfo(household.timezone))
 
 
-async def check_no_cooking_offer(db: AsyncSession, household_id: int, slot: Slot, day: date) -> None:
-    """Refuse a call for ``slot`` on ``day`` while a live cooking offer stands in for it (FR-5):
+async def check_no_replacing_offer(db: AsyncSession, household_id: int, slot: Slot, day: date) -> None:
+    """Refuse a call for ``slot`` on ``day`` while a live offer to cook or go out stands in for it (FR-5):
     starting one, starting a called-off one again, or an admin's re-run."""
-    offer = await cooking_offer(db, household_id, slot, day)
+    offer = await replacing_offer(db, household_id, slot, day)
     if offer is not None:
-        cook = await MemberRepository(db).get(household_id, offer.created_by) if offer.created_by else None
-        who = cook.display_name if cook is not None else "Someone"
+        offerer = await MemberRepository(db).get(household_id, offer.created_by) if offer.created_by else None
+        who = offerer.display_name if offerer is not None else "Someone"
+        doing = "going out for" if offer.decided_mode is Mode.DINE_IN else "cooking"
         raise OfferedInstead(
-            f"{who} is cooking {slot.value} that day, so there's no call. Join the offer instead, "
+            f"{who} is {doing} {slot.value} that day, so there's no call. Join the offer instead, "
             "or ask them to call it off first."
         )
 
@@ -177,7 +178,7 @@ async def create_call(
     events = EventRepository(db)
     existing = await events.call_for(household.id, slot, day)
     if actor is not None and existing is None:  # ``restart`` checks a called-off one
-        await check_no_cooking_offer(db, household.id, slot, day)
+        await check_no_replacing_offer(db, household.id, slot, day)
     if existing is not None:
         if existing.state is EventState.CANCELLED and actor is not None:
             return await restart(db, existing, actor=actor, now=now, any_time=restart_any_time)
@@ -236,7 +237,7 @@ async def open_due_calls(db: AsyncSession, household: Household, now: datetime) 
     """
     opened: list[Event] = []
     for slot, schedule in slot_schedules(await household_settings(db, household.id)).items():
-        # Check and create under the write lock, so a cooking offer posted at the same moment
+        # Check and create under the write lock, so an offer that replaces it, posted at the same moment
         # (``offers.post_offer`` takes it too) either sees the call or keeps it from opening.
         async with write_transaction(db):
             # The zone is read under the lock too, so a call never opens on a zone that
@@ -245,9 +246,9 @@ async def open_due_calls(db: AsyncSession, household: Household, now: datetime) 
             today = household_today(household, now)
             opens_at = schedule.opens_at(today, ZoneInfo(household.timezone))
             exists = await EventRepository(db).call_for(household.id, slot, today) is not None
-            # A cooking offer stands in for the call (FR-5). Called off before the response
+            # An offer to cook or go out stands in for the call (FR-5). Called off before the response
             # deadline, it frees the slot, and the next tick posts the call after all.
-            exists = exists or await cooking_offer(db, household.id, slot, today, call_at=opens_at) is not None
+            exists = exists or await replacing_offer(db, household.id, slot, today, call_at=opens_at) is not None
             due = should_open_today(
                 enabled=schedule.enabled,
                 opens_at=opens_at,
@@ -283,7 +284,7 @@ async def restart(
         raise CallExists(f"There's already a {event.slot.value} call for that day.")
     today = household_today(ctx.household, now)
     check_restart(ctx.event, today, now=now, too_late_after=ctx.too_late_for(today), any_time=any_time)
-    await check_no_cooking_offer(db, event.household_id, event.slot, event.day)
+    await check_no_replacing_offer(db, event.household_id, event.slot, event.day)
     fresh = await reopen(db, ctx, today=today, now=now, started_by=actor)
     payload = {"from": EventState.CANCELLED.value, "run": fresh.run, "respond_by": fresh.respond_deadline.isoformat()}
     await audit(db, event.household_id, actor, "event.restarted", _target(event), payload, now)
@@ -355,16 +356,17 @@ async def reopen(
 
 
 async def _open_scheduled(db: AsyncSession, event: Event, now: datetime) -> None:
-    """The tick's ``Step.OPEN``. A call scheduled for a slot and day that a live cooking offer
-    now stands in for (FR-5) is called off quietly instead of posted next to it: it was never
+    """The tick's ``Step.OPEN``. A call scheduled for a slot and day that a live offer now
+    stands in for (FR-5) is called off quietly instead of posted next to it: it was never
     posted, so nobody is told. ``offers.post_offer`` replaces a scheduled call itself; this is
     the backstop for any other way one got scheduled. Audited as ``event.replaced_by_offer``."""
-    offer = await cooking_offer(db, event.household_id, event.slot, event.day, call_at=event.opens_at)
+    offer = await replacing_offer(db, event.household_id, event.slot, event.day, call_at=event.opens_at)
     if offer is None:
         await open_call(db, event, now)
         return
-    cook = await MemberRepository(db).get(event.household_id, offer.created_by) if offer.created_by else None
-    note_text = clean_cancel_note(f"{cook.display_name} is cooking instead.") if cook is not None else None
+    offerer = await MemberRepository(db).get(event.household_id, offer.created_by) if offer.created_by else None
+    instead = INSTEAD[offer.decided_mode or Mode.COOK]
+    note_text = clean_cancel_note(f"{offerer.display_name} {instead}") if offerer is not None else None
     ended = replace(
         event, state=transition(event.state, EventState.CANCELLED), ended_by=offer.created_by, end_note=note_text
     )
@@ -408,7 +410,7 @@ async def _remind(db: AsyncSession, event: Event, now: datetime) -> None:
     # Members, and registered guests invited to the call (#38); guests' reminders have In and Out only.
     people = [*ctx.active_members, *(g for g in ctx.guests if g.is_registered_guest)]
     members = sorted(people, key=lambda m: m.display_name.casefold())
-    nominated = bool(ctx.live_nominations)  # In splits into In, at home and Go out (#57)
+    nominated = bool(ctx.live_nominations)  # the reminder has I'll go out (#57)
     reminders = [
         note.ResponseReminder(info, ctx.person(m.id), m.is_guest, going_out=nominated and not m.is_guest)
         for m in members
@@ -530,7 +532,7 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
     if head_count(ctx.responses) < MIN_HEAD_COUNT:  # maybes never count toward the head count
         await abandon(db, event, EndReason.TOO_FEW, now)
         return
-    if not nominations:  # a Go out left with nothing live to count is at home, and hears so
+    if not nominations:  # I'll go out with nothing live to go to is at home, and hears so
         await cc.stay_home_unless_nominated(db, event, None, now, why="closed", answers_open=False)
     outing: GoingOut | None = None
     places: list[Proposal] = []
@@ -712,7 +714,7 @@ async def settle_going_out(
 
     Going out takes only places that still fit everyone who's in: a veto or a dietary need can
     have changed during the wait. With none, an actor's **Go out** is refused (``NO_PLACE_FITS``),
-    and a wait that ran out stays in, telling whoever answered Go out why. One place that fits is
+    and a wait that ran out stays in, telling whoever would go out why. One place that fits is
     decided at once. Otherwise the vote opens on what's left, with at least
     ``SETTLED_VOTE_MINUTES`` to vote (``_vote_time_after``). Each dropped pick is audited as
     ``event.pick_dropped``; the choice as ``event.going_out_chosen``, and logged as
@@ -796,7 +798,7 @@ async def _vote_time_after(
 
 
 def going_out_no_place(ctx: CallContext) -> list[note.Notification]:
-    """Each household member who answered Go out on time hears that no nominated place fits
+    """Each household member who's in on time with **I'll go out** on hears that no nominated place fits
     everyone who's in, so the household eats at home (#57)."""
     info = cc.event_info(ctx)
     told: list[note.Notification] = []
@@ -852,10 +854,14 @@ async def _keep_attached(db: AsyncSession, ctx: CallContext, group: GroupPrefere
 
 async def _close_offer(db: AsyncSession, event: Event, now: datetime) -> None:
     """An offer's time: it stops taking people and it's on (FR-4). Nobody else joining doesn't
-    end it: whoever made it still eats."""
+    end it: whoever made it still eats. Going out to a restaurant marks it dine-in, as a call's
+    decision does (#57)."""
     closed = replace(event, state=transition(event.state, EventState.DECIDED), decided_at=now)
     closed = await EventRepository(db).save(closed, now)
     ctx = await load(db, closed)
+    item = ctx.items.get(event.decided_item_id) if event.decided_item_id is not None else None
+    if item is not None and event.decided_mode is Mode.DINE_IN:
+        await mark_dine_in(db, event.household_id, item, now, from_offer=event.id)
     await publish(db, ctx, cc.offer_updated(ctx), now=now)
     payload = {"head_count": ctx.head_count}
     await audit(db, event.household_id, None, "event.offer_closed", _target(event), payload, now)
@@ -931,8 +937,13 @@ def misfit(
             return EventRuleViolation("That isn't in the catalog anymore.", code="not_in_catalog")
         if group.vetoes(rank_item(ctx, item)) or not needs <= item.tag_ids:
             return EventRuleViolation(DOESNT_FIT, code="doesnt_fit")
-        # A place named to go out to becomes dine-in when it's chosen (#57, ``catalog_free_text``).
-        named_out = proposal.mode is Mode.DINE_IN and proposal.free_text is not None
+        # Any restaurant someone named will do to go out to: deciding on it marks it dine-in
+        # (``mark_dine_in``). Dinnerbell draws only from the marked ones (#57).
+        named_out = (
+            proposal.mode is Mode.DINE_IN
+            and item.kind is ItemKind.RESTAURANT
+            and proposal.source is not ProposalSource.SYSTEM
+        )
         if proposal.mode not in item.modes and not named_out:
             return EventRuleViolation(
                 f"{item.name} isn't available by {proposal.mode.label.lower()}.", code="unavailable"
@@ -965,17 +976,12 @@ async def as_catalog_item(db: AsyncSession, ctx: CallContext, proposal: Proposal
 
 async def catalog_free_text(db: AsyncSession, ctx: CallContext, proposal: Proposal, now: datetime) -> CatalogItem:
     """FR-13: a free-text proposal becomes a catalog item when it wins. It's for the call's meal
-    and the default meals (#72), since it was proposed for this one. A place the household went
-    out to is marked dine-in (#57), a new one and one the catalog had without it alike."""
+    and the default meals (#72), since it was proposed for this one."""
     household_id = ctx.event.household_id
     kind = ItemKind.HOME if proposal.mode is Mode.COOK else ItemKind.RESTAURANT
     repo = CatalogRepository(db)
     name = proposal.free_text or "Untitled"
     item = await repo.item_by_name(household_id, kind, name)
-    if item is not None and proposal.mode is Mode.DINE_IN and Mode.DINE_IN not in item.modes:
-        item = await repo.update_item(household_id, item.id, _values(item, modes=item.modes | {Mode.DINE_IN}), now)
-        payload = {"mode": Mode.DINE_IN.value, "from_proposal": proposal.id}
-        await audit(db, household_id, None, "catalog.mode_added", f"item:{item.id}", payload, now)
     if item is None:
         tags = frozenset({proposal.free_cuisine_id}) if proposal.free_cuisine_id is not None else frozenset()
         values = ItemValues(
@@ -998,6 +1004,20 @@ async def catalog_free_text(db: AsyncSession, ctx: CallContext, proposal: Propos
     # free text only from 0.5.0 or earlier, since adding either one now refuses the other.
     if not any(p.item_id == item.id for p in ctx.proposals):
         await ProposalRepository(db).link_item(household_id, proposal.id, item.id)
+    return item
+
+
+async def mark_dine_in(
+    db: AsyncSession, household_id: int, item: CatalogItem, now: datetime, **why: int
+) -> CatalogItem:
+    """Going out to ``item`` turns on its **Dine in** (#57), so **Let Dinnerbell pick** can draw it.
+    Audited as ``catalog.mode_added``, with what it came ``from``, unless it's on already."""
+    if Mode.DINE_IN in item.modes:
+        return item
+    values = _values(item, modes=item.modes | {Mode.DINE_IN})
+    item = await CatalogRepository(db).update_item(household_id, item.id, values, now)
+    payload = {"mode": Mode.DINE_IN.value, **why}
+    await audit(db, household_id, None, "catalog.mode_added", f"item:{item.id}", payload, now)
     return item
 
 
@@ -1121,6 +1141,8 @@ async def decide(
             return
         winner, tie, tie_by = found, chosen.tie, chosen.by
     item = ctx.items[winner.item_id] if winner.item_id is not None else await catalog_free_text(db, ctx, winner, now)
+    if winner.mode is Mode.DINE_IN:
+        item = await mark_dine_in(db, event.household_id, item, now, from_proposal=winner.id)
     unasked: frozenset[int] = frozenset()
     locked_mode = winner.mode
     offered: dict[AssignmentRole, tuple[int, ...]] = {}

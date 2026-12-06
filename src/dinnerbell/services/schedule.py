@@ -149,7 +149,7 @@ async def update_slot(
             and can_open_today(before, today=today, now=now, zone=zone)
             and not can_open_today(schedule, today=today, now=now, zone=zone)
         ):
-            # A cooking offer standing in for today's call (FR-5) still gets one scheduled here:
+            # An offer standing in for today's call (FR-5) still gets one scheduled here:
             # the tick calls it off at its time instead of posting it (``lifecycle``'s open step).
             # Settings still hold the old schedule, so the call gets the old time and windows.
             opens_at = before.opens_at(today, zone)

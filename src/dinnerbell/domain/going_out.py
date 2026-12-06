@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Going out to eat (#57, ADR 0013): nominations, the split answer, the count at the deadline,
-and who chooses after a tie. Pure: callers pass the clock reading in.
+"""Going out to eat (#57, ADR 0013): nominations, **I'll go out**, the count at the deadline, and
+who chooses after a tie. Pure: callers pass the clock reading in.
 
-While answers are open, a member who's in can nominate going out: a catalog restaurant marked
-dine-in, a place by name, or **Let Dinnerbell pick**. Once a call has a nomination, **In** splits
-into **In, at home** and **Go out**. When answers close, members who are in on time count, and
-the majority decides for the whole household; a tie goes to the coordinator or an admin.
+While answers are open, a member who's in can nominate going out: a catalog restaurant, a place by
+name, or **Let Dinnerbell pick**. Once a call has a nomination, each member's answer has **I'll go
+out** beside the role offers. When answers close, members who are in on time count, with it on for
+going out and without it for home, and the majority decides for the whole household; a tie goes
+to the coordinator or an admin.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from dinnerbell.domain.catalog import CatalogItem, Mode
+from dinnerbell.domain.catalog import CatalogItem, ItemKind, Mode, name_key
 from dinnerbell.domain.events import (
     GUESTS_DONT,
     MAX_ADDED_PER_MEMBER,
@@ -36,17 +37,17 @@ MAX_NOMINATIONS_PER_MEMBER = MAX_ADDED_PER_MEMBER
 NOMINATE_IN_FIRST = "Answer In first, then nominate a place to go out to."
 NOMINATIONS_CLOSED = "You can nominate a place only while answers are open."
 NO_NOMINATION = "Nobody has nominated a place to go out to yet. Nominate one first."
-NOT_DINE_IN = "{item} isn't marked dine-in in the catalog."
-ALREADY_NOMINATED = "{place} is nominated already. Answer Go out instead."
-DINNERBELL_PICKS_ALREADY = "Someone already asked Dinnerbell to pick. Answer Go out instead."
-TOO_MANY_NOMINATIONS = f"This call already has {MAX_NOMINATIONS} nominations. Answer Go out instead."
+NOT_A_RESTAURANT = "{item} is a home meal, so you can't go out to it. Choose a restaurant."
+ALREADY_NOMINATED = "{place} is nominated already. Turn on I'll go out instead."
+DINNERBELL_PICKS_ALREADY = "Someone already asked Dinnerbell to pick. Turn on I'll go out instead."
+TOO_MANY_NOMINATIONS = f"This call already has {MAX_NOMINATIONS} nominations. Turn on I'll go out instead."
 NOMINATED_ENOUGH = f"You've nominated {MAX_NOMINATIONS_PER_MEMBER} places for this call already."
 NOT_YOUR_NOMINATION = "You can take back only your own nomination."
 NO_SUCH_NOMINATION = "No such nomination."
 CHOOSERS = "Only the coordinator or an admin can choose whether the household goes out."
 NOT_TIED = "The answers didn't tie, so there's nothing to choose."
 NONE_NOMINATED = "No place is nominated now, so you're in at home."
-"""To each member whose Go out stopped counting because the last live nomination went (#57)."""
+"""To each member whose **I'll go out** turned off because the last live nomination went (#57)."""
 NOMINATE_ONE = "Nominate one to go out."
 """Added to ``NONE_NOMINATED`` while answers are open."""
 ALREADY_CHOSEN = "Someone already chose whether the household goes out."
@@ -55,15 +56,14 @@ NO_PLACE_FITS = (
     "No nominated place works for everyone who's in any more, so the household can't go out. Choose Stay in."
 )
 STAYING_IN_NOTE = (
-    "More of you answered Go out, but no nominated place works for everyone who's in, so the household is eating "
-    "at home."
+    "More of you would go out, but no nominated place works for everyone who's in, so the household is eating at home."
 )
 DINNERBELL_PICKS_LABEL = "Let Dinnerbell pick"
 
 
 @dataclass(frozen=True, slots=True)
 class Nomination:
-    """One member's nomination of a place to go out to (#57): a catalog item with dine-in, a place
+    """One member's nomination of a place to go out to (#57): a catalog restaurant, a place
     by name with its cuisine, or ``dinnerbell_picks``, which asks for ranked dine-in places."""
 
     id: int
@@ -135,17 +135,46 @@ def check_nomination_room(nominations: Iterable[Nomination], actor: Member) -> N
         raise EventRuleViolation(NOMINATED_ENOUGH, code="nominated_enough")
 
 
-def check_dine_in(item: CatalogItem) -> None:
-    """A catalog nomination must be a place you can eat at: an active item marked dine-in."""
+def check_eat_out(item: CatalogItem) -> None:
+    """You can go out to any active restaurant, marked **Dine in** or not: deciding on one marks
+    it. Only **Let Dinnerbell pick** needs the mark."""
     if not item.active:
         raise EventRuleViolation("That isn't in the catalog anymore.", code="not_in_catalog")
-    if Mode.DINE_IN not in item.modes:
-        raise EventRuleViolation(NOT_DINE_IN.format(item=item.name), code="not_dine_in")
+    if item.kind is not ItemKind.RESTAURANT:
+        raise EventRuleViolation(NOT_A_RESTAURANT.format(item=item.name), code="not_a_restaurant")
 
 
-def check_can_go_out(event: Event, actor: Member, live_nominations: Iterable[Nomination]) -> None:
-    """**Go out** is an answer only once the call has a nomination, and only a member's: a guest's
-    answer counts toward the head count, not toward going out."""
+@dataclass(frozen=True, slots=True)
+class PlacesToEat:
+    """The catalog's active restaurants, as every form that names a place to go out to lists them:
+    those marked **Dine in**, then the rest, each in the order given."""
+
+    dine_in: tuple[CatalogItem, ...] = ()
+    others: tuple[CatalogItem, ...] = ()
+
+    @property
+    def all(self) -> tuple[CatalogItem, ...]:
+        return self.dine_in + self.others
+
+    def named(self, text: str) -> CatalogItem | None:
+        """The restaurant a typed name means, which needs no cuisine."""
+        return next((i for i in self.all if i.key == name_key(text)), None)
+
+
+NO_PLACES = PlacesToEat()
+
+
+def places_to_eat(items: Iterable[CatalogItem]) -> PlacesToEat:
+    places = [i for i in items if i.active and i.kind is ItemKind.RESTAURANT]
+    return PlacesToEat(
+        dine_in=tuple(i for i in places if Mode.DINE_IN in i.modes),
+        others=tuple(i for i in places if Mode.DINE_IN not in i.modes),
+    )
+
+
+def check_can_go_out(actor: Member, live_nominations: Iterable[Nomination]) -> None:
+    """**I'll go out** turns on only once the call has a nomination, and only for a member: a
+    guest's answer counts toward the head count, not toward going out."""
     if actor.is_guest:
         raise EventRuleViolation(GUESTS_DONT, code="guests_dont")
     if not any(True for _ in live_nominations):

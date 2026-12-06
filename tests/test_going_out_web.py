@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Going out to eat (#57) on the web: the catalog's dine-in way, nominating and taking it back
-on the answer card, In, at home and Go out, and the tie's choice, through the browser's door."""
+on the answer card, I'll go out, offers to go out, and the tie's choice, through the browser's
+door."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from dinnerbell.config import Settings
 from dinnerbell.db.models import AuditRow, CatalogItemRow, EventRow, NominationRow, ResponseRow, TagRow
+from dinnerbell.domain import labels
 from dinnerbell.domain.going_out import STAYING_IN_NOTE
 from tests.conftest import invite, page, sign_in
 from tests.support.clock import FakeClock
@@ -41,40 +43,52 @@ def current(card: str) -> list[str]:
     return re.findall(r'aria-current="true">([^<]+)<', page_text(card))
 
 
+def go_out(card: str) -> bool | None:
+    """Whether **I'll go out** is on, or None when the card doesn't have it."""
+    found = re.search(r'aria-pressed="(true|false)"[^>]*>\s*I\'ll go out<', page_text(card))
+    return None if found is None else found.group(1) == "true"
+
+
+def groups(html: str) -> dict[str, list[str]]:
+    """A catalog menu's option groups, by label."""
+    found = re.findall(r'<optgroup label="([^"]+)">(.*?)</optgroup>', page_text(html), re.S)
+    return {label: re.findall(r"<option[^>]*>([^<(]+?)(?: \(|<)", options) for label, options in found}
+
+
 def test_the_catalog_form_marks_a_place_dine_in(admin: TestClient, migrated: Settings) -> None:
     (taco,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Taco Place"]
     assert sorted(taco.modes) == ["dine_in", "pickup"]
     form = page(admin.get(f"/catalog/items/{taco.id}"))
     assert re.search(r'value="dine_in" checked> Dine in', form)
+    assert labels.DINE_IN_HINT in page_text(form)
 
 
 def test_nominate_and_take_it_back(admin: TestClient, migrated: Settings) -> None:
     event_id = start(admin)
     card = htmx(admin, f"/events/{event_id}/respond", {"status": "in", "from": "today"}).text
     assert "Going out?" in card and "Nominate a place to go out" in card
-    assert current(card) == ["In"] and ">In, at home<" not in page_text(card)
+    assert current(card) == ["In"] and go_out(card) is None  # nothing nominated yet
     (taco,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Taco Place"]
-    assert f'<option value="{taco.id}">Taco Place</option>' in card
     form = card.split(f'action="/events/{event_id}/nominate"')[1].split("</form>")[0]
-    assert ">Siam Garden</option>" not in form  # only places marked dine-in
+    assert groups(form) == {labels.DINE_IN_PLACES: ["Taco Place"], labels.OTHER_PLACES: ["Siam Garden"]}
 
     card = htmx(admin, f"/events/{event_id}/nominate", {"item_id": str(taco.id), "run": "1", "from": "today"}).text
-    assert current(card) == ["Go out"]
-    assert "In, at home" in page_text(card) and "nominated by" in card
+    assert current(card) == ["In"] and go_out(card) is True
+    assert "nominated by" in card and labels.WOULD_GO_OUT in page_text(card)
     (nomination,) = rows(migrated, NominationRow)
     (response,) = rows(migrated, ResponseRow)
     assert response.going_out
 
     card = htmx(admin, f"/events/{event_id}/respond", {"status": "in", "from": "today"}).text
-    assert current(card) == ["Go out"]  # a plain In, as from an old page or Slack, keeps Go out
-    card = htmx(admin, f"/events/{event_id}/respond", {"status": "in", "going_out": "0", "from": "today"}).text
-    assert current(card) == ["In, at home"]
-    card = htmx(admin, f"/events/{event_id}/respond", {"status": "in", "going_out": "1", "from": "today"}).text
-    assert current(card) == ["Go out"]
+    assert go_out(card) is True  # In keeps it
+    for offered, on in (("0", False), ("1", True)):
+        card = htmx(admin, f"/events/{event_id}/go-out", {"offered": offered, "from": "today"}).text
+        assert current(card) == ["In"] and go_out(card) is on
+        assert rows(migrated, ResponseRow)[0].going_out is on
 
     card = htmx(admin, f"/events/{event_id}/nominations/{nomination.id}/withdraw", {"run": "1", "from": "today"})
     assert card.status_code == 200 and "nominated by" not in card.text
-    assert rows(migrated, NominationRow) == []
+    assert rows(migrated, NominationRow) == [] and go_out(card.text) is None
     missing = htmx(admin, f"/events/{event_id}/nominate", {"from": "today"})
     assert missing.status_code == 400  # every card writes the run
 
@@ -135,7 +149,7 @@ def going_out_rows(settings: Settings) -> tuple[object, ...]:
 
 
 def test_the_going_out_posts_refuse_a_missing_or_wrong_csrf_token(admin: TestClient, migrated: Settings) -> None:
-    """Nominating, taking a nomination back, and choosing home or out each need the session's
+    """I'll go out, nominating, taking a nomination back, and choosing home or out each need the session's
     CSRF token, in the form or the header, and change nothing without it."""
     event_id = start(admin)
     submit(admin, f"/events/{event_id}/respond", {"status": "in"})
@@ -147,6 +161,7 @@ def test_the_going_out_posts_refuse_a_missing_or_wrong_csrf_token(admin: TestCli
         f"/events/{event_id}/nominate": {"dinnerbell_picks": "1", "run": "1"},
         f"/events/{event_id}/nominations/{nomination.id}/withdraw": {"run": "1"},
         f"/events/{event_id}/going-out": {"way": "home", "run": "1"},
+        f"/events/{event_id}/go-out": {"offered": "0"},
     }
     for path, body in posts.items():
         assert admin.post(path, data=body).status_code == 403, path
@@ -161,7 +176,7 @@ def test_the_going_out_posts_refuse_a_missing_or_wrong_csrf_token(admin: TestCli
 def test_the_call_page_says_why_the_household_eats_at_home(
     admin: TestClient, provider: FakeProvider, migrated: Settings, clock: FakeClock
 ) -> None:
-    """More answered Go out, but Sam vetoed the only place's cuisine since: the call goes on at
+    """More would go out, but Sam vetoed the only place's cuisine since: the call goes on at
     home, and its page says why, above the picks."""
     invite(admin, SAM, "Sam")
     event_id = start(admin)
@@ -170,7 +185,7 @@ def test_the_call_page_says_why_the_household_eats_at_home(
     (taco,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Taco Place"]
     assert submit(admin, f"/events/{event_id}/nominate", {"item_id": str(taco.id), "run": "1"}).status_code == 303
     sign_in_as(admin, provider, SAM)
-    submit(admin, f"/events/{event_id}/respond", {"status": "in", "going_out": "1"})
+    submit(admin, f"/events/{event_id}/go-out", {"offered": "1"})
     mexican = next(t for t in rows(migrated, TagRow) if t.name == "Mexican")
     assert submit(admin, "/preferences/stance", {"target": f"tag:{mexican.id}", "level": "veto"}).status_code < 400
     clock.advance(timedelta(minutes=90))
@@ -180,3 +195,29 @@ def test_the_call_page_says_why_the_household_eats_at_home(
     html = page_text(page(admin.get(f"/events/{event_id}")))
     assert f'<p class="small going-out-note">{STAYING_IN_NOTE}</p>' in html
     assert "<h3>Proposals</h3>" in html and "Siam Garden" in html
+
+
+def out_offer(**changes: str) -> dict[str, str]:
+    base = {"slot": "dinner", "day": "2026-10-22", "mode": "dine_in", "at": "18:30", "capacity": "2"}
+    return base | changes
+
+
+def test_an_offer_to_go_out_joins_an_open_call_as_a_nomination(admin: TestClient, migrated: Settings) -> None:
+    event_id = start(admin)
+    form = page(admin.get("/")).split('action="/offers"')[1].split("</form>")[0]
+    assert '<option value="dine_in">' in form and labels.OFFER_SPARE in page_text(form)
+    assert groups(form) == {labels.DINE_IN_PLACES: ["Taco Place"], labels.OTHER_PLACES: ["Siam Garden"]}
+    response = submit(admin, "/offers", out_offer(free_text="siam garden"))  # known, so no cuisine
+    assert response.status_code == 303 and response.headers["location"] == f"/events/{event_id}"
+    (nomination,) = rows(migrated, NominationRow)
+    (garden,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Siam Garden"]
+    assert nomination.item_id == garden.id and rows(migrated, ResponseRow)[0].going_out
+    refused = submit(admin, "/offers", out_offer(free_text="Siam Garden"))
+    assert refused.status_code == 409 and "already" in page_text(page(refused))
+
+
+def test_an_offer_to_go_out_on_its_own_has_seats(admin: TestClient, migrated: Settings) -> None:
+    (taco,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Taco Place"]
+    response = submit(admin, "/offers", out_offer(item_id=str(taco.id)))
+    html = page_text(page(admin.get(response.headers["location"])))
+    assert "is going out to" in html and "2 seats spare" in html and "serving" not in html

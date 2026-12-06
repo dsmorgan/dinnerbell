@@ -299,13 +299,13 @@ class GoingOut(StrEnum):
     """What the answers said about going out, once they closed on a call with nominations (#57)."""
 
     OUT = "out"
-    """More answered Go out, or a tie went that way: the household goes out, all of it."""
+    """More would go out, or a tie went that way: the household goes out, all of it."""
     HOME = "home"
-    """More answered In, at home, or a tie went that way: the call goes on as usual."""
+    """More would eat at home, or a tie went that way: the call goes on as usual."""
     TIED = "tied"
     """As many each way: the coordinator or an admin chooses, within the household's wait."""
     NO_PLACE = "no_place"
-    """More answered Go out, or a tie went that way, but no nominated place fits everyone who's in
+    """More would go out, or a tie went that way, but no nominated place fits everyone who's in
     any more: the household eats at home, and the call says why."""
 
 
@@ -434,8 +434,8 @@ class Response:
     ``with_details`` here, and anything that counts them in (the repository keeps it only on an
     out)."""
     going_out: bool = False
-    """In, and answered **Go out** rather than **In, at home** (#57). Only an answer that's in
-    keeps it (``with_status``)."""
+    """**I'll go out** is on (#57), beside the role offers: while they're in, they count for going
+    out rather than for home. As with a role offer, a maybe can have it on, and an out can't."""
 
     @property
     def is_in(self) -> bool:
@@ -577,14 +577,14 @@ def check_can_respond(event: Event, actor: Member, *, invited: bool = False) -> 
 
 
 def with_status(current: Response | None, member_id: int, status: Status, now: datetime) -> Response:
-    """A new status. Saying out withdraws role offers: someone who isn't there can't cook. An
+    """A new status. Saying out withdraws role offers: someone who isn't there can't cook, or go out (#57). An
     out their away window wrote (#196) becomes theirs, answered now: the window answered for
     them, so it earns no quick answer and no place in line for a role (``coverage``)."""
     if current is None:
         return Response(member_id=member_id, status=status, responded_at=now)
     offers = frozenset() if status is Status.OUT else current.offers
     answered = now if current.away_until is not None else current.responded_at
-    going_out = current.going_out and status is Status.IN  # only an in goes out (#57)
+    going_out = current.going_out and status is not Status.OUT
     return replace(current, status=status, offers=offers, responded_at=answered, away_until=None, going_out=going_out)
 
 
@@ -604,6 +604,18 @@ def with_offer(
     base = with_status(current, member_id, status, now)
     done = base.usual_offers_done or status is Status.IN
     return replace(base, offers=base.offers | {role}, usual_offers_done=done)
+
+
+def with_going_out(current: Response | None, member_id: int, on: bool, now: datetime) -> Response | None:
+    """Turn **I'll go out** on or off (#57); None when there's nothing to change. Turning it on
+    counts you in unless you said maybe, as offering a role does (``with_offer``). It isn't a
+    role, so it leaves the turn of your usual offers alone: if home wins, they still hold."""
+    if not on:
+        return replace(current, going_out=False) if current is not None and current.going_out else None
+    if current is not None and current.going_out and current.status is not Status.OUT:
+        return None
+    status = Status.MAYBE if current is not None and current.status is Status.MAYBE else Status.IN
+    return replace(with_status(current, member_id, status, now), going_out=True)
 
 
 def usual_offers(member: Member) -> frozenset[RoleOffer]:
@@ -648,7 +660,7 @@ def resolve_maybes(responses: Iterable[Response], *, early: bool = False) -> lis
     though they answered on time, so ``vote_counts`` marks that their vote counts if they join
     late (``with_late_join``)."""
     return [
-        replace(r, status=Status.OUT, offers=frozenset(), maybe_at_deadline=True, vote_counts=early)
+        replace(r, status=Status.OUT, offers=frozenset(), going_out=False, maybe_at_deadline=True, vote_counts=early)
         for r in responses
         if r.status is Status.MAYBE
     ]
@@ -1085,7 +1097,7 @@ def check_can_propose(event: Event, actor: Member) -> None:
         raise EventRuleViolation("Only active members can add proposals.", code="inactive")
 
 
-GOING_OUT_PICKS = "The household is going out, so add a place to eat at: choose dine-in."
+GOING_OUT_PICKS = "The household is going out, so add a place to go out to."
 HOME_PICKS = "Dine-in is for a call the household goes out on. Choose cook, pickup, or delivery."
 
 
@@ -1811,8 +1823,8 @@ def early_close_at(
     last_change = max(r.updated_at for r in this_run if r.updated_at is not None)
     if not any(r.is_in for r in this_run):
         return last_change
-    # Everyone who's in answered Go out (#57): going out needs nobody to cook, pick up, or order,
-    # as long as there's somewhere to go. A Go out left with no live nomination covers nothing.
+    # Everyone who's in would go out (#57): going out needs nobody to cook, pick up, or order,
+    # as long as there's somewhere to go. With no live nomination, I'll go out covers nothing.
     everyone_out = nominated and all(r.going_out for r in this_run if r.is_in)
     covered = (
         head_count(this_run) < MIN_HEAD_COUNT

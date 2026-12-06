@@ -66,15 +66,27 @@ is a ``card_value``; the window starts on that call's day."""
 AWAY_BACK = "away_back"
 """**I'm back**, or **Clear**, in place of **Away until…** while the tapper has a window: ends it
 now. A card button, so the card, reminder, or Home it's on shows the change. A ``card_value``."""
+CARD_OFFER_GO_OUT = "card_offer_go_out"
+CARD_WITHDRAW_GO_OUT = "card_withdraw_go_out"
+"""**I'll go out** beside the role offers on a card, a reminder, and Home, once the call has a
+nomination (#57): each says which way it goes, as the role offers' do. Each a ``card_value``."""
+CARD_TOGGLE_GO_OUT = {CARD_OFFER_GO_OUT: True, CARD_WITHDRAW_GO_OUT: False}
 CARD_IN_HOME = "card_in_home"
 CARD_GO_OUT = "card_go_out"
-"""**In, at home** and **Go out** on a card, a reminder, and Home, once the call has a nomination
-(#57), in place of **In**. **In** (``card_in``) on a card drawn before the split still works: it
-keeps a member who answered Go out going out. Each a ``card_value``."""
+"""**In, at home** and **Go out**, which no message draws any more: on one drawn when In was two
+buttons, a tap is still an In, with **I'll go out** off or on. Each a ``card_value``."""
 CARD_GOING_OUT = {CARD_IN_HOME: False, CARD_GO_OUT: True}
-"""Each split In button, and whether it answers Go out."""
 CARD_ACTIONS = frozenset(
-    {*CARD_RESPOND, *CARD_OFFER, *CARD_WITHDRAW, CARD_COORDINATE, CARD_DETAILS, AWAY_BACK, *CARD_GOING_OUT}
+    {
+        *CARD_RESPOND,
+        *CARD_OFFER,
+        *CARD_WITHDRAW,
+        CARD_COORDINATE,
+        CARD_DETAILS,
+        AWAY_BACK,
+        *CARD_TOGGLE_GO_OUT,
+        *CARD_GOING_OUT,
+    }
 )
 NOMINATE = "nominate"
 """**Nominate a place** on a member's card and Home while answers are open (#57): opens the
@@ -96,8 +108,8 @@ def withdraw_nomination_action(n: int) -> str:
 
 
 SWITCH_GO_OUT = "switch_go_out"
-"""**Go out** on the direct message about a new nomination (#57): answers you Go out on the run
-the message named. A ``card_value``."""
+"""**I'll go out** on the direct message about a nomination (#57): turns it on, on the run the
+message named. A ``card_value``."""
 CHOOSE_GO_OUT = "choose_go_out"
 CHOOSE_STAY_IN = "choose_stay_in"
 """**Go out** and **Stay in** after a tie (#57): on the coordinator's direct message and on Home,

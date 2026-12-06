@@ -87,6 +87,7 @@
     {% for m in restaurant_modes %}
     <label class="check"><input type="checkbox" name="modes" value="{{ m.value }}"{% if m.value in form.modes %} checked{% endif %}> {{ m.label }}</label>
     {% endfor %}
+    <p class="small muted">{{ labels.DINE_IN_HINT }}</p>
   </fieldset>
   <label class="field">
     <span>Menu or website</span>

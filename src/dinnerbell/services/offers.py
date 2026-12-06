@@ -55,11 +55,13 @@ from dinnerbell.domain.events import (
     transition,
     with_status,
 )
+from dinnerbell.domain.going_out import PlacesToEat, check_eat_out, places_to_eat
 from dinnerbell.domain.guests import GuestAction
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.offers import (
     DEFAULT_CAPACITY,
+    INSTEAD,
     MAX_OPEN_OFFERS,
     OfferPath,
     check_can_join,
@@ -72,7 +74,7 @@ from dinnerbell.domain.offers import (
 )
 from dinnerbell.domain.ranking import usual_choice
 from dinnerbell.domain.schedule import slot_schedules
-from dinnerbell.services import activity, picks
+from dinnerbell.services import activity, going_out, picks
 from dinnerbell.services import call_context as cc
 from dinnerbell.services import guests as guest_rules
 from dinnerbell.services.call_context import CallContext, load, locked_event, publish
@@ -89,7 +91,8 @@ DOING = {Mode.COOK: "cook it", Mode.PICKUP: "pick it up", Mode.DELIVERY: "order 
 @dataclass(frozen=True, slots=True)
 class OfferInput:
     """What someone offers (FR-4): a catalog item, or a new one by name with its cuisine; how
-    it arrives; the day and wall-clock time; and the spare servings."""
+    it arrives, or dine-in to go out to it (#57); the day and wall-clock time; and the spare
+    servings, or seats."""
 
     slot: Slot
     day: date
@@ -104,13 +107,15 @@ class OfferInput:
 @dataclass(frozen=True, slots=True)
 class Posted:
     """What posting did: ``path`` says whether the offer stands on its own (``event_id`` is the
-    offer), joined the call as a pick (``event_id`` is the call), or replaced the call."""
+    offer), joined the call as a pick or a nomination (``event_id`` is the call), or replaced the
+    call."""
 
     path: OfferPath
     event_id: int
     slot: Slot
     day: date
     item_name: str
+    mode: Mode
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +136,15 @@ class OfferForm:
     capacity: int
     items: tuple[CatalogItem, ...]
     cuisine_tags: tuple[Tag, ...]
+
+    @property
+    def places(self) -> PlacesToEat:
+        """The restaurants, marked **Dine in** first: an offer to go out can name any (#57)."""
+        return places_to_eat(self.items)
+
+    @property
+    def home_meals(self) -> tuple[CatalogItem, ...]:
+        return tuple(i for i in self.items if i.kind is ItemKind.HOME)
 
     def meal_hint(self, item: CatalogItem) -> str | None:
         """ "usually dinner" beside an item that isn't for the slot the form starts on. It's
@@ -169,9 +183,6 @@ will do to it, before anything is written. It raises to refuse, and anything it 
 with the offer, or rolls back with it."""
 
 
-NO_DINE_IN_OFFER = "An offer cooks, picks up, or orders a meal. To eat out, nominate a place on the call."
-
-
 async def post_offer(
     db: AsyncSession, actor: Member, data: OfferInput, *, now: datetime, expect: OfferCheck | None = None
 ) -> Posted:
@@ -182,18 +193,22 @@ async def post_offer(
         raise EventRuleViolation("Only active members can make an offer.", code="inactive")
     activity.about(item=data.free_text, item_id=data.item_id, mode=data.mode)
     guest_rules.refuse_guest(actor, GuestAction.OFFER)
-    if not data.mode.home:
-        raise EventRuleViolation(NO_DINE_IN_OFFER, code="not_home")
     async with write_transaction(db):
         household = await HouseholdRepository(db).get(actor.household_id)
         if household is None:  # pragma: no cover - members cascade with their household
             raise NotFound("No such household.")
         today = household_today(household, now)
         at = offer_time(data.day, data.at, zone=ZoneInfo(household.timezone), today=today, now=now)
-        capacity = check_capacity(data.capacity)
-        item = await _offered_item(db, actor, data, now)
+        capacity = check_capacity(data.capacity, data.mode)
         call = await EventRepository(db).call_for(actor.household_id, data.slot, data.day)
         path = offer_path(call, data.mode, at)
+        if path is OfferPath.NOMINATE and call is not None:
+            if expect is not None:
+                await expect(call, path)
+            posted = await _nominate(db, actor, call, data, now)
+            await db.commit()
+            return posted
+        item = await _offered_item(db, actor, data, now)
         if expect is not None:
             await expect(call, path)
         if path is OfferPath.ATTACH and call is not None:
@@ -206,14 +221,42 @@ async def post_offer(
     return posted
 
 
-async def _offered_item(db: AsyncSession, actor: Member, data: OfferInput, now: datetime) -> CatalogItem:
-    """The catalog item offered: one picked, one that already has the typed name, or a new one
-    made from the name and cuisine, audited as ``catalog.item_created``."""
-    catalog, household_id = CatalogRepository(db), actor.household_id
+def _check_one_thing(data: OfferInput) -> None:
     if (data.item_id is None) == (not (data.free_text or "").strip()):
         raise EventRuleViolation(
             "Pick something from the catalog, or type something new, but not both.", code="both_given"
         )
+
+
+async def _nominate(db: AsyncSession, actor: Member, call: Event, data: OfferInput, now: datetime) -> Posted:
+    """An offer to go out while the call takes answers becomes a nomination on it (#57): the
+    offerer is in with **I'll go out** on, and the household decides. The checks and refusals are
+    a nomination's (``going_out.add_nomination``). Audited as ``event.offer_nominated``."""
+    if not await EventRepository(db).lock(call.household_id, call.id, now):  # pragma: no cover - just read
+        raise NotFound(cc.NO_SUCH_CALL)
+    _check_one_thing(data)
+    ctx, nomination = await going_out.add_nomination(
+        db,
+        call,
+        actor,
+        item_id=data.item_id,
+        free_text=data.free_text,
+        cuisine_id=data.cuisine_id,
+        join=True,
+        now=now,
+    )
+    name = going_out.place_name(ctx, nomination)
+    payload = {"nomination_id": nomination.id, "item_id": nomination.item_id}
+    await audit(db, call.household_id, actor, "event.offer_nominated", f"event:{call.id}", payload, now)
+    activity.action(db, "offer_nominated", call, actor, item=name, item_id=nomination.item_id, mode=data.mode)
+    return Posted(OfferPath.NOMINATE, call.id, call.slot, call.day, name, data.mode)
+
+
+async def _offered_item(db: AsyncSession, actor: Member, data: OfferInput, now: datetime) -> CatalogItem:
+    """The catalog item offered: one picked, one that already has the typed name, or a new one
+    made from the name and cuisine, audited as ``catalog.item_created``."""
+    catalog, household_id = CatalogRepository(db), actor.household_id
+    _check_one_thing(data)
     if data.item_id is not None:
         item = await catalog.item(household_id, data.item_id)
         if item is None or not item.active:
@@ -251,7 +294,9 @@ async def _offered_item(db: AsyncSession, actor: Member, data: OfferInput, now: 
             payload = {"name": name, "kind": kind.value, "from_offer": True}
             await audit(db, household_id, actor, "catalog.item_created", f"item:{found.id}", payload, now)
         item = found
-    if data.mode not in item.modes:
+    if data.mode is Mode.DINE_IN:  # any restaurant; once the offer is on, it's marked (``mark_dine_in``)
+        check_eat_out(item)
+    elif data.mode not in item.modes:
         raise EventRuleViolation(f"{item.name} isn't available by {data.mode.label.lower()}.", code="unavailable")
     check_cook_list(item, data.mode, actor, ask="Ask a cook to offer it")
     return item
@@ -269,7 +314,7 @@ async def _post(
     now: datetime,
 ) -> Posted:
     """A standalone offer, posted in the channel. Its offerer is in, and assigned the role the
-    mode needs, so feedback can thank them as the cook."""
+    mode needs, so feedback can thank them as the cook. Going out needs none (#57)."""
     events = EventRepository(db)
     mine = [o for o in await events.offers_for(actor.household_id, data.slot, data.day) if o.created_by == actor.id]
     if sum(1 for o in mine if o.state.is_open) >= MAX_OPEN_OFFERS:
@@ -311,16 +356,16 @@ async def _post(
         db, "offer_posted", offer, actor, started=True, item=item, mode=data.mode, capacity=capacity, replaced=replaced
     )
     path = OfferPath.REPLACE if replacing is not None else OfferPath.NEW
-    return Posted(path, offer.id, data.slot, data.day, item.name)
+    return Posted(path, offer.id, data.slot, data.day, item.name, data.mode)
 
 
 async def _replace(db: AsyncSession, actor: Member, call: Event, offer: Event, now: datetime) -> None:
-    """FR-5: a cooking offer posted before the call replaces it. The call was scheduled and not
+    """FR-5: an offer to cook or go out posted before the call replaces it. The call was scheduled and not
     posted, so nothing goes to the channel; whoever started it hears, as with any call-off of a
     scheduled call. Audited as ``event.replaced_by_offer``."""
     if not await EventRepository(db).lock(call.household_id, call.id, now):  # pragma: no cover - just read
         raise NotFound(cc.NO_SUCH_CALL)
-    reason = clean_cancel_note(f"{actor.display_name} is cooking instead.")
+    reason = clean_cancel_note(f"{actor.display_name} {INSTEAD[offer.decided_mode or Mode.COOK]}")
     ended = replace(call, state=transition(call.state, EventState.CANCELLED), ended_by=actor.id, end_note=reason)
     ended = await EventRepository(db).save(ended, now)
     ctx = await load(db, ended)
@@ -360,7 +405,8 @@ async def _attach(db: AsyncSession, actor: Member, call: Event, item: CatalogIte
             code="not_in",
         )
     source = ProposalSource.COORDINATOR if is_coordinator(call, actor) else ProposalSource.MEMBER
-    reasons = (f"{actor.display_name} offered to {DOING[mode]}.",)
+    name = actor.display_name
+    reasons = (f"{name} offered to {DOING[mode]}.",) if mode.home else (f"Added by {name}.",)  # as Add a place (#57)
     candidate = Proposal(0, call.id, mode, 0, source, item_id=item.id, reasons=reasons, proposed_by=actor.id)
     existing = picks.picked(ctx, candidate)
     if existing is not None and (existing.mode is mode or existing.proposed_by not in (None, actor.id)):
@@ -408,7 +454,7 @@ async def _attach(db: AsyncSession, actor: Member, call: Event, item: CatalogIte
     await audit(db, call.household_id, actor, "event.offer_attached", f"event:{call.id}", payload, now)
     took_over = existing.mode.value if existing is not None else None
     activity.action(db, "offer_attached", call, actor, item=item, mode=mode, took_over=took_over)
-    return Posted(OfferPath.ATTACH, call.id, call.slot, call.day, item.name)
+    return Posted(OfferPath.ATTACH, call.id, call.slot, call.day, item.name, mode)
 
 
 def _still_true(existing: Proposal) -> tuple[str, ...]:

@@ -1,23 +1,30 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Going out to eat (#57) in Slack: In splits into **In, at home** and **Go out** once a place is
-nominated, **Nominate a place** and **Take back** on the card and Home, **Go out** on the message
-about a nomination, **Go out** and **Stay in** after a tie, the picks while going out, Adjust on a
-decision to go out, and the short lines going-out refusals show."""
+"""Going out to eat (#57) in Slack: **I'll go out** beside the role offers once a place is
+nominated, **Nominate a place** and **Take back** on the card and Home, **I'll go out** on the
+message about a nomination, the buttons from when In was two, **Go out** and **Stay in** after a
+tie, the picks while going out, Adjust on a decision to go out, offers to go out, and the short
+lines going-out refusals show."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import time
+from datetime import time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import update
 
 from dinnerbell.channels.slack import ids, preview
-from dinnerbell.channels.slack.interactions import CHOSEN, GOING_OUT_SAID, KEPT_GOING_OUT, NOMINATED, TAKEN_BACK
+from dinnerbell.channels.slack.interactions import (
+    CHOSEN,
+    GOING_OUT_SAID,
+    NOMINATED,
+    SWITCHED_OUT,
+    TAKEN_BACK,
+    WOULD_GO_OUT,
+)
 from dinnerbell.channels.slack.messages import (
     GOING_OUT_REFUSALS,
     MAX_OWN_NOMINATIONS,
@@ -28,10 +35,10 @@ from dinnerbell.channels.slack.messages import (
     render,
 )
 from dinnerbell.channels.slack.views import NO_PLACE, PICKS_AND_PLACE, PICKS_FOR_YOU, nominate_modal, parse_nomination
-from dinnerbell.db.models import ResponseRow
 from dinnerbell.domain import going_out as going_out_rules
 from dinnerbell.domain import labels
 from dinnerbell.domain import notifications as note
+from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import (
     NO_OFFERS_OUT,
     NO_ROLES_OUT,
@@ -45,12 +52,13 @@ from dinnerbell.domain.events import (
     check_can_offer_role,
 )
 from dinnerbell.services import call_admin, calls, event_views
-from tests.support.calls import House
+from tests.support.calls import OPENS, House
 from tests.support.fake_slack import CHANNEL, state
 from tests.support.slack import SLACK_IDS, Slack, wire
 from tests.test_going_out import act, close_answers, nominate, open_dinner, tied
 from tests.test_going_out import database as database  # the fixtures, re-exported for pytest
 from tests.test_going_out import house as house
+from tests.test_slack_offers import submit_form
 
 pytestmark = pytest.mark.anyio
 
@@ -81,6 +89,15 @@ async def going_out_of(house: House, event_id: int, name: str) -> tuple[Status, 
     return None if mine is None else (mine.status, mine.going_out)
 
 
+def listed(view: dict[str, Any]) -> dict[str, list[str]]:
+    """The modal's catalog menu after its way to take a pick back: each group's label and places."""
+    menu = next(b["element"] for b in view["blocks"] if b.get("block_id") == "item")
+    return {
+        g["label"]["text"]: [o["text"]["text"].split(" (")[0] for o in g["options"]] for g in menu["option_groups"][1:]
+    }
+
+
+PLACES = {labels.DINE_IN_PLACES: ["Noodle Bar", "Taco Place"], labels.OTHER_PLACES: ["Siam Garden", "Taqueria"]}
 CARD_IN = "card_in"
 TAKE_BACK = ids.withdraw_nomination_action(1)
 
@@ -110,13 +127,14 @@ def test_go_out_and_stay_in_are_menu_choices_and_separate_buttons() -> None:
     assert ids.parse_menu("home:7:1") == (ids.MenuChoice.STAY_IN, 7, 1)
     assert ids.CHOOSE_GOING_OUT == {ids.CHOOSE_GO_OUT: True, ids.CHOOSE_STAY_IN: False}
     assert ids.CARD_GOING_OUT == {ids.CARD_IN_HOME: False, ids.CARD_GO_OUT: True}
-    assert set(ids.CARD_GOING_OUT) <= ids.CARD_ACTIONS
+    assert ids.CARD_TOGGLE_GO_OUT == {ids.CARD_OFFER_GO_OUT: True, ids.CARD_WITHDRAW_GO_OUT: False}
+    assert {*ids.CARD_GOING_OUT, *ids.CARD_TOGGLE_GO_OUT} <= ids.CARD_ACTIONS
 
 
 GOING_OUT_CODES = {
     "no_nomination",
     "already_nominated",
-    "not_dine_in",
+    "not_a_restaurant",
     "not_in",
     "no_cuisine",
     "doesnt_fit",
@@ -149,7 +167,7 @@ async def test_a_shared_code_from_another_action_keeps_the_services_words(slack:
     while going out is; its own words, which say to re-run the call, reach the person."""
     event_id = await open_dinner(house)
     await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
-    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
     await close_answers(house, event_id)
     await slack.click("Alex", ids.ASSIGN_ROLES, ids.card_value(event_id, 1))  # Alex is an admin
     assert not slack.fake.of("views.open")
@@ -186,33 +204,75 @@ def test_an_empty_going_out_card_adds_nothing() -> None:
 # The card -----------------------------------------------------------------------------------------
 
 
-async def test_in_splits_once_a_place_is_nominated(slack: Slack, house: House) -> None:
+async def test_ill_go_out_joins_the_role_offers_once_a_place_is_nominated(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
     before = await card_for(slack, "Kim", event_id)
-    assert CARD_IN in action_ids(before["blocks"]) and ids.CARD_GO_OUT not in action_ids(before["blocks"])
+    assert CARD_IN in action_ids(before["blocks"]) and ids.CARD_OFFER_GO_OUT not in action_ids(before["blocks"])
     assert ids.NOMINATE in action_ids(before["blocks"])
     assert "Rather go out?" in text_of(before)
 
     await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
     card = await card_for(slack, "Kim", event_id)
-    assert CARD_IN not in action_ids(card["blocks"])
-    assert selected(card) == ["✓ In, at home"]
+    offers = next(b for b in card["blocks"] if ids.CARD_OFFER_GO_OUT in action_ids([b]))
+    assert [e["text"]["text"] for e in offers["elements"]][:4] == [
+        "I can cook",
+        "I can pick up",
+        "I'll order",
+        "I'll go out",
+    ]
+    assert selected(card) == ["✓ In"]  # one In, and the toggle is off
     assert "Nominated: Taco Place (Sam)" in text_of(card) and "So far: 2 in at home, 1 going out" in text_of(card)
 
-    await slack.tap_card("Kim", ids.CARD_GO_OUT, card)
+    await slack.tap_card("Kim", ids.CARD_OFFER_GO_OUT, card)
     assert await going_out_of(house, event_id, "Kim") == (Status.IN, True)
     out = slack.cards("Kim")[-1]
-    assert selected(out) == ["✓ Go out"]  # the card shows the answer; Home also says it
-    await slack.tap_card("Kim", ids.CARD_IN_HOME, out)
+    assert selected(out) == ["✓ In", "✓ I'll go out"]
+    await slack.tap_card("Kim", "card_offer_cook", out)
+    both = slack.cards("Kim")[-1]
+    assert selected(both) == ["✓ In", "✓ I can cook", "✓ I'll go out"]
+    await slack.tap_card("Kim", ids.CARD_WITHDRAW_GO_OUT, both)
     assert await going_out_of(house, event_id, "Kim") == (Status.IN, False)
+    assert selected(slack.cards("Kim")[-1]) == ["✓ In", "✓ I can cook"]
+
+
+async def test_ill_go_out_on_home(slack: Slack, house: House) -> None:
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    value = ids.card_value(event_id, 1)
+    for action, on in ids.CARD_TOGGLE_GO_OUT.items():
+        await slack.click("Lee", action, value, home=True, channel=None)  # Lee hadn't answered
+        assert await going_out_of(house, event_id, "Lee") == (Status.IN, on)
+        home = slack.last_home("Lee")
+        assert WOULD_GO_OUT[on] in text_of(home) and ("You'd go out." in text_of(home)) is on
+
+
+async def test_the_buttons_from_when_in_was_two_still_answer(slack: Slack, house: House) -> None:
+    """A message drawn then can still hold them: each is an In, with I'll go out on or off, and
+    the card is drawn again as it is now."""
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    value = ids.card_value(event_id, 1)
+    for action, out, shown in (
+        (ids.CARD_GO_OUT, True, ["✓ In", "✓ I'll go out"]),
+        (CARD_IN, True, ["✓ In", "✓ I'll go out"]),  # a plain In keeps it
+        (ids.CARD_IN_HOME, False, ["✓ In"]),
+        (CARD_IN, False, ["✓ In"]),
+    ):
+        await slack.click("Kim", action, value, ephemeral=True)
+        assert await going_out_of(house, event_id, "Kim") == (Status.IN, out)
+        card = slack.cards("Kim")[-1]
+        assert selected(card) == shown and not set(ids.CARD_GOING_OUT) & set(action_ids(card["blocks"]))
+    await slack.click("Kim", ids.CARD_GO_OUT, value, home=True, channel=None)
+    assert GOING_OUT_SAID[True] in text_of(slack.last_home("Kim"))
 
 
 async def test_go_out_without_a_nomination_says_so_briefly(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
     await card_for(slack, "Kim", event_id)
-    await slack.click("Kim", ids.CARD_GO_OUT, ids.card_value(event_id, 1), ephemeral=True)
-    assert await going_out_of(house, event_id, "Kim") == (Status.IN, False)
-    assert GOING_OUT_REFUSALS["no_nomination"] in text_of(slack.cards("Kim")[-1])
+    for action in (ids.CARD_OFFER_GO_OUT, ids.CARD_GO_OUT):  # the toggle, and the button it replaced
+        await slack.click("Kim", action, ids.card_value(event_id, 1), ephemeral=True)
+        assert await going_out_of(house, event_id, "Kim") == (Status.IN, False)
+        assert GOING_OUT_REFUSALS["no_nomination"] in text_of(slack.cards("Kim")[-1])
 
 
 async def test_nominate_opens_the_modal_and_saves_a_place(slack: Slack, house: House) -> None:
@@ -222,15 +282,14 @@ async def test_nominate_opens_the_modal_and_saves_a_place(slack: Slack, house: H
     (opened,) = slack.fake.of("views.open")
     view = opened.args["view"]
     assert view["callback_id"] == ids.NOMINATE_VIEW and ids.ViewOrigin.decode(view["private_metadata"]).run == 1
-    catalog = text_of(view)
-    assert "Taco Place" in catalog and "Noodle Bar" in catalog and "Siam Garden" not in catalog  # dine-in only
+    assert listed(view) == PLACES
 
     origin = ids.ViewOrigin(event_id, CHANNEL, run=1)
     values = state(item={"selected_option": {"value": str(house.items["Noodle Bar"].id)}})
     response = await slack.submit("Kim", ids.NOMINATE_VIEW, values, event_id, origin=origin)
     assert not response.body
     fresh = slack.cards("Kim")[-1]  # a new card, as after a tap on the call message
-    assert NOMINATED in text_of(fresh) and selected(fresh) == ["✓ Go out"]
+    assert NOMINATED in text_of(fresh) and selected(fresh) == ["✓ In", "✓ I'll go out"]
     assert "Take back Noodle Bar" in text_of(fresh)
     home_origin = ids.ViewOrigin(event_id, None, home=True, run=1)
     await slack.submit("Kim", ids.NOMINATE_VIEW, state(dinnerbell_picks=PICKED), event_id, origin=home_origin)
@@ -251,11 +310,12 @@ async def test_nominate_opens_the_modal_and_saves_a_place(slack: Slack, house: H
         "errors": {"cuisine": GOING_OUT_REFUSALS["no_cuisine"]},
     }
     assert len(slack.ephemerals("Sam")) == told
-    # The catalog's own dine-in place by name needs none: it's that place.
-    by_name = state(free_text={"value": "taco  place"}, cuisine={"selected_option": None})
-    assert not (await slack.submit("Sam", ids.NOMINATE_VIEW, by_name, event_id, origin=origin)).body
+    # A restaurant the catalog has needs none, marked Dine in or not: it's that place.
+    for typed in ("taco  place", "SIAM garden"):
+        by_name = state(free_text={"value": typed}, cuisine={"selected_option": None})
+        assert not (await slack.submit("Sam", ids.NOMINATE_VIEW, by_name, event_id, origin=origin)).body
     view = await act(house, event_views.event_view, house["Sam"], event_id)
-    assert "Taco Place" in [n.place for n in view.nominations]
+    assert {"Taco Place", "Siam Garden"} <= {n.place for n in view.nominations}
     # Opened again, the modal marks the places nominated already.
     marked = text_of(nominate_modal(view, origin))
     assert "Taco Place (already nominated)" in marked and "Noodle Bar (already nominated)" in marked
@@ -316,51 +376,10 @@ async def test_take_back_only_on_cards_and_home(slack: Slack, house: House) -> N
     assert len((await house.context(event_id)).nominations) == 1
 
 
-async def test_the_old_in_on_a_card_keeps_go_out_and_says_so(slack: Slack, house: House) -> None:
-    event_id = await open_dinner(house)
-    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
-    await slack.tap_card("Kim", ids.CARD_GO_OUT, await card_for(slack, "Kim", event_id))
-    # In on a card drawn before the split keeps Kim going out, and the card says what it did.
-    await slack.click("Kim", CARD_IN, ids.card_value(event_id, 1), ephemeral=True)
-    assert await going_out_of(house, event_id, "Kim") == (Status.IN, True)
-    card = slack.cards("Kim")[-1]
-    assert KEPT_GOING_OUT in text_of(card) and selected(card) == ["✓ Go out"]
-    # In on the call message's older buttons does the same, with the notice on a new card.
-    await slack.click("Kim", "respond_in", str(event_id))
-    assert await going_out_of(house, event_id, "Kim") == (Status.IN, True)
-    assert KEPT_GOING_OUT in text_of(slack.cards("Kim")[-1])
-    # In, at home says otherwise, and plain In then changes nothing and says nothing.
-    await slack.tap_card("Kim", ids.CARD_IN_HOME, slack.cards("Kim")[-1])
-    await slack.click("Kim", CARD_IN, ids.card_value(event_id, 1), ephemeral=True)
-    assert await going_out_of(house, event_id, "Kim") == (Status.IN, False)
-    assert KEPT_GOING_OUT not in text_of(slack.cards("Kim")[-1])
-
-
-async def test_the_old_in_says_nothing_of_going_out_once_go_out_isnt_an_answer(slack: Slack, house: House) -> None:
-    event_id = await open_dinner(house)
-    await act(house, calls.respond, house["Kim"], event_id, Status.IN)
-    # A Go out with no place nominated, which only an older row can hold now: the guard's case.
-    async with house.sessionmaker() as db:
-        await db.execute(
-            update(ResponseRow)
-            .where(ResponseRow.event_id == event_id, ResponseRow.member_id == house["Kim"].id)
-            .values(going_out=True)
-        )
-        await db.commit()
-    view = await act(house, event_views.event_view, house["Kim"], event_id)
-    assert view.mine is not None and view.mine.going_out and not view.can.go_out
-    await card_for(slack, "Kim", event_id)
-    await slack.click("Kim", CARD_IN, ids.card_value(event_id, 1), ephemeral=True)
-    # The row still says going out, so only ``can.go_out`` keeps the notice off.
-    assert await going_out_of(house, event_id, "Kim") == (Status.IN, True)
-    card = slack.cards("Kim")[-1]
-    assert KEPT_GOING_OUT not in text_of(card) and selected(card) == ["✓ In"]
-
-
 # The message about a nomination ------------------------------------------------------------------
 
 
-async def test_go_out_on_the_nomination_message_answers_go_out(slack: Slack, house: House) -> None:
+async def test_ill_go_out_on_the_nomination_message_turns_it_on(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
     await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
     await slack.drain()
@@ -373,7 +392,7 @@ async def test_go_out_on_the_nomination_message_answers_go_out(slack: Slack, hou
     await slack.click("Kim", ids.SWITCH_GO_OUT, ids.card_value(event_id, 1), channel=dm("Kim"))
     assert await going_out_of(house, event_id, "Kim") == (Status.IN, True)
     await slack.click("Kim", ids.SWITCH_GO_OUT, ids.card_value(event_id, 2), channel=dm("Kim"))
-    assert slack.ephemerals("Kim") == [GOING_OUT_SAID[True], STALE_CALL]  # a later run's changes nothing
+    assert slack.ephemerals("Kim") == [SWITCHED_OUT, STALE_CALL]  # a later run's changes nothing
 
 
 # A tie ------------------------------------------------------------------------------------------
@@ -477,7 +496,7 @@ async def test_after_a_re_run_the_earlier_runs_going_out_buttons_change_nothing(
 async def test_while_going_out_the_picks_are_places_and_never_shuffle(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
     await nominate(house, "Sam", event_id, dinnerbell_picks=True)
-    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
     await close_answers(house, event_id)
     await slack.drain()
     picks = [c.args for c in slack.fake.of("chat.postMessage") if "Places to eat out" in c.args.get("text", "")]
@@ -487,7 +506,15 @@ async def test_while_going_out_the_picks_are_places_and_never_shuffle(slack: Sla
     view = opened.args["view"]
     blocks = {b.get("block_id") for b in view["blocks"]}
     assert "mode" not in blocks and view["title"]["text"] == "Add a place"
-    assert "Taco Place" in text_of(view) and "Siam Garden" not in text_of(view)
+    assert listed(view) == PLACES
+    origin = ids.ViewOrigin.decode(view["private_metadata"])
+    new = state(free_text={"value": "Pho Corner"}, cuisine={"selected_option": None})
+    refused = await slack.submit("Kim", ids.PROPOSAL_VIEW, new, event_id, origin=origin)
+    assert "cuisine" in json.loads(refused.body)["errors"]
+    known = state(free_text={"value": "siam garden"}, cuisine={"selected_option": None})
+    assert not (await slack.submit("Kim", ids.PROPOSAL_VIEW, known, event_id, origin=origin)).body
+    added = (await house.context(event_id)).proposals[-1]
+    assert (added.item_id, added.mode) == (house.items["Siam Garden"].id, Mode.DINE_IN)
 
 
 async def going_out_vote(house: House) -> int:
@@ -495,7 +522,7 @@ async def going_out_vote(house: House) -> int:
     missed the answers."""
     event_id = await open_dinner(house)
     await nominate(house, "Sam", event_id, dinnerbell_picks=True)
-    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
     await close_answers(house, event_id)
     assert (await house.event(event_id)).going_out is GoingOut.OUT
     return event_id
@@ -547,7 +574,7 @@ def test_a_tie_keeps_the_offers_on_the_roster_and_going_out_leaves_them_off() ->
 async def test_adjust_on_a_decision_to_go_out_changes_the_time_and_hands_off(slack: Slack, house: House) -> None:
     event_id = await open_dinner(house)
     await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
-    await act(house, calls.respond, house["Kim"], event_id, Status.IN, going_out=True)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
     await close_answers(house, event_id)
     assert (await house.event(event_id)).state is EventState.DECIDED
     lead = await coordinator_name(house, event_id)
@@ -589,3 +616,44 @@ async def test_adjust_on_a_decision_to_go_out_changes_the_time_and_hands_off(sla
     await slack.submit(lead, ids.ADJUST_VIEW, handed, event_id, origin=ids.ViewOrigin.decode(view["private_metadata"]))
     assert slack.ephemerals(lead)[-1] == f"Saved. {other} is coordinating now, and is told."
     assert (await house.event(event_id)).coordinator_id == house[other].id
+
+
+# Offers to go out ---------------------------------------------------------------------------------
+
+
+def offer_out(**changes: dict[str, Any]) -> dict[str, Any]:
+    return state(
+        slot={"selected_option": {"value": "dinner"}},
+        day={"selected_date": "2026-10-22"},
+        mode={"selected_option": {"value": "dine_in"}},
+        at={"selected_time": "18:30"},
+        capacity={"value": "2"},
+        **changes,
+    )
+
+
+async def test_an_offer_to_go_out_becomes_a_nomination_on_an_open_call(slack: Slack, house: House) -> None:
+    event_id = await open_dinner(house)
+    await slack.command("Kim", "offer")
+    (opened,) = slack.fake.of("views.open")
+    view = opened.args["view"]
+    assert listed(view) == {"Home meals": ["Sam's Tacos"], **PLACES}
+    ways = next(b["element"]["options"] for b in view["blocks"] if b.get("block_id") == "mode")
+    assert [o["value"] for o in ways] == ["cook", "pickup", "delivery", "dine_in"]
+    origin = ids.FormOrigin(CHANNEL)
+    # A new place needs its cuisine, said under the field; a known name needs none.
+    new = await submit_form(slack, "Kim", ids.OFFER_VIEW, offer_out(free_text={"value": "Pho Corner"}), origin)
+    assert "cuisine" in json.loads(new.body)["errors"]
+    known = await submit_form(slack, "Kim", ids.OFFER_VIEW, offer_out(free_text={"value": "siam garden"}), origin)
+    assert not known.body
+    assert "Siam Garden is nominated on it now" in slack.ephemerals("Kim")[-1]
+    assert await going_out_of(house, event_id, "Kim") == (Status.IN, True)
+
+
+async def test_a_standalone_offer_to_go_out_posts_seats(slack: Slack, house: House) -> None:
+    house.clock.now = OPENS - timedelta(hours=5)
+    noodles = {"selected_option": {"value": str(house.items["Noodle Bar"].id)}}
+    await submit_form(slack, "Kim", ids.OFFER_VIEW, offer_out(item=noodles), ids.FormOrigin(CHANNEL))
+    await slack.drain()
+    (posted,) = [c.args for c in slack.fake.of("chat.postMessage") if "Noodle Bar" in c.args["text"]]
+    assert "2 seats" in text_of(posted) and "serving" not in text_of(posted)

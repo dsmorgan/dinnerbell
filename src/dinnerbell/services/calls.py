@@ -95,13 +95,14 @@ from dinnerbell.domain.events import (
     transition,
     with_coordinating,
     with_details,
+    with_going_out,
     with_late_join,
     with_late_switches,
     with_offer,
     with_status,
     with_usual_offers,
 )
-from dinnerbell.domain.going_out import check_can_go_out
+from dinnerbell.domain.going_out import Nomination, check_can_go_out, check_eat_out
 from dinnerbell.domain.going_out import live as live_nominations
 from dinnerbell.domain.guests import GuestAction, answer_action, can_answer_for
 from dinnerbell.domain.meals import Slot
@@ -149,7 +150,7 @@ async def start_call(
         raise EventRuleViolation("Only active members can start a call.", code="inactive")
     guest_rules.refuse_guest(actor, GuestAction.START)
     try:
-        # Under the write lock, so a cooking offer posted at the same moment (FR-5) either sees
+        # Under the write lock, so an offer that replaces it, posted at the same moment (FR-5), either sees
         # this call or keeps it from starting, and the call's times use the zone and schedule
         # as they are when it's created, even if ``set-timezone`` just changed the zone (#334).
         async with write_transaction(db):
@@ -243,10 +244,9 @@ async def respond(
     """``run``, when given, is the run the actor saw (``check_run``), as on a Slack card. In turns
     on the actor's usual offers, once per call (#180, ``with_usual_offers``).
 
-    ``going_out`` (#57): True answers **Go out**, once the call has a nomination, counting one
-    the actor's own answer brings back (``going_out.check_can_go_out``); False answers **In, at
-    home**. None, from a surface that doesn't ask, keeps what an In had, and means at home
-    otherwise. Only an In goes out."""
+    An In or a Maybe keeps **I'll go out** as it is (#57), as it keeps the role offers.
+    ``going_out`` is for Slack messages drawn when In was two buttons: True is an In with it on,
+    if it may be (``going_out.check_can_go_out``), and False one with it off."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, answer_action(status))
         check_run(event, run)
@@ -255,12 +255,9 @@ async def respond(
         current = ctx.response_of(actor.id)
         new = with_usual_offers(with_status(current, actor.id, status, now), actor)
         if going_out:
-            # Their own nomination counts once this answer makes them in again.
-            answers = [r for r in ctx.responses if r.member_id != actor.id] + [new]
-            check_can_go_out(event, actor, live_nominations(ctx.nominations, answers))
-        keeps = current is not None and current.is_in and current.going_out
-        wants = keeps if going_out is None else going_out
-        new = replace(new, going_out=wants and status is Status.IN)
+            check_can_go_out(actor, _live_with(ctx, new))
+        if going_out is not None and status is Status.IN:
+            new = replace(new, going_out=going_out)
         await ResponseRepository(db).save(actor.household_id, event.id, new, now)
         if status is not Status.IN and any(n.member_id == actor.id for n in ctx.nominations):
             # Their nominations are out of play now; if no other is live, nobody is going out.
@@ -270,6 +267,33 @@ async def respond(
         else:
             await _roster_changed(db, event, now)
         activity.action(db, "answer", event, actor, answer=status.value, going_out=new.going_out)
+
+
+def _live_with(ctx: CallContext, answer: Response) -> list[Nomination]:
+    """The nominations that count once ``answer`` is saved: an In brings back the member's own."""
+    return live_nominations(ctx.nominations, [r for r in ctx.responses if r.member_id != answer.member_id] + [answer])
+
+
+async def offer_going_out(
+    db: AsyncSession, actor: Member, event_id: int, on: bool, *, run: int | None = None, now: datetime
+) -> None:
+    """Turn **I'll go out** on or off (#57), while answers are open. It turns on only once the call
+    has a live nomination, and only for a member; it counts them in unless they said maybe, as
+    offering a role does, with their usual offers if it's their first In (``with_going_out``)."""
+    async with locked_event(db, actor.household_id, event_id, now) as event:
+        await guest_rules.gate(db, event, actor, GuestAction.PROPOSE)
+        check_run(event, run)
+        check_can_respond(event, actor)
+        ctx = await load(db, event)
+        new = with_going_out(ctx.response_of(actor.id), actor.id, on, now)
+        if new is None:
+            return
+        if on:
+            new = with_usual_offers(new, actor)
+            check_can_go_out(actor, _live_with(ctx, new))
+        await ResponseRepository(db).save(actor.household_id, event.id, new, now)
+        await _roster_changed(db, event, now)
+        activity.action(db, "offer_going_out", event, actor, offered=on)
 
 
 async def offer_role(
@@ -368,7 +392,8 @@ async def restore_answer(
         if await cc.closes_early_with(db, event, earlier, now):
             raise EventRuleViolation(UNDO_CLOSES_EARLY, code="undo_closes_early")
         await ResponseRepository(db).save(actor.household_id, event.id, earlier, now)
-        if earlier.status is not Status.IN and any(n.member_id == member_id for n in ctx.nominations):
+        # Either may leave I'll go out on with nothing nominated (#57).
+        if earlier.going_out or (not earlier.is_in and any(n.member_id == member_id for n in ctx.nominations)):
             await cc.stay_home_unless_nominated(db, event, actor, now, why="answer")
         if suggestions is not None:
             items, texts = suggestions
@@ -727,7 +752,10 @@ async def _proposed_item(
             raise EventRuleViolation(
                 "That isn't in the catalog anymore. Reload the page and try again.", code="not_in_catalog"
             )
-        return ctx.items[item_id]
+        item = ctx.items[item_id]
+        if mode is Mode.DINE_IN:
+            check_eat_out(item)
+        return item
     kind = ItemKind.HOME if mode is Mode.COOK else ItemKind.RESTAURANT
     # A match counts even when inactive, so its tags and item vetoes are checked (and an inactive
     # item is refused) rather than slipping through as new free text.

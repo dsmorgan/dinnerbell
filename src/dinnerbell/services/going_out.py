@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Going out to eat (#57, ADR 0013): nominate a place, take a nomination back, and choose stay in
-or go out after a tie. Answering **Go out** is ``calls.respond`` with ``going_out``; the count at
-the deadline and the timeout are ``lifecycle``'s.
+or go out after a tie. **I'll go out** is ``calls.offer_going_out``; the count at the deadline and
+the timeout are ``lifecycle``'s. An offer to go out on a call taking answers (``offers.post_offer``)
+nominates too (``add_nomination``).
 
 Every use case takes the call's lock, checks the rules there, and commits once, as the other call
 use cases do (``call_context``).
@@ -18,7 +19,18 @@ from dinnerbell.db.catalog import CatalogRepository
 from dinnerbell.db.events import NominationRepository, ResponseRepository
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.catalog import InvalidCatalogInput, ItemKind, Mode, TagKind, normalize_item_name
-from dinnerbell.domain.events import EventRuleViolation, EventState, Proposal, ProposalSource, check_run
+from dinnerbell.domain.events import (
+    Event,
+    EventRuleViolation,
+    EventState,
+    Proposal,
+    ProposalSource,
+    Status,
+    check_can_respond,
+    check_run,
+    with_status,
+    with_usual_offers,
+)
 from dinnerbell.domain.going_out import (
     ALREADY_NOMINATED,
     DINNERBELL_PICKS_ALREADY,
@@ -28,7 +40,7 @@ from dinnerbell.domain.going_out import (
     Nomination,
     check_can_choose,
     check_can_nominate,
-    check_dine_in,
+    check_eat_out,
     check_nomination_room,
 )
 from dinnerbell.domain.guests import GuestAction
@@ -82,51 +94,26 @@ async def nominate(
     run: int | None = None,
     now: datetime,
 ) -> Nomination:
-    """Nominate a place to go out to (#57), while answers are open: a catalog restaurant marked
-    dine-in (``item_id``), a place by name with its cuisine (``free_text``, ``cuisine_id``; a name
-    the catalog has as a dine-in restaurant is that restaurant), or **Let Dinnerbell pick**
-    (``dinnerbell_picks``). Like adding a pick (FR-13): the nominator must be in, a place must
-    fit everyone who might eat, with the same refusal for a veto or a dietary need (FR-29), each
-    place is nominated once, and each member nominates at most 3. Nominating answers the nominator
-    **Go out**. Each member who answered **In, at home** gets one message about it."""
+    """Nominate a place to go out to (#57), while answers are open: a catalog restaurant
+    (``item_id``), marked dine-in or not; a place by name (``free_text``), with its cuisine
+    (``cuisine_id``) unless the catalog has a restaurant by that name, which it then is; or **Let
+    Dinnerbell pick** (``dinnerbell_picks``). Like adding a pick (FR-13): the nominator must be
+    in, a place must fit everyone who might eat, with the same refusal for a veto or a dietary
+    need (FR-29), each place is nominated once, and each member nominates at most 3. Nominating
+    turns on the nominator's **I'll go out**."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, GuestAction.PROPOSE)
         check_run(event, run)
-        ctx = await load(db, event)
-        mine = ctx.response_of(actor.id)
-        check_can_nominate(event, actor, mine)
-        live = ctx.live_nominations
-        check_nomination_room(live, actor)
-        candidate: Proposal | None = None
-        if dinnerbell_picks:
-            if any(n.dinnerbell_picks for n in live):
-                raise EventRuleViolation(DINNERBELL_PICKS_ALREADY, code="already_nominated")
-        else:
-            candidate = await _candidate(db, ctx, actor, item_id, free_text, cuisine_id)
-            where = picks.place(ctx, candidate)
-            for other in live:
-                if not other.dinnerbell_picks and picks.place(ctx, as_proposal(ctx, other)) == where:
-                    name = place_name(ctx, other)
-                    raise EventRuleViolation(ALREADY_NOMINATED.format(place=name), code="already_nominated")
-            group = await group_preferences(db, actor.household_id, ctx.veto_people)
-            checked = await lifecycle.as_catalog_item(db, ctx, candidate)
-            problem = lifecycle.misfit(ctx, checked, group)
-            if problem is not None:
-                raise problem
-        nomination = await NominationRepository(db).add(
-            actor.household_id,
-            event.id,
-            actor.id,
-            item_id=candidate.item_id if candidate is not None else None,
-            free_text=candidate.free_text if candidate is not None and candidate.item_id is None else None,
-            free_cuisine_id=candidate.free_cuisine_id if candidate is not None and candidate.item_id is None else None,
+        ctx, nomination = await add_nomination(
+            db,
+            event,
+            actor,
+            item_id=item_id,
+            free_text=free_text,
+            cuisine_id=cuisine_id,
             dinnerbell_picks=dinnerbell_picks,
             now=now,
         )
-        if mine is not None and not mine.going_out:  # nominating answers you Go out
-            await ResponseRepository(db).save(actor.household_id, event.id, replace(mine, going_out=True), now)
-        ctx = await load(db, event)
-        await publish(db, ctx, cc.call_updated(ctx), *nominated(ctx, nomination), now=now)
         activity.action(
             db,
             "nominate",
@@ -137,6 +124,72 @@ async def nominate(
             dinnerbell_picks=dinnerbell_picks,
         )
         return nomination
+
+
+async def add_nomination(
+    db: AsyncSession,
+    event: Event,
+    actor: Member,
+    *,
+    item_id: int | None = None,
+    free_text: str | None = None,
+    cuisine_id: int | None = None,
+    dinnerbell_picks: bool = False,
+    join: bool = False,
+    now: datetime,
+) -> tuple[CallContext, Nomination]:
+    """``nominate``'s checks, writes, and messages, for a caller that holds the call's lock and
+    commits. ``join``, for an offer to go out, answers the actor In first, as an offer that
+    becomes a pick does; a refusal rolls that back with everything else. Returns the call as it is
+    now, and the nomination."""
+    ctx = await load(db, event)
+    before = ctx.live_nominations
+    if join:
+        check_can_respond(event, actor)
+        answer = with_usual_offers(with_status(ctx.response_of(actor.id), actor.id, Status.IN, now), actor)
+        await ResponseRepository(db).save(actor.household_id, event.id, answer, now)
+        ctx = await load(db, event)
+    mine = ctx.response_of(actor.id)
+    check_can_nominate(event, actor, mine)
+    live = ctx.live_nominations
+    candidate: Proposal | None = None
+    if dinnerbell_picks:
+        if any(n.dinnerbell_picks for n in live):
+            raise EventRuleViolation(DINNERBELL_PICKS_ALREADY, code="already_nominated")
+    else:
+        candidate = await _candidate(db, ctx, actor, item_id, free_text, cuisine_id)
+        where = picks.place(ctx, candidate)
+        for other in live:
+            if other.dinnerbell_picks or picks.place(ctx, as_proposal(ctx, other)) != where:
+                continue
+            if other in before:
+                raise EventRuleViolation(
+                    ALREADY_NOMINATED.format(place=place_name(ctx, other)), code="already_nominated"
+                )
+            # Their own, which this offer's In brought back: the offer takes its place.
+            await NominationRepository(db).delete(actor.household_id, other.id)
+            live = [n for n in live if n.id != other.id]
+        group = await group_preferences(db, actor.household_id, ctx.veto_people)
+        problem = lifecycle.misfit(ctx, await lifecycle.as_catalog_item(db, ctx, candidate), group)
+        if problem is not None:
+            raise problem
+    check_nomination_room(live, actor)
+    named = candidate is not None and candidate.item_id is None
+    nomination = await NominationRepository(db).add(
+        actor.household_id,
+        event.id,
+        actor.id,
+        item_id=candidate.item_id if candidate is not None else None,
+        free_text=candidate.free_text if candidate is not None and named else None,
+        free_cuisine_id=candidate.free_cuisine_id if candidate is not None and named else None,
+        dinnerbell_picks=dinnerbell_picks,
+        now=now,
+    )
+    if mine is not None and not mine.going_out:  # nominating turns on I'll go out
+        await ResponseRepository(db).save(actor.household_id, event.id, replace(mine, going_out=True), now)
+    ctx = await load(db, event)
+    await publish(db, ctx, cc.call_updated(ctx), *nominated(ctx, nomination), now=now)
+    return ctx, nomination
 
 
 async def _candidate(
@@ -155,11 +208,12 @@ async def _candidate(
             raise EventRuleViolation(
                 "That isn't in the catalog anymore. Reload the page and try again.", code="not_in_catalog"
             )
-        check_dine_in(item)
+        check_eat_out(item)
         return replace(base, item_id=item.id)
     name = _free_name(free_text)
     found = await CatalogRepository(db).item_by_name(ctx.event.household_id, ItemKind.RESTAURANT, name)
-    if found is not None and found.active and Mode.DINE_IN in found.modes:
+    if found is not None:
+        check_eat_out(found)
         return replace(base, item_id=found.id)
     tag = ctx.tags.get(cuisine_id) if cuisine_id is not None else None
     if tag is None or tag.kind is not TagKind.CUISINE:
@@ -168,7 +222,7 @@ async def _candidate(
 
 
 def nominated(ctx: CallContext, nomination: Nomination) -> list[note.Notification]:
-    """One message to each household member who answered **In, at home**, other than the
+    """One message to each household member who's in without **I'll go out**, other than the
     nominator, about ``nomination`` (#57). Guests' answers don't count toward going out."""
     info = cc.event_info(ctx)
     by, place = ctx.person(nomination.member_id), place_name(ctx, nomination)
@@ -186,8 +240,8 @@ async def withdraw(
     db: AsyncSession, actor: Member, event_id: int, nomination_id: int, *, run: int | None = None, now: datetime
 ) -> None:
     """Take back your own nomination while answers are open (#57). Your answer stays as it is.
-    Taking back the call's last live nomination turns every Go out back into **In, at home**,
-    and tells each of them (``call_context.stay_home_unless_nominated``): there's nowhere to go,
+    Taking back the call's last live nomination turns off everyone's **I'll go out**, and tells
+    each of them (``call_context.stay_home_unless_nominated``): there's nowhere to go,
     and a later nomination then tells them, as it tells anyone in at home."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, GuestAction.PROPOSE)

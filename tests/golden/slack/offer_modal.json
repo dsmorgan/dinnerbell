@@ -3,7 +3,7 @@
     {
       "elements": [
         {
-          "text": "Posts in the Dinnerbell channel. If that meal's call is open already, it's added there as a proposal.",
+          "text": "Posts in the Dinnerbell channel. Others join until your spare servings, or seats, are taken. If that meal's call is open already, your offer joins it: going out is a nomination, and anything else is a proposal. An offer to cook or go out for after that meal's call time stands in for that day's call.",
           "type": "mrkdwn"
         }
       ],
@@ -113,6 +113,14 @@
               "type": "plain_text"
             },
             "value": "delivery"
+          },
+          {
+            "text": {
+              "emoji": true,
+              "text": "Go out",
+              "type": "plain_text"
+            },
+            "value": "dine_in"
           }
         ],
         "placeholder": {
@@ -172,7 +180,7 @@
           {
             "label": {
               "emoji": true,
-              "text": "Restaurants",
+              "text": "Other restaurants",
               "type": "plain_text"
             },
             "options": [
@@ -248,7 +256,7 @@
       },
       "hint": {
         "emoji": true,
-        "text": "Needed for something new.",
+        "text": "Needed for something new. To go out to a restaurant that's in the catalog, its name is enough.",
         "type": "plain_text"
       },
       "label": {
@@ -291,7 +299,7 @@
       },
       "label": {
         "emoji": true,
-        "text": "Spare servings",
+        "text": "Spare servings, or seats if you're going out",
         "type": "plain_text"
       },
       "optional": false,

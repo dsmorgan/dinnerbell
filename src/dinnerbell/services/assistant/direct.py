@@ -206,7 +206,7 @@ def _response_json(response: Response | None) -> dict[str, Any] | None:
         "late": response.late,
         "vote_counts": response.vote_counts,
         "usual_offers_done": response.usual_offers_done,
-        "going_out": response.going_out,  # #57: Go out or In, at home
+        "going_out": response.going_out,  # #57: I'll go out
         # Only an out can be away's, as the call keeps it.
         "away_until": response.away_until.isoformat()
         if response.away_until and response.status is Status.OUT
