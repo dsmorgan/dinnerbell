@@ -276,24 +276,27 @@ def _live_with(ctx: CallContext, answer: Response) -> list[Nomination]:
 
 async def offer_going_out(
     db: AsyncSession, actor: Member, event_id: int, on: bool, *, run: int | None = None, now: datetime
-) -> None:
+) -> Response | None:
     """Turn **I'll go out** on or off (#57), while answers are open. It turns on only once the call
     has a live nomination, and only for a member; it counts them in unless they said maybe, as
-    offering a role does, with their usual offers if it's their first In (``with_going_out``)."""
+    offering a role does, with their usual offers if it's their first In (``with_going_out``).
+    Returns their answer as it is now: a maybe's counts only once they answer In."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, GuestAction.PROPOSE)
         check_run(event, run)
         check_can_respond(event, actor)
         ctx = await load(db, event)
-        new = with_going_out(ctx.response_of(actor.id), actor.id, on, now)
+        current = ctx.response_of(actor.id)
+        new = with_going_out(current, actor.id, on, now)
         if new is None:
-            return
+            return current
         if on:
             new = with_usual_offers(new, actor)
             check_can_go_out(actor, _live_with(ctx, new))
         await ResponseRepository(db).save(actor.household_id, event.id, new, now)
         await _roster_changed(db, ctx, now)
         activity.action(db, "offer_going_out", event, actor, offered=on)
+        return new
 
 
 async def offer_role(

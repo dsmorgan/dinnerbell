@@ -28,7 +28,7 @@ from dinnerbell.db.push import PushRepository, QueuedPush, rejected_burst, rejec
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain import push
 from dinnerbell.domain.members import Member
-from dinnerbell.domain.notifications import PayloadError, from_payload
+from dinnerbell.domain.notifications import DecisionMade, Notification, PayloadError, from_payload
 from dinnerbell.domain.push import Outcome, PushSender
 from dinnerbell.services import outbox
 from dinnerbell.services.clock import Clock
@@ -294,7 +294,8 @@ async def _prepare(
             return
         notification = await outbox.as_it_stands(db, from_payload(queued.kind, queued.payload))
         at = clock()
-        body = push.message(notification, at, to=queued.member_id).payload(base_url)
+        coordinating = await _coordinating(db, queued, notification)
+        body = push.message(notification, at, coordinating=coordinating).payload(base_url)
         built.append(
             _Ready(
                 queued, token, body, push.ttl(notification, at), push.urgency(queued.kind), push.topic_for(notification)
@@ -304,6 +305,18 @@ async def _prepare(
     await _guarded(db, queued, token, clock, result, check_and_build())
     await db.rollback()  # no transaction open while the batch is out
     return built[0] if built else None
+
+
+async def _coordinating(db: AsyncSession, queued: QueuedPush, notification: Notification) -> bool:
+    """Whether a decision's push tells its member they're coordinating (#57): they were when it was
+    decided, and still are. Whoever coordinating was handed to since has a message of their own."""
+    if not isinstance(notification, DecisionMade):
+        return False
+    then = notification.event.coordinator
+    if then is None or then.id != queued.member_id:
+        return False
+    event = await EventRepository(db).get(queued.household_id, notification.event.id)
+    return event is not None and event.coordinator_id == queued.member_id
 
 
 async def _post(sender: PushSender, item: _Ready, deadline: float) -> push.PushResponse | Exception:

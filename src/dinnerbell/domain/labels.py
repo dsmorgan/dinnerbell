@@ -24,6 +24,8 @@ ANSWER_LABELS = {Status.IN: "In", Status.MAYBE: "Maybe", Status.OUT: "Out"}
 ILL_GO_OUT = "I'll go out"
 """Beside your role offers once a call has a nomination (#57): on counts you for going out."""
 WOULD_GO_OUT = "Would go out"
+MAYBE_GO_OUT = "You're a maybe, so I'll go out counts only once you answer In."
+"""What a maybe who turns on **I'll go out** reads (#57)."""
 """Someone else's **I'll go out**, on a roster, as ``OFFERED_LABELS`` are."""
 GO_OUT = "Go out"
 STAY_IN = "Stay in"
@@ -58,9 +60,10 @@ OFFER_WAYS = {Mode.PICKUP: "Pickup", Mode.DELIVERY: "Delivery", Mode.COOK: "Cook
 """**How** on the offer form."""
 OFFER_SPARE = "Spare servings, or seats if you're going out"
 OFFER_EXPLAINED = (
-    "Others join until your spare servings, or seats, are taken. If that meal's call is open already, your offer joins "
-    "it: going out is a nomination, and anything else is a proposal. An offer to cook or go out for after that meal's "
-    "call time stands in for that day's call."
+    "Others join until your spare servings, or seats, are taken. If that meal's call is open already, an offer to eat "
+    "at home joins it as a proposal, or stands on its own during a tie or once the household is going out. An offer to "
+    "go out joins as a nomination or a place to vote on, but is refused during a tie or a vote on a meal at home. An "
+    "offer to cook or go out for after that meal's call time stands in for that day's call."
 )
 OFFERED_LABELS = {role: f"Can {word}" for role, word in OFFER_WORDS.items()}
 """Someone else's role offers: on a roster, and on the buttons for a guest you answer for. They

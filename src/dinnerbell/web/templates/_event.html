@@ -441,7 +441,7 @@
         <select name="item_id"><option value="">{{ labels.NOTHING_FROM_CATALOG }}</option>{% if v.going_out %}{{ place_options(v.places, labels, v.meal_hint, v.picked_item_ids) }}{% else %}{% for item in v.items %}{% set hint = v.meal_hint(item) %}<option value="{{ item.id }}">{{ item.name }}{% if hint %} ({{ hint }}){% endif %}{% if item.id in v.picked_item_ids %} (already proposed){% endif %}</option>{% endfor %}{% endif %}</select>
       </label>
       <div class="pair">
-        <label class="field"><span>New place or dish</span><input type="text" name="free_text" maxlength="100"></label>
+        <label class="field"><span>{{ "New place" if v.going_out else "New place or dish" }}</span><input type="text" name="free_text" maxlength="100"></label>
         <label class="field"><span>Cuisine</span>
           <select name="cuisine_id"><option value="">{{ labels.CHOOSE_CUISINE }}</option>{% for tag in v.cuisine_tags %}<option value="{{ tag.id }}">{{ tag.name }}</option>{% endfor %}</select>
         </label>

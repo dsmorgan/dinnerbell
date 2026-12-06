@@ -1281,9 +1281,8 @@ async def _announce_decision(
     if asking:  # the coordinator's message below says they coordinate
         first.pop(event.coordinator_id or 0, None)
     if decision.proposal.mode is Mode.DINE_IN:
-        # Going out has only a coordinator, whom the decision's post and push tell, if they're eating (#57).
-        eating = {p.member.id for p in decision.participants}
-        first = {who: assignment_id for who, assignment_id in first.items() if who not in eating}
+        # Going out has only a coordinator, who's in (#154), so the decision's post and push tell them (#57).
+        first = {}
     assigner = ctx.person(by.id) if by is not None else None
     dms = [
         cc.assignment_made(ctx, member_id, assignment_id, decision, assigner if member_id in unasked else None)

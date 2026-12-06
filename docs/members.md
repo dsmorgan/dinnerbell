@@ -41,7 +41,7 @@ Keep in mind:
 If you're going out anyway, select **Make an offer** on Today or on Dinnerbell's Home tab, or type `/dinnerbell offer`, and set **How** to **Go out**. What happens depends on that meal's call:
 
 - **It's taking answers:** your offer becomes a nomination. You're in, with **I'll go out** on, and the household decides. The call sets the time, so your offer's time and seats don't carry over.
-- **It hasn't opened yet, and your time is after it opens:** your offer replaces that day's call, as an offer to cook does. If you call the offer off before answers would have closed, the call goes out after all.
+- **It hasn't opened yet, and your time is after it opens:** your offer replaces that day's call, as an offer to cook does. If you call the offer off before answers would have closed, the daily call goes out after all. A call someone had scheduled stays called off, so start it again if you still want it.
 - **The household is voting on where to go out:** if you're in, your offer joins the vote as a place.
 - **The household is voting on a meal at home, or choosing after a tie:** your offer is refused, because the household is deciding together.
 - **Anything else:** your offer stands on its own. People join until the seats are taken, and it's logged as eaten out.
