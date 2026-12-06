@@ -265,7 +265,7 @@ async def respond(
         if drops_coordinating(event, new):  # whoever coordinates is in (#154)
             await cc.release_coordinator(db, event, actor, why="out", now=now)  # updates the messages
         else:
-            await _roster_changed(db, event, now)
+            await _roster_changed(db, ctx, now)
         activity.action(db, "answer", event, actor, answer=status.value, going_out=new.going_out)
 
 
@@ -292,7 +292,7 @@ async def offer_going_out(
             new = with_usual_offers(new, actor)
             check_can_go_out(actor, _live_with(ctx, new))
         await ResponseRepository(db).save(actor.household_id, event.id, new, now)
-        await _roster_changed(db, event, now)
+        await _roster_changed(db, ctx, now)
         activity.action(db, "offer_going_out", event, actor, offered=on)
 
 
@@ -321,7 +321,7 @@ async def offer_role(
         if new is None:
             return
         await ResponseRepository(db).save(actor.household_id, event.id, new, now)
-        await _roster_changed(db, event, now)
+        await _roster_changed(db, ctx, now)
         activity.action(db, "offer_role", event, actor, role=role.value, offered=offered)
 
 
@@ -398,7 +398,7 @@ async def restore_answer(
         if suggestions is not None:
             items, texts = suggestions
             await SuggestionRepository(db).replace(actor.household_id, event.id, member_id, items, texts, now)
-        await _roster_changed(db, event, now)
+        await _roster_changed(db, ctx, now)
         activity.action(db, "undo_answer", event, actor, answer=earlier.status.value, guest=member_id != actor.id)
 
 
@@ -408,13 +408,14 @@ async def toggle_role(db: AsyncSession, actor: Member, event_id: int, role: Role
     whether the actor now offers the role."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, GuestAction.OFFER_ROLE)
-        current = (await load(db, event)).response_of(actor.id)
+        ctx = await load(db, event)
+        current = ctx.response_of(actor.id)
         check_can_offer_role(event, actor, current, invited=await _invited(db, event, actor))
         offered = current is None or role not in current.offers
         new = with_offer(current, actor.id, role, offered, now)
         if new is not None:
             await ResponseRepository(db).save(actor.household_id, event.id, new, now)
-            await _roster_changed(db, event, now)
+            await _roster_changed(db, ctx, now)
             activity.action(db, "offer_role", event, actor, role=role.value, offered=offered)
         return offered
 
@@ -437,7 +438,7 @@ async def save_details(
         await SuggestionRepository(db).replace(
             actor.household_id, event.id, actor.id, clean.suggestion_item_ids, clean.suggestion_texts, now
         )
-        await _roster_changed(db, event, now)
+        await _roster_changed(db, ctx, now)
         suggestions = len(clean.suggestion_item_ids) + len(clean.suggestion_texts)
         note_length = len(clean.note or "")  # the note is theirs to write, so only its length (SEC-5)
         activity.action(db, "details", event, actor, suggestions=suggestions, note_length=note_length)
@@ -558,9 +559,11 @@ async def _invited(db: AsyncSession, event: Event, actor: Member) -> bool:
     return actor.is_guest and actor.id in await InvitationRepository(db).for_event(event.household_id, event.id)
 
 
-async def _roster_changed(db: AsyncSession, event: Event, now: datetime) -> None:
-    ctx = await load(db, event)
-    await publish(db, ctx, cc.call_updated(ctx), now=now)
+async def _roster_changed(db: AsyncSession, before: CallContext, now: datetime) -> None:
+    """Publish a saved answer. ``before`` is the call before it was saved, so an In that brings a
+    nomination back into play messages people (``cc.nominated_again``)."""
+    ctx = await load(db, before.event)
+    await publish(db, ctx, cc.call_updated(ctx), *cc.nominated_again(before, ctx, now), now=now)
 
 
 # Coordinating (FR-10) -------------------------------------------------------------------------
@@ -636,8 +639,8 @@ async def set_coordinator(
     if member_id == event.coordinator_id:
         return
     joined: Response | None = None
+    before = await load(db, event)
     if member_id is not None:
-        before = await load(db, event)
         current = before.response_of(member_id)
         check_coordinator_in(event, current)
         person = before.members.get(member_id)
@@ -661,7 +664,7 @@ async def set_coordinator(
                 event.household_id, event.id, AssignmentRole.COORDINATOR, member_id, now
             )
     ctx = await load(db, event)
-    await publish(db, ctx, *cc.messages_for_state(ctx), now=now)
+    await publish(db, ctx, *cc.messages_for_state(ctx), *cc.nominated_again(before, ctx, now), now=now)
     if joined is not None and member_id is not None and by is not None and by.id != member_id:
         given = note.CoordinatingGiven(cc.event_info(ctx), ctx.person(member_id), ctx.person(by.id), now, joined.late)
         await publish(db, ctx, given, now=now)

@@ -819,9 +819,10 @@ class CoordinatorPicked(_Notification):
 
 @dataclass(frozen=True, slots=True)
 class GoingOutNominated(_Notification):
-    """Someone nominated a place to go out to (#57): one direct message per nomination to each
-    member who's in without **I'll go out**, so they can turn it on. ``place`` is the
-    place's name, or "Let Dinnerbell pick"."""
+    """Someone nominated a place to go out to (#57), and no other is live: one direct message to
+    each member who's in without **I'll go out**, so they can turn it on. ``place`` is the
+    place's name, or "Let Dinnerbell pick". ``back_at`` is when the nomination came back into
+    play, its nominator in again, and keeps each return its own row; None when it's new."""
 
     kind: ClassVar[str] = "going_out_nominated"
     event: EventInfo
@@ -829,10 +830,12 @@ class GoingOutNominated(_Notification):
     by: PersonInfo
     place: str
     nomination_id: int
+    back_at: datetime | None = None
 
     @property
     def idempotency_key(self) -> str:
-        return f"{self.event.key}:{self.kind}:{self.nomination_id}:member{self.member.id}"
+        key = f"{self.event.key}:{self.kind}:{self.nomination_id}:member{self.member.id}"
+        return key if self.back_at is None else f"{key}:{int(self.back_at.timestamp() * 1_000_000)}"
 
     @property
     def recipient_id(self) -> int | None:

@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dinnerbell.db.catalog import CatalogRepository
 from dinnerbell.db.events import NominationRepository, ResponseRepository
-from dinnerbell.domain import notifications as note
 from dinnerbell.domain.catalog import InvalidCatalogInput, ItemKind, Mode, TagKind, normalize_item_name
 from dinnerbell.domain.events import (
     Event,
@@ -189,7 +188,7 @@ async def add_nomination(
         await ResponseRepository(db).save(actor.household_id, event.id, replace(mine, going_out=True), now)
     ctx = await load(db, event)
     # Only the first place messages people; later ones show in the call message's silent edit.
-    told = nominated(ctx, nomination) if not before else []
+    told = cc.nominated(ctx, nomination) if not before else []
     await publish(db, ctx, cc.call_updated(ctx), *told, now=now)
     return ctx, nomination
 
@@ -221,21 +220,6 @@ async def _candidate(
     if tag is None or tag.kind is not TagKind.CUISINE:
         raise EventRuleViolation(NO_CUISINE, code="no_cuisine")
     return replace(base, free_text=name, free_cuisine_id=tag.id)
-
-
-def nominated(ctx: CallContext, nomination: Nomination) -> list[note.Notification]:
-    """One message to each household member who's in without **I'll go out**, other than the
-    nominator, about ``nomination``, the call's only live one (#57). Guests' answers don't count toward going out."""
-    info = cc.event_info(ctx)
-    by, place = ctx.person(nomination.member_id), place_name(ctx, nomination)
-    told: list[note.Notification] = []
-    for response in ctx.responses:
-        member = ctx.members.get(response.member_id)
-        if member is None or not member.is_member or response.member_id == nomination.member_id:
-            continue
-        if response.is_in and not response.going_out and not response.late:
-            told.append(note.GoingOutNominated(info, ctx.person(member.id), by, place, nomination.id))
-    return told
 
 
 async def withdraw(

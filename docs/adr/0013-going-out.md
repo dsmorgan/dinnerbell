@@ -9,7 +9,7 @@
 
 ## Context
 
-A call decides how the household eats at home: someone cooks, picks up, or orders. Households also go out, and settle that outside Dinnerbell, so history misses the meal. The owner's answers on #57 (2026-12-05, amended 2026-12-06): going out is part of your answer, an offer can be to go out, the majority decides for everyone, and places come from the catalog.
+A call decides how the household eats at home: someone cooks, picks up, or orders. Households also go out, but settle that elsewhere, so history misses the meal. The owner's answers on #57 (2026-12-05, amended 2026-12-06): going out is part of your answer, an offer can be to go out, the majority decides for everyone, and places come from the catalog.
 
 ## Decision
 
@@ -32,7 +32,7 @@ A call decides how the household eats at home: someone cooks, picks up, or order
 The owner left these open. Each follows what suggestions, offers, and added picks do.
 
 - **Nominations belong to the call.** They stay across a re-run, a call-off, and a restart, as answers do. A re-run clears the count.
-- **A nomination counts only while its nominator is in.** Answering Out or Maybe takes it out of play; answering In again brings it back.
+- **A nomination counts only while its nominator is in.** Out or Maybe takes it out of play; being in again brings it back.
 - **You take back only your own nomination**, while answers are open.
 - **Nominating needs In first**; an offer counts you in. Guests can't nominate, and don't get I'll go out.
 - **Once per place**, and one Let Dinnerbell pick per call.
@@ -40,7 +40,7 @@ The owner left these open. Each follows what suggestions, offers, and added pick
 - **Offers while voting.** An offer to go out joins a going-out vote as a place. During a tie or a vote on home it's refused, because the household decides together. An offer to eat at home stands alone while the call is going out or tied, and going out drops home picks from earlier offers.
 - **Nothing to choose.** A tie with nothing that fits at home goes out. Going out with no place that fits everyone stays in: members who'd go out get a message, and the call says why.
 - **A settled tie still votes.** The vote gets at least 15 minutes after the tie settles, never past the meal time or 23:59.
-- **Answers.** In and Maybe keep I'll go out; Out drops it. When the last live nomination goes, it turns off for everyone, with a message, and the next nomination counts as the first. A settled tie can't be chosen again.
+- **Answers.** In and Maybe keep I'll go out; Out drops it. When the last live nomination goes, it turns off for everyone, with a message. The next one in play, new or back, counts as the first, so people hear again. A settled tie can't be chosen again.
 - **While tied**, everything about the picks waits for the choice. Only the coordinator gets the tie message; admins see it on the call's page.
 - **The coordinator hears once.** The decision's post and push tell them, with no assignment message. A coordinator picked at a tie hears both in one message.
 - **During a going-out vote**, members add only places, and shuffle is off.

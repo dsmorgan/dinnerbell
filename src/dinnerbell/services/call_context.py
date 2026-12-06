@@ -839,6 +839,33 @@ async def stay_home_unless_nominated(
     return ctx
 
 
+def nominated(ctx: CallContext, nomination: Nomination, *, back_at: datetime | None = None) -> list[note.Notification]:
+    """One message to each household member who's in on time without **I'll go out**, other than
+    the nominator, about ``nomination``, when no other was live before it (#57). Guests' answers
+    don't count toward going out."""
+    info = event_info(ctx)
+    by, place = ctx.person(nomination.member_id), nomination_place(ctx, nomination)
+    told: list[note.Notification] = []
+    for response in ctx.responses:
+        member = ctx.members.get(response.member_id)
+        if member is None or not member.is_member or response.member_id == nomination.member_id:
+            continue
+        if response.is_in and not response.going_out and not response.late:
+            told.append(note.GoingOutNominated(info, ctx.person(member.id), by, place, nomination.id, back_at))
+    return told
+
+
+def nominated_again(before: CallContext, ctx: CallContext, now: datetime) -> list[note.Notification]:
+    """The messages when an answer turning In brings its member's nominations back into play on a
+    call that had none live (#57): the other half of ``stay_home_unless_nominated``. ``before`` is
+    the call before the answer was saved, and ``ctx`` as it is now. The same people hear as for a
+    new first place, once each, about the earliest nomination when several come back. Nothing
+    unless answers are open. Every use case that can turn a member In then publishes these."""
+    if ctx.event.state is not EventState.COLLECTING or before.live_nominations or not ctx.live_nominations:
+        return []
+    return nominated(ctx, min(ctx.live_nominations, key=lambda n: n.id), back_at=now)
+
+
 async def release_coordinator(
     db: AsyncSession, event: Event, actor: Member | None, *, why: str, now: datetime, update: bool = True
 ) -> Event:

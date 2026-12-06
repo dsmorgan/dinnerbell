@@ -34,10 +34,11 @@ from datetime import datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from dinnerbell.db.engine import write_transaction
-from dinnerbell.db.events import AssignmentRepository, EventRepository
+from dinnerbell.db.events import AssignmentRepository, EventRepository, NominationRepository, ResponseRepository
 from dinnerbell.db.outbox import OutboxEntry, OutboxRepository
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.events import AssignmentRole, EventState
+from dinnerbell.domain.going_out import live as live_nominations
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.notifications import (
     CALL_OFF_SUPERSEDES,
@@ -51,6 +52,7 @@ from dinnerbell.domain.notifications import (
     ChannelUnavailable,
     CoordinatorPicked,
     EventInfo,
+    GoingOutNominated,
     GoingOutToChoose,
     GuestJoined,
     HeldDelivery,
@@ -366,7 +368,8 @@ async def overtaken_by(db: AsyncSession, notification: Notification) -> str | No
     is overtaken when its call was called off or has started a newer run since it was queued; a
     row in ``STEP_BOUND``, also when the call has left the states its step is in. A
     ``CoordinatorPicked`` row, or a ``GoingOutToChoose`` that says they were picked, also when its
-    member no longer coordinates. An ``AssignmentMade``
+    member no longer coordinates. A ``GoingOutNominated`` row, also when its nomination isn't live
+    any more: taken back, or its nominator isn't in (#57). An ``AssignmentMade``
     row, also when its member has none of the roles it names any more: a retry must never say
     "You're picking up" after "You're off it" (#331). One whose member still has some of them
     goes with only those (``as_it_stands``). A ``BadgesEarned``
@@ -395,9 +398,19 @@ async def overtaken_by(db: AsyncSession, notification: Notification) -> str | No
     )
     if picked and event.coordinator_id != notification.recipient_id:
         return SUPERSEDED_BY_PROGRESS  # they handed it off, said out, or were deactivated since (#179)
+    if isinstance(notification, GoingOutNominated) and not await _still_nominated(db, notification):
+        return SUPERSEDED_BY_PROGRESS
     if isinstance(notification, AssignmentMade) and notification.roles and not await _roles_held(db, notification):
         return SUPERSEDED_BY_ROLE_MOVE
     return None
+
+
+async def _still_nominated(db: AsyncSession, notification: GoingOutNominated) -> bool:
+    """Whether the nomination ``notification`` is about is live (``domain.going_out.live``)."""
+    event = notification.event
+    nominations = await NominationRepository(db).for_event(event.household_id, event.id)
+    responses = await ResponseRepository(db).for_event(event.household_id, event.id)
+    return any(n.id == notification.nomination_id for n in live_nominations(nominations, responses))
 
 
 async def _roles_held(db: AsyncSession, notification: AssignmentMade) -> tuple[AssignmentRole, ...]:
