@@ -165,7 +165,7 @@
       },
       "hint": {
         "emoji": true,
-        "text": "Dinnerbell draws from the places marked Go out that suit everyone.",
+        "text": "Dinnerbell draws only from the places marked Go out that suit everyone.",
         "type": "plain_text"
       },
       "label": {

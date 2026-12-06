@@ -256,6 +256,7 @@
       <button type="submit" class="button primary">Nominate</button>
     </form>
     <div class="button-row">{{ act(e.id, base ~ "/nominate", labels.DINNERBELL_PICKS, "button small", {"dinnerbell_picks": "1", "run": e.run}) }}</div>
+    <p class="small muted">{{ labels.DINNERBELL_PICKS_HINT }}</p>
   </details>
   {% endif %}
   {% endif %}
