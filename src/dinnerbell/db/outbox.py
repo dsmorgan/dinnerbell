@@ -394,6 +394,23 @@ class OutboxRepository:
         )
         return newer is not None
 
+    async def newer_to_member(self, entry: OutboxEntry, member_id: int) -> bool:
+        """Whether a later direct message of ``entry``'s kind, about its call, to ``member_id``
+        was sent or still can be. One that failed, or was closed unsent, told them nothing."""
+        newer = await self._session.scalar(
+            select(OutboxRow.id)
+            .where(
+                OutboxRow.household_id == entry.household_id,
+                OutboxRow.event_id == entry.event_id,
+                OutboxRow.kind == entry.kind,
+                OutboxRow.id > entry.id,
+                OutboxRow.payload[("member", "id")].as_integer() == member_id,
+                _pending() | (OutboxRow.delivered_at.is_not(None) & OutboxRow.last_error.is_(None)),
+            )
+            .limit(1)
+        )
+        return newer is not None
+
     async def older_update_in_flight(self, entry: OutboxEntry, now: datetime) -> bool:
         """Whether an earlier update to the same message is claimed by a live drainer. Sending
         ``entry`` now could land before that one does and then be overwritten by it."""

@@ -28,7 +28,7 @@ from dinnerbell.db.push import PushRepository, QueuedPush, rejected_burst, rejec
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain import push
 from dinnerbell.domain.members import Member
-from dinnerbell.domain.notifications import DecisionMade, Notification, PayloadError, from_payload
+from dinnerbell.domain.notifications import DecisionMade, GoingOutNominated, Notification, PayloadError, from_payload
 from dinnerbell.domain.push import Outcome, PushSender
 from dinnerbell.services import outbox
 from dinnerbell.services.clock import Clock
@@ -348,6 +348,8 @@ async def _stale(db: AsyncSession, queued: QueuedPush, now: datetime) -> str | N
     notification = from_payload(queued.kind, queued.payload)
     if queued.kind in push.DIRECT_PUSHES:
         reason = await outbox.overtaken_by(db, notification)
+        if reason is None and isinstance(notification, GoingOutNominated):  # one push about going out (#57)
+            reason = outbox.TOLD_AGAIN if await PushRepository(db).newer_exists(queued) else None
     else:
         event_info = getattr(notification, "event", None)
         if event_info is None:  # pragma: no cover - every channel post that pushes has an event

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,15 +14,24 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import select
 
-from dinnerbell.db.models import OutboxRow
+from dinnerbell.db.models import OutboxRow, PushRow
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import EventState, GoingOut, RoleOffer, Status
 from dinnerbell.domain.meals import Slot
-from dinnerbell.domain.notifications import SUPERSEDED_BY_PROGRESS, from_payload
-from dinnerbell.services import call_admin, calls, going_out, offers
+from dinnerbell.domain.notifications import (
+    SUPERSEDED_BY_PROGRESS,
+    DeliveryResult,
+    GoingOutNominated,
+    MessageRef,
+    Notification,
+    from_payload,
+)
+from dinnerbell.services import call_admin, calls, going_out, offers, push
 from dinnerbell.services.offers import OfferInput
+from tests.conftest import BASE_URL
 from tests.support.calls import MEAL, OPENS, VOTE_BY, ZONE, House, RecordingChannel, dinner_id
 from tests.test_going_out import act, close_answers, database, house, nominate
+from tests.test_push import FakeSender, device, switch
 
 __all__ = ["database", "house"]
 pytestmark = pytest.mark.anyio
@@ -33,7 +42,8 @@ EVERYONE = ("Alex", "Sam", "Kim", "Lee", "Jo")
 async def all_in(house: House, *, claimed: bool, out: str | None = None) -> int:
     """Five members answer before the reminder, all in but ``out``. Alex can pick up, and
     coordinates if it's ``claimed``."""
-    await house.add_member("Jo")
+    if "Jo" not in house.people:
+        await house.add_member("Jo")
     house.clock.now = OPENS
     await house.tick()
     event_id = await dinner_id(house)
@@ -302,6 +312,161 @@ async def test_a_nomination_out_of_play_before_its_message_goes_is_never_deliver
     async with house.sessionmaker() as db:
         rows = list(await db.scalars(select(OutboxRow).where(OutboxRow.kind == "going_out_nominated")))
     assert len(rows) == 8 and {r.last_error for r in rows} == {SUPERSEDED_BY_PROGRESS}
+
+
+async def test_a_late_join_during_a_home_vote_messages_nobody(house: House) -> None:
+    """Sam answered Out, so his place was out of play when home won. Made coordinator during the
+    vote, he's in again, but there's nothing to go out to any more."""
+    event_id = await all_in(house, claimed=True)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await answer(house, "Sam", event_id, Status.OUT)
+    await close_answers(house, event_id)
+    before = await direct(house)
+    await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house["Sam"].id)
+    ctx = await house.context(event_id)
+    assert ctx.event.state is EventState.VOTING and ctx.live_nominations  # only the state says no
+    assert (await direct(house))[len(before) :] == [("coordinating_given", "Sam")]
+
+
+# Changes before the first message goes ------------------------------------------------------------
+
+
+@dataclass
+class Listener:
+    """Both ways a member hears: Slack's drainer and the push drainer, as (who, place)."""
+
+    house: House
+    how: str
+    devices: dict[int, str] = field(default_factory=dict)
+    channel: Places = field(default_factory=lambda: Places())
+    sender: FakeSender = field(default_factory=FakeSender)
+
+    async def drain(self) -> None:
+        if self.how == "slack":
+            await self.house.drain(self.channel)
+        else:
+            more = True
+            while more:  # a pass takes at most ``push.PER_DEVICE`` for each device
+                done = await push.drain(self.house.sessionmaker, self.sender, self.house.clock, BASE_URL)
+                more = bool(done.sent or done.closed)
+
+    @property
+    def heard(self) -> Counter[tuple[str, str]]:
+        names = {m.id: n for n, m in self.house.people.items()}
+        if self.how == "slack":
+            return Counter((names[n.member.id], n.place) for n in self.channel.nominated)
+        found = [(self.devices[target.subscription_id], body.decode()) for target, body, *_ in self.sender.sent]
+        return Counter(
+            (who, p) for who, body in found for p in ("Noodle Bar", "Taco Place") if f"nominated {p}" in body
+        )
+
+
+@dataclass
+class Places(RecordingChannel):
+    nominated: list[GoingOutNominated] = field(default_factory=list)
+
+    async def deliver(self, notification: Notification, *, thread: MessageRef | None = None) -> DeliveryResult:
+        result = await super().deliver(notification, thread=thread)
+        if isinstance(notification, GoingOutNominated):
+            self.nominated.append(notification)
+        return result
+
+
+@pytest.fixture(params=["slack", "push"])
+async def listener(house: House, request: pytest.FixtureRequest) -> Listener:
+    """Everyone hears one way: in Slack, or, with the web app on, on a device each."""
+    await house.add_member("Jo")
+    found = Listener(house, request.param)
+    if found.how == "push":
+        await switch(house, True)
+        found.devices = {await device(house, name): name for name in EVERYONE}
+    return found
+
+
+def about(place: str, *names: str) -> Counter[tuple[str, str]]:
+    return Counter((name, place) for name in names)
+
+
+@pytest.mark.parametrize("gone", ["taken_back", "out", "own_second"])
+async def test_a_first_place_gone_before_its_message_goes_names_the_one_left(listener: Listener, gone: str) -> None:
+    """The later place messaged nobody itself, so the waiting message is about it now. Whoever
+    nominated it doesn't hear about their own."""
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    first = await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    second = "Sam" if gone == "own_second" else "Kim"
+    await nominate(house, second, event_id, item_id=house.items["Taco Place"].id)
+    await nominate(house, "Lee", event_id, dinnerbell_picks=True)  # later still, so never the one named
+    if gone == "out":
+        await answer(house, "Sam", event_id, Status.OUT)
+    else:
+        await act(house, going_out.withdraw, house["Sam"], event_id, first.id)
+    await listener.drain()
+    assert listener.heard == about("Taco Place", *(n for n in ("Alex", "Kim", "Lee", "Jo") if n != second))
+
+
+@pytest.mark.parametrize("away", [Status.OUT, Status.MAYBE])
+async def test_a_place_gone_and_back_before_its_message_goes_is_one_message(listener: Listener, away: Status) -> None:
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    for _ in range(2):
+        await answer(house, "Sam", event_id, away)
+        await answer(house, "Sam", event_id, Status.IN)
+    await listener.drain()
+    assert listener.heard == about("Noodle Bar", "Alex", "Kim", "Lee", "Jo")
+
+
+async def test_back_then_replaced_before_any_message_goes_is_still_one_each(listener: Listener) -> None:
+    """Both rules at once: two messages wait for each member, both about a place that's gone, and
+    another is live. The newer one goes, about the place that's left."""
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    first = await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await answer(house, "Sam", event_id, Status.MAYBE)
+    await answer(house, "Sam", event_id, Status.IN)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    await act(house, going_out.withdraw, house["Sam"], event_id, first.id)
+    await listener.drain()
+    assert listener.heard == about("Taco Place", "Alex", "Kim", "Lee", "Jo")
+
+
+async def test_only_a_newer_message_that_can_still_arrive_closes_an_older_one(listener: Listener) -> None:
+    """Kim's newer message gave up, and Lee's was closed unsent, so their older ones still go."""
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await answer(house, "Sam", event_id, Status.OUT)
+    await answer(house, "Sam", event_id, Status.IN)
+    async with house.sessionmaker() as db:
+        rows = list(await db.scalars(select(OutboxRow).where(OutboxRow.kind == "going_out_nominated")))
+        newest = {r.payload["member"]["id"]: r for r in sorted(rows, key=lambda r: r.id)}
+        kims, lees = newest[house["Kim"].id], newest[house["Lee"].id]
+        kims.failed_at, kims.last_error = house.clock(), "gave up"
+        lees.delivered_at, lees.last_error = house.clock(), SUPERSEDED_BY_PROGRESS
+        for row in await db.scalars(select(PushRow).where(PushRow.outbox_id.in_([kims.id, lees.id]))):
+            row.closed_at = house.clock()
+        await db.commit()
+    await listener.drain()
+    assert listener.heard == about("Noodle Bar", "Alex", "Kim", "Lee", "Jo")
+
+
+async def test_an_older_message_never_follows_a_newer_one_that_arrived(listener: Listener) -> None:
+    """The first tries fail and wait to retry, and the return's message arrives meanwhile."""
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    await listener.drain()
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    listener.channel.fail, listener.sender.answers = 99, [500] * 4
+    await listener.drain()
+    listener.channel.fail, listener.sender.sent = 0, []
+    house.clock.now += timedelta(seconds=1)
+    for status in (Status.MAYBE, Status.IN):
+        await act(house, calls.respond, house["Sam"], event_id, status)
+    await listener.drain()
+    house.clock.now += timedelta(minutes=10)  # the retries are due
+    await listener.drain()
+    assert listener.heard == about("Noodle Bar", "Alex", "Kim", "Lee", "Jo")
 
 
 async def test_an_offer_that_becomes_a_nomination_follows_the_same_rule(house: House) -> None:

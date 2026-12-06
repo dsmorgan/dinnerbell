@@ -34,11 +34,10 @@ from datetime import datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from dinnerbell.db.engine import write_transaction
-from dinnerbell.db.events import AssignmentRepository, EventRepository, NominationRepository, ResponseRepository
+from dinnerbell.db.events import AssignmentRepository, EventRepository
 from dinnerbell.db.outbox import OutboxEntry, OutboxRepository
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.events import AssignmentRole, EventState
-from dinnerbell.domain.going_out import live as live_nominations
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.notifications import (
     CALL_OFF_SUPERSEDES,
@@ -66,6 +65,7 @@ from dinnerbell.domain.notifications import (
     ScheduleChanged,
     from_payload,
 )
+from dinnerbell.services import call_context as cc
 from dinnerbell.services import web_app
 from dinnerbell.services.clock import Clock
 
@@ -91,6 +91,8 @@ NO_THREAD = "no message to thread under"
 MIN_HOLD = timedelta(seconds=5)
 """The shortest a held row waits, even if the channel asks for less."""
 SUPERSEDED = "superseded by a newer update"
+TOLD_AGAIN = "superseded by a newer message"
+"""Why a drainer closes a ``GoingOutNominated`` when its member has a newer one for the call (#57)."""
 TAKEN_BACK = "superseded: every badge in it was taken back"
 SKIPPED_WEB_APP = "skipped: the member gets the web app, not Slack"
 KEEP_FOR = timedelta(days=90)
@@ -259,6 +261,8 @@ async def _deliver(
         log.info("notification closed", extra=_about(entry, note=SUPERSEDED))
         return True
     overtaken = await overtaken_by(db, notification)
+    if overtaken is None and isinstance(notification, GoingOutNominated):  # one message about going out (#57)
+        overtaken = TOLD_AGAIN if await repo.newer_to_member(entry, notification.member.id) else None
     if overtaken is not None:
         # Called off (or started again) since this row was queued, perhaps while a drainer held
         # it and the channel failed or held it: "You're cooking" must not follow "It's off".
@@ -368,8 +372,8 @@ async def overtaken_by(db: AsyncSession, notification: Notification) -> str | No
     is overtaken when its call was called off or has started a newer run since it was queued; a
     row in ``STEP_BOUND``, also when the call has left the states its step is in. A
     ``CoordinatorPicked`` row, or a ``GoingOutToChoose`` that says they were picked, also when its
-    member no longer coordinates. A ``GoingOutNominated`` row, also when its nomination isn't live
-    any more: taken back, or its nominator isn't in (#57). An ``AssignmentMade``
+    member no longer coordinates. A ``GoingOutNominated`` row, also when no nomination is
+    live any more, or its own is gone and the earliest left is its member's (#57, ``_nominated``). An ``AssignmentMade``
     row, also when its member has none of the roles it names any more: a retry must never say
     "You're picking up" after "You're off it" (#331). One whose member still has some of them
     goes with only those (``as_it_stands``). A ``BadgesEarned``
@@ -398,19 +402,29 @@ async def overtaken_by(db: AsyncSession, notification: Notification) -> str | No
     )
     if picked and event.coordinator_id != notification.recipient_id:
         return SUPERSEDED_BY_PROGRESS  # they handed it off, said out, or were deactivated since (#179)
-    if isinstance(notification, GoingOutNominated) and not await _still_nominated(db, notification):
+    if isinstance(notification, GoingOutNominated) and await _nominated(db, notification) is None:
         return SUPERSEDED_BY_PROGRESS
     if isinstance(notification, AssignmentMade) and notification.roles and not await _roles_held(db, notification):
         return SUPERSEDED_BY_ROLE_MOVE
     return None
 
 
-async def _still_nominated(db: AsyncSession, notification: GoingOutNominated) -> bool:
-    """Whether the nomination ``notification`` is about is live (``domain.going_out.live``)."""
-    event = notification.event
-    nominations = await NominationRepository(db).for_event(event.household_id, event.id)
-    responses = await ResponseRepository(db).for_event(event.household_id, event.id)
-    return any(n.id == notification.nomination_id for n in live_nominations(nominations, responses))
+async def _nominated(db: AsyncSession, notification: GoingOutNominated) -> GoingOutNominated | None:
+    """``notification`` as it's true now (#57): unchanged while its nomination is live, and about
+    the earliest live one once its own was taken back or its nominator isn't in, since a later
+    place messages nobody itself. None when none is live, or that one is its member's own."""
+    event = await EventRepository(db).get(notification.event.household_id, notification.event.id)
+    if event is None:  # pragma: no cover - ``overtaken_by`` just read it
+        return None
+    ctx = await cc.load(db, event)
+    live = ctx.live_nominations
+    if any(n.id == notification.nomination_id for n in live):
+        return notification
+    first = min(live, key=lambda n: n.id, default=None)
+    if first is None or first.member_id == notification.member.id:
+        return None
+    by, place = ctx.person(first.member_id), cc.nomination_place(ctx, first)
+    return replace(notification, by=by, place=place, nomination_id=first.id)
 
 
 async def _roles_held(db: AsyncSession, notification: AssignmentMade) -> tuple[AssignmentRole, ...]:
@@ -425,7 +439,10 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
     """``notification`` as it's true now, just before a drainer sends it, once ``overtaken_by``
     let it go: an ``AssignmentMade`` names only the roles its member still has (#331), so a
     hand-off of coordinating, or a pickup gone to someone else, still leaves them told what
-    they do. Anything else, unchanged. The push drainer (``services.push``) uses it too."""
+    they do. A ``GoingOutNominated`` names a place that's live (#57, ``_nominated``). Anything else,
+    unchanged. The push drainer (``services.push``) uses it too."""
+    if isinstance(notification, GoingOutNominated):
+        return await _nominated(db, notification) or notification
     if not isinstance(notification, AssignmentMade) or not notification.roles:
         return notification
     held = await _roles_held(db, notification)
