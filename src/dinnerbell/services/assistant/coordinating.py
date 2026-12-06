@@ -62,7 +62,7 @@ from dinnerbell.domain.assistant_coordinating import (
     shuffle_lines,
     with_people,
 )
-from dinnerbell.domain.assistant_drafts import Draft, DraftKind, day_words, nominations_change
+from dinnerbell.domain.assistant_drafts import Draft, DraftKind, day_words
 from dinnerbell.domain.catalog import MODE_ORDER, CatalogItem, Mode, name_key
 from dinnerbell.domain.events import (
     MAX_SHUFFLES,
@@ -93,7 +93,6 @@ from dinnerbell.domain.events import (
     is_coordinator,
     lead_role,
     shifted_deadline,
-    with_coordinating,
 )
 from dinnerbell.domain.going_out import check_can_choose
 from dinnerbell.domain.labels import DECISION_TIME_SHIFTS, SHIFT_WORDS
@@ -107,12 +106,10 @@ from dinnerbell.services.assistant.call_drafts import (
     NOTHING_TO_DO,
     ActionConfirmed,
     DraftSpec,
-    check_nominations,
     check_same_pick,
     find_pick,
     pick_name,
     pick_payload,
-    saying_nominations,
 )
 from dinnerbell.services.assistant.candidates import CallRef, call_basics
 from dinnerbell.services.call_context import CallContext, load
@@ -580,12 +577,12 @@ async def plan(
 
 
 async def hand_off(
-    db: AsyncSession, actor: Member, event: Event, to: str, *, labels: Pseudonyms, today: date, now: datetime
+    db: AsyncSession, actor: Member, event: Event, to: str, *, labels: Pseudonyms, today: date
 ) -> DraftSpec:
     """Hand coordinating to the member ``to`` labels (``calls.hand_off``), checked as its
     ``handoff_target`` checks: the coordinator's say first, then someone active who isn't a
-    guest, and once it's decided, someone who's in. It puts them in, which can bring back the only
-    place nominated (#57), so the card says when it does."""
+    guest, and once it's decided, someone who's in. The card says the same whether or not
+    they have a nomination that would count again (#57): only they can see one that doesn't."""
     ctx = await load(db, event)
     event = ctx.event
     if not is_coordinator(event, actor):
@@ -596,16 +593,9 @@ async def hand_off(
     handoff_target(ctx, actor, target)
     when, slot = _words(event, today)
     shown = person(target)
-    lines = hand_off_lines(shown, slot=slot, when=when, decided=event.state is EventState.DECIDED)
+    lines = hand_off_lines(shown, slot=slot, when=when, state=event.state)
     title = f"Hand off coordinating {when}'s {slot.value} to {shown}"
-    spec = DraftSpec(DraftKind.HAND_OFF, {"to": target}, title, lines, event)
-    return saying_nominations(spec, _hand_off_nominations(ctx, target, now))
-
-
-def _hand_off_nominations(ctx: CallContext, target: int, now: datetime) -> str:
-    """What putting the new coordinator in does to the call's nominations (``nominations_change``)."""
-    answer = with_coordinating(ctx.event, ctx.response_of(target), target, now)
-    return nominations_change(ctx.event, ctx.nominations, ctx.responses, answer)
+    return DraftSpec(DraftKind.HAND_OFF, {"to": target}, title, lines, event)
 
 
 async def mark_done(db: AsyncSession, actor: Member, event: Event, *, today: date, now: datetime) -> DraftSpec:
@@ -799,9 +789,6 @@ async def confirm(
             return ActionConfirmed(event.id, f"Confirmed. The plan for {when}'s {slot.value} is changed.")
         if draft.kind is DraftKind.HAND_OFF:
             to = int(payload["to"])
-            ctx = await load(db, event)
-            handoff_target(ctx, actor, to)  # its reason comes first
-            check_nominations(payload, _hand_off_nominations(ctx, to, now))
             await calls.hand_off(db, actor, event.id, to, run=run, now=now)
             return await _naming(db, actor, event.id, f"Confirmed. {person(to)} coordinates {when}'s {slot.value} now.")
         if draft.kind is DraftKind.CLOSE:

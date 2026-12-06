@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import time
 
 from dinnerbell.domain.catalog import Mode
-from dinnerbell.domain.events import AssignmentRole, Window
+from dinnerbell.domain.events import AssignmentRole, EventState, Window
 from dinnerbell.domain.labels import CLOSE_EFFECT, CLOSE_LABELS, EARLIER_CLOSES, GO_OUT, STAY_IN
 from dinnerbell.domain.meals import Slot
 
@@ -191,13 +191,23 @@ def plan_lines(change: PlanChange, *, ahead: bool) -> tuple[str, ...]:
 # Handing off, marking done, and calling off ----------------------------------------------------
 
 
-def hand_off_lines(to: str, *, slot: Slot, when: str, decided: bool) -> tuple[str, ...]:
+BACK_IN_TELLS = (
+    "If putting them in brings back the only place nominated to go out to, Dinnerbell messages each member who's in "
+    "and hasn't said they'd go out."
+)
+"""On every hand-off while answers are open (#57), whether or not the new coordinator has a
+nomination: one that doesn't count shows only to its nominator, so the card mustn't reveal it."""
+
+
+def hand_off_lines(to: str, *, slot: Slot, when: str, state: EventState) -> tuple[str, ...]:
     """What ``calls.hand_off`` does: coordinating puts the new coordinator in, which joins them
     late while voting, and they're told (#154). Once it's decided they must be in already."""
     lines = [f"{to} coordinates {when}'s {slot.value} call from then on, and you no longer do."]
-    if not decided:
+    if state is not EventState.DECIDED:
         lines.append("Coordinating puts them in, and they get a message if that changes their answer.")
     lines.append("They get a message saying so.")
+    if state is EventState.COLLECTING:
+        lines.append(BACK_IN_TELLS)
     return tuple(lines)
 
 
