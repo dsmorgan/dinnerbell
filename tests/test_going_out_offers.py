@@ -135,6 +135,13 @@ async def test_it_replaces_a_scheduled_call(house: House) -> None:
     assert posted.path is OfferPath.REPLACE
     replaced = await house.event(call.id)
     assert (replaced.state, replaced.end_note) == (EventState.CANCELLED, "Sam is going out to eat instead.")
+    # Calling the offer off doesn't bring a scheduled call back, but a member can start it again.
+    await act(house, calls.cancel_call, house["Sam"], posted.event_id)
+    house.clock.now = OPENS + timedelta(days=1)
+    await house.tick()
+    assert (await house.event(call.id)).state is EventState.CANCELLED
+    await act(house, calls.restart_call, house["Kim"], call.id)
+    assert (await house.event(call.id)).state is EventState.COLLECTING
 
 
 async def test_one_over_before_the_call_opens_leaves_it_alone(house: House) -> None:

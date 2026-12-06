@@ -16,6 +16,7 @@ from dinnerbell.config import Settings
 from dinnerbell.db.models import AuditRow, CatalogItemRow, EventRow, NominationRow, ResponseRow, TagRow
 from dinnerbell.domain import labels
 from dinnerbell.domain.going_out import STAYING_IN_NOTE
+from dinnerbell.web.routes.events import GOING_OUT_SAID
 from tests.conftest import invite, page, sign_in
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
@@ -85,6 +86,7 @@ def test_nominate_and_take_it_back(admin: TestClient, migrated: Settings) -> Non
         card = htmx(admin, f"/events/{event_id}/go-out", {"offered": offered, "from": "today"}).text
         assert current(card) == ["In"] and go_out(card) is on
         assert rows(migrated, ResponseRow)[0].going_out is on
+        assert f'data-announce="{GOING_OUT_SAID[on]}"' in page_text(card)
 
     card = htmx(admin, f"/events/{event_id}/nominations/{nomination.id}/withdraw", {"run": "1", "from": "today"})
     assert card.status_code == 200 and "nominated by" not in card.text
@@ -139,6 +141,42 @@ def test_a_tie_on_the_card_and_the_choice(
     assert (audit.payload["out"], audit.payload["as"]) == (False, "coordinator")
     bad = htmx(admin, f"/events/{event_id}/going-out", {"way": "sideways", "run": "1", "from": "today"})
     assert bad.status_code == 400
+
+
+def test_a_maybe_who_would_go_out_reads_that_it_counts_once_theyre_in(
+    admin: TestClient, provider: FakeProvider
+) -> None:
+    invite(admin, SAM, "Sam")
+    event_id = start(admin)
+    submit(admin, f"/events/{event_id}/respond", {"status": "in"})
+    submit(admin, f"/events/{event_id}/nominate", {"dinnerbell_picks": "1", "run": "1"})
+    sign_in_as(admin, provider, SAM)
+    submit(admin, f"/events/{event_id}/respond", {"status": "maybe"})
+    for offered, said in (("1", labels.MAYBE_GO_OUT), ("0", GOING_OUT_SAID[False])):
+        card = htmx(admin, f"/events/{event_id}/go-out", {"offered": offered, "from": "today"}).text
+        assert current(card) == ["Maybe"] and f'data-announce="{said}"' in page_text(card)
+
+
+@pytest.mark.parametrize(("way", "label"), [("out", "New place"), ("home", "New place or dish")])
+def test_adding_to_the_vote_names_only_a_place_when_going_out(
+    admin: TestClient, provider: FakeProvider, clock: FakeClock, way: str, label: str
+) -> None:
+    add_item(admin, "Noodle Bar", cuisines="Thai", modes=["dine_in"])
+    invite(admin, SAM, "Sam")
+    event_id = start(admin)
+    submit(admin, f"/events/{event_id}/respond", {"status": "in"})
+    submit(admin, f"/events/{event_id}/offer", {"role": "pickup", "offered": "1"})
+    submit(admin, f"/events/{event_id}/nominate", {"dinnerbell_picks": "1", "run": "1"})
+    submit(admin, f"/events/{event_id}/coordinate")
+    sign_in_as(admin, provider, SAM)
+    submit(admin, f"/events/{event_id}/respond", {"status": "in"})
+    clock.advance(timedelta(minutes=90))
+    tick(admin, clock)
+    admin.cookies.clear()
+    sign_in(admin, provider)
+    card = htmx(admin, f"/events/{event_id}/going-out", {"way": way, "run": "1"}).text
+    form = card.split(f'action="/events/{event_id}/proposals"')[1].split("</form>")[0]
+    assert f"<span>{label}</span>" in form
 
 
 def going_out_rows(settings: Settings) -> tuple[object, ...]:

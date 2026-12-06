@@ -303,11 +303,10 @@ def test_going_out_pushes_name_the_place_but_nobody() -> None:
 
 def test_a_decision_to_go_out_tells_only_its_coordinator_theyre_coordinating() -> None:
     """#57: no other message does. A push still never names a member."""
-    led = replace(EVENT, coordinator=KIM)
-    out = replace(DECISION, proposal=replace(DECISION.proposal, mode=Mode.DINE_IN))
-    going = note.DecisionMade(led, out)
-    assert push.message(going, NOW, to=KIM.id).body == "Siam Garden, at 6:30 PM. You're coordinating."
-    for other in (push.message(going, NOW, to=SAM.id), push.message(note.DecisionMade(led, DECISION), NOW, to=KIM.id)):
+    going = note.DecisionMade(EVENT, replace(DECISION, proposal=replace(DECISION.proposal, mode=Mode.DINE_IN)))
+    assert push.message(going, NOW, coordinating=True).body == "Siam Garden, at 6:30 PM. You're coordinating."
+    home = note.DecisionMade(EVENT, DECISION)
+    for other in (push.message(going, NOW), push.message(home, NOW, coordinating=True)):
         assert other.body == "Siam Garden, at 6:30 PM."
 
 

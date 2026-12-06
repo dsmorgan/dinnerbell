@@ -395,6 +395,21 @@ async def test_ill_go_out_on_the_nomination_message_turns_it_on(slack: Slack, ho
     assert slack.ephemerals("Kim") == [SWITCHED_OUT, STALE_CALL]  # a later run's changes nothing
 
 
+async def test_a_maybe_who_taps_ill_go_out_hears_it_counts_once_theyre_in(slack: Slack, house: House) -> None:
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    await act(house, calls.respond, house["Kim"], event_id, Status.MAYBE)
+    value = ids.card_value(event_id, 1)
+    await slack.click("Kim", ids.SWITCH_GO_OUT, value, channel=dm("Kim"))
+    assert slack.ephemerals("Kim") == [labels.MAYBE_GO_OUT]
+    assert await going_out_of(house, event_id, "Kim") == (Status.MAYBE, True)
+    await slack.click("Kim", ids.CARD_WITHDRAW_GO_OUT, value, home=True, channel=None)
+    assert WOULD_GO_OUT[False] in text_of(slack.last_home("Kim"))
+    await slack.click("Kim", ids.CARD_OFFER_GO_OUT, value, home=True, channel=None)
+    home = text_of(slack.last_home("Kim"))
+    assert labels.MAYBE_GO_OUT in home and WOULD_GO_OUT[True] not in home
+
+
 # A tie ------------------------------------------------------------------------------------------
 
 

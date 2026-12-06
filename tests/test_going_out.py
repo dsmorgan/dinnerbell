@@ -24,6 +24,8 @@ from dinnerbell.domain.events import (
     EventRuleViolation,
     EventState,
     GoingOut,
+    Proposal,
+    ProposalSource,
     RoleOffer,
     Status,
     Step,
@@ -40,9 +42,9 @@ from dinnerbell.domain.preferences import Stance, TargetType
 from dinnerbell.services import call_admin, calls, coordinator, event_views, going_out, guests, offers
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import NotFound
-from dinnerbell.services.lifecycle import DOESNT_FIT
+from dinnerbell.services.lifecycle import DOESNT_FIT, misfit
 from dinnerbell.services.offers import OfferInput
-from dinnerbell.services.preferences import set_my_preference
+from dinnerbell.services.preferences import group_preferences, set_my_preference
 from tests.support.calls import OPENS, RESPOND_BY, VOTE_BY, House, dinner_id, furnish, make_house
 from tests.support.clock import FakeClock
 
@@ -178,6 +180,22 @@ async def test_a_place_added_to_the_vote_can_be_unmarked_too(house: House) -> No
             house, calls.add_proposal, house["Kim"], event_id, Mode.DINE_IN, item_id=house.items["Sam's Tacos"].id
         )
     assert cooked.value.code == "not_a_restaurant"
+
+
+@pytest.mark.parametrize(("source", "refused"), [(ProposalSource.SYSTEM, "unavailable"), (ProposalSource.MEMBER, None)])
+async def test_only_a_place_someone_named_may_lack_dine_in(
+    house: House, source: ProposalSource, refused: str | None
+) -> None:
+    """Dinnerbell's own draw needs **Dine in**, such as when a place loses it during the vote."""
+    event_id = await open_dinner(house)
+    ctx = await house.context(event_id)
+    garden = house.items["Siam Garden"]
+    assert Mode.DINE_IN not in garden.modes
+    pick = Proposal(1, event_id, Mode.DINE_IN, 1, source, item_id=garden.id)
+    async with house.sessionmaker() as db:
+        group = await group_preferences(db, house.household.id, ctx.veto_people)
+    problem = misfit(ctx, pick, group, settled=True)
+    assert (problem.code if problem is not None else None) == refused
 
 
 async def test_a_place_is_nominated_once(house: House) -> None:
@@ -568,6 +586,36 @@ async def test_taking_back_the_last_nomination_turns_go_out_back_to_at_home(hous
     second = await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
     told = nominated_to(await house.outbox())
     assert (house["Kim"].id, str(second.id)) in told  # Kim hears about the new one
+
+
+async def test_a_maybe_gets_no_message_when_the_last_nomination_goes(house: House) -> None:
+    """Kim turned on I'll go out, then said maybe, which counts neither way: hers turns off too,
+    but only Alex, who's in, hears."""
+    event_id = await open_dinner(house)
+    first = await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    for name in ("Alex", "Kim"):
+        await act(house, calls.offer_going_out, house[name], event_id, True)
+    await act(house, calls.respond, house["Kim"], event_id, Status.MAYBE)
+    assert await going(house, event_id, "Kim")
+    await act(house, going_out.withdraw, house["Sam"], event_id, first.id)
+    assert not await going(house, event_id, "Kim")
+    assert at_home_to(await house.outbox()) == [house["Alex"].id]
+
+
+async def test_undo_never_puts_ill_go_out_back_with_nothing_nominated(house: House) -> None:
+    """Kim's I'll go out was on when the assistant answered her Out. Sam takes back the only place,
+    then she taps Undo: she's in again, at home."""
+    event_id = await open_dinner(house)
+    first = await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
+    earlier = (await house.context(event_id)).response_of(house["Kim"].id)
+    assert earlier is not None and earlier.going_out
+    await act(house, calls.respond, house["Kim"], event_id, Status.OUT)
+    await act(house, going_out.withdraw, house["Sam"], event_id, first.id)
+    await act(house, calls.restore_answer, house["Kim"], event_id, earlier, expect=lambda _: None)
+    kim = (await house.context(event_id)).response_of(house["Kim"].id)
+    assert kim is not None and kim.is_in and not kim.going_out
+    assert at_home_to(await house.outbox()) == []  # her own tap
 
 
 async def test_a_nominator_answering_out_leaves_nothing_to_go_to(house: House) -> None:

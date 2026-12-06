@@ -45,6 +45,7 @@ from dinnerbell.domain.labels import (
     AWAY_CLEARED,
     DECISION_TIME_SHIFTS,
     EITHER_WAY_VALUE,
+    MAYBE_GO_OUT,
     OFFER_WORDS,
     SHIFT_WORDS,
     short_day,
@@ -106,6 +107,16 @@ WINDOW_CLOSED = {Window.RESPOND.value: "Answers closed.", Window.VOTE.value: "Vo
 WINDOW_CLOSES = {Window.RESPOND.value: "Answers close", Window.VOTE.value: "Voting closes"}
 SAVED = "Saved."
 GOING_OUT_SAID = {True: "You'd go out.", False: "You'd eat at home."}
+
+
+def going_out_said(view: event_views.EventView) -> str:
+    """What turning **I'll go out** on or off did (#57)."""
+    mine = view.mine
+    if mine is not None and mine.going_out and mine.status is Status.MAYBE:
+        return MAYBE_GO_OUT
+    return GOING_OUT_SAID[mine is not None and mine.going_out]
+
+
 NOMINATED = "Place nominated. You're in, and you'd go out."
 CHOSEN_WAYS = {"out": "The household is going out.", "home": "The household is eating at home."}
 
@@ -420,7 +431,7 @@ async def offer_going_out(
     async def action() -> None:
         await calls.offer_going_out(db, principal.member, event_id, on, now=context.clock())
 
-    return await _run(request, principal, context, db, event_id, came_from, action, said=GOING_OUT_SAID[on])
+    return await _run(request, principal, context, db, event_id, came_from, action, said=going_out_said)
 
 
 @router.post("/events/{event_id}/nominate")

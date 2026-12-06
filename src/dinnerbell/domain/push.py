@@ -367,7 +367,7 @@ def _day(day: date, zone: ZoneInfo, now: datetime) -> str:
     return "tomorrow" if day == today + timedelta(days=1) else f"on {day:%A}"
 
 
-def message(notification: note.Notification, now: datetime, *, to: int | None = None) -> PushMessage:
+def message(notification: note.Notification, now: datetime, *, coordinating: bool = False) -> PushMessage:
     """What a push of ``notification`` says: the meal, the time, and what to do. A tap opens the
     call's page. Every kind in ``PUSHED_KINDS`` has its own words; any other raises ValueError.
 
@@ -378,8 +378,8 @@ def message(notification: note.Notification, now: datetime, *, to: int | None = 
     anyone's answer, note, suggestion, or vote, a call-off reason, feedback, dietary needs, or
     the name of a member.
 
-    ``to`` is the member it's for. A decision to go out tells its coordinator that they're
-    coordinating, since no other message does (#57)."""
+    ``coordinating`` is whether the member it's for coordinates the call, as it stands when the
+    push goes. A decision to go out tells them so, since no other message does (#57)."""
     if isinstance(notification, note.GuestJoined):
         return PushMessage(
             "A guest joined", f"{notification.guest.name} joined. Keep or remove them.", "/admin/members"
@@ -412,8 +412,7 @@ def message(notification: note.Notification, now: datetime, *, to: int | None = 
     elif isinstance(notification, note.DecisionMade):
         decision = notification.decision
         title, body = f"{meal} is decided", f"{decision.proposal.item.name}, at {at(decision.meal_time)}."
-        coordinator = event.coordinator
-        if decision.proposal.mode is Mode.DINE_IN and coordinator is not None and coordinator.id == to:
+        if coordinating and decision.proposal.mode is Mode.DINE_IN:
             body += " You're coordinating."
     elif isinstance(notification, note.EventCancelled):
         title, body = f"{meal} is called off", f"There's no {lower} call now."

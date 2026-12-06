@@ -3,7 +3,7 @@
     {
       "elements": [
         {
-          "text": "Posts in the Dinnerbell channel. Others join until your spare servings, or seats, are taken. If that meal's call is open already, your offer joins it: going out is a nomination, and anything else is a proposal. An offer to cook or go out for after that meal's call time stands in for that day's call.",
+          "text": "Posts in the Dinnerbell channel. Others join until your spare servings, or seats, are taken. If that meal's call is open already, an offer to eat at home joins it as a proposal, or stands on its own during a tie or once the household is going out. An offer to go out joins as a nomination or a place to vote on, but is refused during a tie or a vote on a meal at home. An offer to cook or go out for after that meal's call time stands in for that day's call.",
           "type": "mrkdwn"
         }
       ],

@@ -129,6 +129,7 @@ from dinnerbell.domain.events import (
     IllegalTransition,
     InvalidResponse,
     JoinLateFirst,
+    Response,
     RoleOffer,
     Status,
     Window,
@@ -1393,8 +1394,9 @@ class Interactions:
             return None
         if action_id in ids.CARD_TOGGLE_GO_OUT:  # I'll go out (#57)
             with _going_out_words():
-                await calls.offer_going_out(db, member, event_id, ids.CARD_TOGGLE_GO_OUT[action_id], run=run, now=now)
-            return None
+                on = ids.CARD_TOGGLE_GO_OUT[action_id]
+                mine = await calls.offer_going_out(db, member, event_id, on, run=run, now=now)
+            return labels.MAYBE_GO_OUT if on and _maybe(mine) else None
         if action_id in ids.CARD_GOING_OUT:  # from when In was two buttons (#57)
             out = ids.CARD_GOING_OUT[action_id]
             with _going_out_words():
@@ -1706,8 +1708,8 @@ class Interactions:
         event_id, run = ids.parse_card(value)
         async with self.sessionmaker() as db:
             with _going_out_words():
-                await calls.offer_going_out(db, member, event_id, True, run=run, now=self.clock())
-        return SWITCHED_OUT
+                mine = await calls.offer_going_out(db, member, event_id, True, run=run, now=self.clock())
+        return labels.MAYBE_GO_OUT if _maybe(mine) else SWITCHED_OUT
 
     async def _choose_going_out(self, member: Member, event_id: int, out: bool, run: int | None) -> str:
         """**Go out** or **Stay in** after a tie, from the coordinator's message, Home, or the ⋯'s
@@ -2634,6 +2636,10 @@ def parse_cancel_args(
         rest.pop(0)
     reason = " ".join(rest).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
     return slot, day, reason or None
+
+
+def _maybe(mine: Response | None) -> bool:
+    return mine is not None and mine.status is Status.MAYBE
 
 
 def home_done(action_id: str, slot: str) -> str:
