@@ -176,6 +176,8 @@ async def test_a_place_added_to_the_vote_can_be_unmarked_too(house: House) -> No
     await close_answers(house, event_id)
     added = await act(house, calls.add_proposal, house["Kim"], event_id, Mode.DINE_IN, free_text="taqueria")
     assert added.item_id == house.items["Taqueria"].id
+    with pytest.raises(EventRuleViolation, match=r"^Taco Place is already a proposal\. Vote for it instead\.$"):
+        await act(house, calls.add_proposal, house["Kim"], event_id, Mode.DINE_IN, item_id=house.items["Taco Place"].id)
     with pytest.raises(EventRuleViolation) as cooked:
         await act(
             house, calls.add_proposal, house["Kim"], event_id, Mode.DINE_IN, item_id=house.items["Sam's Tacos"].id
