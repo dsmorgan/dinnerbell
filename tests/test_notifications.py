@@ -241,6 +241,13 @@ EXAMPLES: list[tuple[n.Notification, str, str | None, str | None, int | None]] =
         SAM.id,  # once per nomination per member (#57)
     ),
     (
+        n.GoingOutNominated(EVENT, SAM, KIM, "Taco Place", 4, back_at=WHEN),
+        f"event:7:run2:going_out_nominated:4:member{SAM.id}:{int(WHEN.timestamp() * 1_000_000)}",
+        None,
+        None,
+        SAM.id,  # and once each time it comes back into play
+    ),
+    (
         n.GoingOutToChoose(EVENT, ALEX, WHEN, 2),
         f"event:7:run2:going_out_to_choose:member{ALEX.id}",
         None,

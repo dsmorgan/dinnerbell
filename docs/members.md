@@ -28,7 +28,7 @@ Keep in mind:
 
 - **I'll go out** combines with your other offers. If you can cook and you'd go out, you count for going out, and your offer to cook still holds if the household eats at home.
 - A nomination counts only while you're in. Answer Out or Maybe, and it's out of play until you answer In again. You can take back your own with **Take back**.
-- If no nomination is left in play, because it was taken back or its nominator answered Out or Maybe, **I'll go out** turns off for everyone. You get a message, and another if someone nominates a place while none is in play.
+- If no nomination is left in play, because it was taken back or its nominator answered Out or Maybe, **I'll go out** turns off for everyone. If you had it on, you get a message. Once a place is in play again, because someone nominates one or a nominator is back in, everyone who's in at home gets a message about it.
 - After a tie settles into a vote, you get at least 15 minutes to vote, never past the meal time.
 - A place that doesn't fit everyone who's in, because of a veto or a dietary need, is refused, as an added pick is.
 - **Let Dinnerbell pick** draws only from restaurants marked **Dine in**. To mark one, tick **Dine in** under **How we get it** on its catalog page, or add `dine_in` to its `modes` in a [catalog file](catalog-format.md). Deciding to go out to a restaurant marks it for you.

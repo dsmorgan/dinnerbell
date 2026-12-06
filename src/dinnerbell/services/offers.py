@@ -423,6 +423,7 @@ async def _attach(db: AsyncSession, actor: Member, call: Event, item: CatalogIte
             reasons=reasons + _still_true(existing),
             proposed_by=actor.id,
         )
+    before = ctx
     ctx = await picks.volunteer(db, ctx, actor, mode, join=not voting, now=now)
     group = await group_preferences(db, call.household_id, ctx.veto_people)
     problem = misfit(ctx, candidate, group)
@@ -447,7 +448,8 @@ async def _attach(db: AsyncSession, actor: Member, call: Event, item: CatalogIte
         await proposals.take_over(
             call.household_id, existing.id, mode=mode, item_id=item.id, reasons=candidate.reasons, proposed_by=actor.id
         )
-    await picks.announce(db, call, now=now)
+    ctx = await picks.announce(db, call, now=now)
+    await cc.publish(db, ctx, *cc.nominated_again(before, ctx, now), now=now)
     payload: dict[str, object] = {"proposal_id": proposal.id, "item_id": item.id, "mode": mode.value}
     if existing is not None:
         payload["took_over"] = existing.mode.value
