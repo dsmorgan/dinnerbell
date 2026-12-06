@@ -1098,7 +1098,9 @@ def check_can_propose(event: Event, actor: Member) -> None:
 
 
 GOING_OUT_PICKS = "The household is going out, so add a place to go out to."
-HOME_PICKS = "The answers decide whether a call goes out. Choose cook, pickup, or delivery."
+HOME_PICKS = "You can't choose going out here. Choose cook, pickup, or delivery."
+"""For a pick on a call that isn't going out, and for a change to a decision or a finished call, even
+one that went out, so it says nothing about what the household is doing."""
 
 
 def check_pick_mode(event: Event, mode: Mode) -> None:

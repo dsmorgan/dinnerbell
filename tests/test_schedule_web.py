@@ -208,6 +208,7 @@ def test_admins_reach_the_schedule_and_their_own_settings(client: TestClient, pr
     assert ">Ranking</a>" in tabs and 'action="/admin/schedule/skip"' not in tabs and 'href="/schedule#skip"' in tabs
     assert re.search(r'<a href="/admin/members" aria-current="page">Admin</a>', tabs)  # the nav says Admin
     assert "After a tie on going out, the coordinator has this long" in tabs  # the same wait (#57)
+    assert "Then the household goes out, unless no place fits everyone." in tabs
 
 
 # Admin > Ranking: reset to the defaults (#177) --------------------------------------------------
