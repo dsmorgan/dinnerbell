@@ -262,6 +262,7 @@ async def test_the_buttons_from_when_in_was_two_still_answer(slack: Slack, house
         assert await going_out_of(house, event_id, "Kim") == (Status.IN, out)
         card = slack.cards("Kim")[-1]
         assert selected(card) == shown and not set(ids.CARD_GOING_OUT) & set(action_ids(card["blocks"]))
+        assert GOING_OUT_SAID[out] not in text_of(card)  # Home's line; the card's buttons show it
     await slack.click("Kim", ids.CARD_GO_OUT, value, home=True, channel=None)
     assert GOING_OUT_SAID[True] in text_of(slack.last_home("Kim"))
 

@@ -390,19 +390,131 @@ def about(place: str, *names: str) -> Counter[tuple[str, str]]:
 @pytest.mark.parametrize("gone", ["taken_back", "out", "own_second"])
 async def test_a_first_place_gone_before_its_message_goes_names_the_one_left(listener: Listener, gone: str) -> None:
     """The later place messaged nobody itself, so the waiting message is about it now. Whoever
-    nominated it doesn't hear about their own."""
+    nominated it doesn't hear about their own, even with I'll go out off again, and Lee, who'd go
+    out already, doesn't hear."""
     house = listener.house
     event_id = await all_in(house, claimed=True)
     first = await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
     second = "Sam" if gone == "own_second" else "Kim"
     await nominate(house, second, event_id, item_id=house.items["Taco Place"].id)
+    await act(house, calls.offer_going_out, house[second], event_id, False)
     await nominate(house, "Lee", event_id, dinnerbell_picks=True)  # later still, so never the one named
     if gone == "out":
         await answer(house, "Sam", event_id, Status.OUT)
     else:
         await act(house, going_out.withdraw, house["Sam"], event_id, first.id)
     await listener.drain()
-    assert listener.heard == about("Taco Place", *(n for n in ("Alex", "Kim", "Lee", "Jo") if n != second))
+    assert listener.heard == about("Taco Place", *(n for n in ("Alex", "Kim", "Jo") if n != second))
+
+
+@pytest.mark.parametrize("gone", [False, True])
+async def test_only_members_still_in_at_home_hear(listener: Listener, gone: bool) -> None:
+    """Kim turned on I'll go out, Lee answered Out, and Jo said maybe before the send, so "You're in
+    at home" isn't true of them, whether the message keeps its place or names the one left."""
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    first = await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
+    await answer(house, "Lee", event_id, Status.OUT)
+    await answer(house, "Jo", event_id, Status.MAYBE)
+    if gone:
+        await act(house, going_out.withdraw, house["Sam"], event_id, first.id)
+    await listener.drain()
+    assert listener.heard == about("Taco Place" if gone else "Noodle Bar", "Alex")
+
+
+@pytest.mark.parametrize("returned", [False, True])
+async def test_back_in_at_home_before_the_send_still_hears_once(listener: Listener, returned: bool) -> None:
+    """Kim turns I'll go out on and off, and Lee answers Out and In, before the send. With
+    ``returned``, Sam's place goes and comes back while Lee is out, so the newer message isn't for
+    Lee, and the older one still goes."""
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
+    await answer(house, "Lee", event_id, Status.OUT)
+    if returned:
+        await answer(house, "Sam", event_id, Status.OUT)
+        await answer(house, "Sam", event_id, Status.IN)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, False)
+    await answer(house, "Lee", event_id, Status.IN)
+    await listener.drain()
+    assert listener.heard == about("Noodle Bar", "Alex", "Kim", "Lee", "Jo")
+
+
+async def test_a_message_keeps_its_place_while_its_live_though_an_earlier_one_is_back(listener: Listener) -> None:
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await answer(house, "Sam", event_id, Status.OUT)
+    await nominate(house, "Kim", event_id, item_id=house.items["Taco Place"].id)
+    await answer(house, "Sam", event_id, Status.IN)  # silent, beside Kim's
+    await listener.drain()
+    assert listener.heard == about("Taco Place", "Alex", "Lee", "Jo")
+
+
+@pytest.mark.parametrize("other", ["call", "kind"])
+async def test_a_newer_row_for_another_call_or_of_another_kind_closes_nothing(listener: Listener, other: str) -> None:
+    house = listener.house
+    event_id = await all_in(house, claimed=True)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    later = house.clock() + timedelta(days=1)  # still waiting when the first ones go
+    async with house.sessionmaker() as db:
+        for row in list(await db.scalars(select(OutboxRow).where(OutboxRow.kind == "going_out_nominated"))):
+            newer = OutboxRow(
+                household_id=row.household_id,
+                event_id=None if other == "call" else row.event_id,
+                kind="going_out_no_place" if other == "kind" else row.kind,
+                payload=row.payload,
+                idempotency_key=f"{row.idempotency_key}:newer",
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+                available_at=later,
+                attempts=0,
+            )
+            db.add(newer)
+            await db.flush()
+            for waiting in list(await db.scalars(select(PushRow).where(PushRow.outbox_id == row.id))):
+                db.add(
+                    PushRow(
+                        household_id=waiting.household_id,
+                        outbox_id=newer.id,
+                        subscription_id=waiting.subscription_id,
+                        member_id=waiting.member_id,
+                        created_at=waiting.created_at,
+                        available_at=later,
+                        attempts=0,
+                    )
+                )
+        await db.commit()
+    await listener.drain()
+    assert listener.heard == about("Noodle Bar", "Alex", "Kim", "Lee", "Jo")
+
+
+@pytest.mark.parametrize("listener", ["push"], indirect=True)
+async def test_a_newer_push_to_one_device_closes_nothing_on_another(listener: Listener) -> None:
+    """The newer push to Kim's tablet closed unsent, so its older one goes, whatever her phone gets."""
+    house = listener.house
+    tablet = await device(house, "Kim", 2)
+    listener.devices[tablet] = "Kim's tablet"
+    event_id = await all_in(house, claimed=True)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await answer(house, "Sam", event_id, Status.OUT)
+    await answer(house, "Sam", event_id, Status.IN)
+    async with house.sessionmaker() as db:
+        newest = await db.scalar(
+            select(PushRow)
+            .join(OutboxRow, OutboxRow.id == PushRow.outbox_id)
+            .where(PushRow.subscription_id == tablet, OutboxRow.kind == "going_out_nominated")
+            .order_by(PushRow.id.desc())
+            .limit(1)
+        )
+        assert newest is not None
+        newest.closed_at = house.clock()
+        await db.commit()
+    await listener.drain()
+    assert listener.heard == about("Noodle Bar", "Alex", "Kim", "Kim's tablet", "Lee", "Jo")
 
 
 @pytest.mark.parametrize("away", [Status.OUT, Status.MAYBE])

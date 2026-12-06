@@ -306,7 +306,7 @@ async def push_all(house: House) -> Any:
 
 
 async def test_a_role_push_closes_once_the_role_moved_on(house: House) -> None:
-    """The push drainer drops a role push by the same rule (``outbox.overtaken_by``)."""
+    """The push drainer drops a role push by the same rule (``outbox.as_it_stands``)."""
     from tests.test_push import queued
 
     await lee_on_the_web_app(house)

@@ -839,20 +839,26 @@ async def stay_home_unless_nominated(
     return ctx
 
 
+def hears_nominations(ctx: CallContext, member_id: int) -> bool:
+    """Whether a nomination's message is for ``member_id`` (#57): a household member who's in, on
+    time, without **I'll go out**. Guests' answers don't count toward going out. Checked when it's
+    queued, and again just before it's sent (``outbox.as_it_stands``)."""
+    member, mine = ctx.members.get(member_id), ctx.response_of(member_id)
+    if member is None or not member.is_member or mine is None:
+        return False
+    return mine.is_in and not mine.going_out and not mine.late
+
+
 def nominated(ctx: CallContext, nomination: Nomination, *, back_at: datetime | None = None) -> list[note.Notification]:
-    """One message to each household member who's in on time without **I'll go out**, other than
-    the nominator, about ``nomination``, when no other was live before it (#57). Guests' answers
-    don't count toward going out."""
+    """One message to each member who ``hears_nominations``, other than the nominator, about
+    ``nomination``, when no other was live before it (#57)."""
     info = event_info(ctx)
     by, place = ctx.person(nomination.member_id), nomination_place(ctx, nomination)
-    told: list[note.Notification] = []
-    for response in ctx.responses:
-        member = ctx.members.get(response.member_id)
-        if member is None or not member.is_member or response.member_id == nomination.member_id:
-            continue
-        if response.is_in and not response.going_out and not response.late:
-            told.append(note.GoingOutNominated(info, ctx.person(member.id), by, place, nomination.id, back_at))
-    return told
+    return [
+        note.GoingOutNominated(info, ctx.person(r.member_id), by, place, nomination.id, back_at)
+        for r in ctx.responses
+        if r.member_id != nomination.member_id and hears_nominations(ctx, r.member_id)
+    ]
 
 
 def nominated_again(before: CallContext, ctx: CallContext, now: datetime) -> list[note.Notification]:
