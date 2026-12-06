@@ -34,11 +34,14 @@ NOMINATE = "Nominate a place to go out"
 NAMED_PLACE_HINT = "A restaurant that's in the catalog needs no cuisine."
 NAMED_OUT_HINT = "To go out to a restaurant that's in the catalog, its name is enough."
 DINE_IN_HINT = (
-    "Dine in makes this place eligible for going out: it's listed first when you nominate a place, and Dinnerbell can "
-    "pick it."
+    "Tick Go out if you'd eat there: it's listed first when you nominate a place to go out, and Dinnerbell can pick it."
 )
 """On a restaurant's catalog page."""
 DINNERBELL_PICKS = DINNERBELL_PICKS_LABEL
+USUAL_WAYS_HINT = (
+    "Proposals lean toward these ways to eat at home. To go out, anyone who's in can nominate a place on any call."
+)
+"""Under **Usual ways to get it** on the Schedule page: going out is never one of them (#57)."""
 GOING_OUT_HINT = "Rather go out? Nominate a place, or let Dinnerbell pick one."
 GOING_OUT_COUNT = (
     "When answers close, members who are in count: with I'll go out on, for going out; without it, for home. The "
@@ -89,7 +92,7 @@ WAY_LABELS = {Mode.PICKUP: "Make it pickup", Mode.DELIVERY: "Make it delivery"}
 # ("[Nobody]"); a menu that needs a pick asks for one ("[Choose someone]"). Square brackets mean
 # nothing to Slack's mrkdwn, unlike angle brackets. tests/test_none_choices.py checks every menu.
 
-DINE_IN_PLACES = "Dine in"
+DINE_IN_PLACES = "Marked Go out"
 OTHER_PLACES = "Other restaurants"
 HOME_MEALS = "Home meals"
 """The groups of a catalog menu that can name a place to go out to (#57)."""

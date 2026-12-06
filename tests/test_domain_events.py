@@ -655,6 +655,18 @@ def test_settings_round_trip_and_bad_values_fall_back() -> None:
     assert (lunch.enabled, lunch.call_time, lunch.modes, lunch.meal_time) == (True, time(11, 5), {Mode.COOK}, time(12))
 
 
+@pytest.mark.parametrize(
+    ("stored", "read"),
+    [
+        (["cook", "dine_in"], {Mode.COOK}),
+        (["dine_in"], sched.DEFAULT_SLOTS[Slot.DINNER].modes),
+    ],
+)
+def test_going_out_in_stored_usual_ways_is_ignored(stored: list[str], read: set[Mode]) -> None:
+    """Going out is never a usual way (#57), so a stored one is dropped, and the rest stay."""
+    assert sched.slot_schedule({"slots": {"dinner": {"modes": stored}}}, Slot.DINNER).modes == read
+
+
 def test_check_schedule_and_weights() -> None:
     dinner = sched.DEFAULT_SLOTS[Slot.DINNER]
     assert sched.check_schedule(dinner) is dinner
@@ -662,7 +674,9 @@ def test_check_schedule_and_weights() -> None:
         ({"response_minutes": 4}, "response window"),
         ({"vote_minutes": 361}, "vote window"),
         ({"reminder_minutes": 90}, "reminder"),
-        ({"modes": frozenset()}, "default way"),
+        ({"modes": frozenset()}, "usual way"),
+        ({"modes": frozenset({Mode.DINE_IN})}, "ways to eat at home"),
+        ({"modes": frozenset({Mode.PICKUP, Mode.DINE_IN})}, "ways to eat at home"),
     ]:
         with pytest.raises(sched.InvalidSchedule, match=message):
             sched.check_schedule(replace(dinner, **changes))  # type: ignore[arg-type]

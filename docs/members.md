@@ -12,7 +12,7 @@ Whoever invited a guest without Slack to a call can change the guest's dietary n
 
 Any call can end with the household going out to eat ([spec](spec.md) FR-65, [ADR 0013](adr/0013-going-out.md)).
 
-1. While answers are open, answer **In**, then open **Nominate a place to go out** on the call. Choose a restaurant from the catalog, type a place's name, or select **Let Dinnerbell pick**. The list shows restaurants marked **Dine in** first, then the rest. A new place needs its cuisine; one the catalog has doesn't.
+1. While answers are open, answer **In**, then open **Nominate a place to go out** on the call. Choose a restaurant from the catalog, type a place's name, or select **Let Dinnerbell pick**. The list shows restaurants marked **Go out** first, then the rest. A new place needs its cuisine; one the catalog has doesn't.
 2. Once anyone nominates, **I'll go out** appears beside **I can cook**, **I can pick up**, and **I'll order**. Turn it on if you'd go out. Nominating turns it on for you. If you're in without it, you get a message about the first place nominated. Later places show on the call.
 3. When answers close, members who are in count: with **I'll go out** on, for going out; without it, for home. Guests and anyone who joins late count toward the head count only.
    - More at home: the call goes on as usual.
@@ -31,7 +31,8 @@ Keep in mind:
 - If no nomination is left in play, because it was taken back or its nominator answered Out or Maybe, **I'll go out** turns off for everyone. If you had it on, you get a message. Once a place is in play again, because someone nominates one or a nominator is back in, everyone who's in at home gets a message about it.
 - After a tie settles into a vote, you get at least 15 minutes to vote, never past the meal time.
 - A place that doesn't fit everyone who's in, because of a veto or a dietary need, is refused, as an added pick is.
-- **Let Dinnerbell pick** draws only from restaurants marked **Dine in**. To mark one, tick **Dine in** under **How we get it** on its catalog page, or add `dine_in` to its `modes` in a [catalog file](catalog-format.md). Deciding to go out to a restaurant marks it for you.
+- **Let Dinnerbell pick** draws only from restaurants marked **Go out**. To mark one, tick **Go out** under **How we get it** on its catalog page, or add `dine_in` to its `modes` in a [catalog file](catalog-format.md). Deciding to go out to a restaurant marks it for you. To see the marked ones, set **Way** to **Go out** on the Catalog page.
+- The Schedule page has no setting for going out. **Usual ways to get it** are ways to eat at home, and only make proposals that use them likelier. To go out, nominate a place on any call.
 - A re-run keeps the nominations and counts again when answers close.
 - In Slack, tap **Answer** on the call to get your card. It has **I'll go out**, **Nominate a place to go out**, and **Take back**, and so does your call on Dinnerbell's Home tab. The message about a nomination has an **I'll go out** button.
 - After a tie, the coordinator's message has **Go out** and **Stay in**. An admin finds them on the Home tab, or in the call message's **⋯** menu.

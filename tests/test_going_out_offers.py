@@ -162,7 +162,7 @@ async def test_during_a_going_out_vote_it_joins_as_a_place(house: House) -> None
     await act(house, calls.offer_going_out, house["Kim"], event_id, True)
     await close_answers(house, event_id)
     assert (await house.event(event_id)).going_out is GoingOut.OUT
-    posted = await post(house, "Kim", eat_out(house, "Siam Garden"))  # not marked Dine in
+    posted = await post(house, "Kim", eat_out(house, "Siam Garden"))  # not marked Go out
     assert (posted.path, posted.event_id) == (OfferPath.ATTACH, event_id)
     ctx = await house.context(event_id)
     pick = next(p for p in ctx.proposals if p.item_id == house.items["Siam Garden"].id)

@@ -164,6 +164,18 @@ def test_update_preview_shows_field_changes(client: TestClient, provider: FakePr
     assert "<dt>active</dt><dd><del>yes</del> → <ins>no</ins></dd>" in text
 
 
+def test_the_preview_calls_dine_in_go_out(client: TestClient, provider: FakeProvider, migrated: Settings) -> None:
+    """The file says ``dine_in``; the preview says **Go out**, as the catalog does (#57)."""
+    sign_in(client, provider)
+    out = SMALL.replace("[pickup, delivery]", "[pickup, dine_in]")
+    assert '<span class="muted small">Pickup, Go out</span>' in page(preview(client, out))
+    apply(client, SMALL, token_in(preview(client, SMALL)))
+    changed = page(preview(client, out))
+    assert "<dt>modes</dt><dd><del>pickup, delivery</del> → <ins>pickup, go out</ins></dd>" in changed
+    apply(client, out, token_in(preview(client, out)))
+    assert "modes: [pickup, dine_in]" in client.get("/catalog/export.yaml").text
+
+
 def test_apply_refuses_content_that_differs_from_the_preview(
     client: TestClient, provider: FakeProvider, migrated: Settings
 ) -> None:

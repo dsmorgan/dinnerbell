@@ -43,11 +43,12 @@ class Mode(StrEnum):
     PICKUP = "pickup"
     DELIVERY = "delivery"
     DINE_IN = "dine_in"
-    """Eating at the restaurant (#57, ADR 0013): only a call the household goes out on decides it."""
+    """Eating at the restaurant (#57, ADR 0013), which people see as **Go out**: only a call the
+    household goes out on, or an offer to go out, decides it."""
 
     @property
     def label(self) -> str:
-        return {"cook": "Cook", "pickup": "Pickup", "delivery": "Delivery", "dine_in": "Dine in"}[self.value]
+        return {"cook": "Cook", "pickup": "Pickup", "delivery": "Delivery", "dine_in": "Go out"}[self.value]
 
     @property
     def verb(self) -> str:
@@ -183,9 +184,9 @@ def normalize_servings(value: int | None) -> int | None:
 def check_modes(kind: ItemKind, modes: Iterable[Mode]) -> frozenset[Mode]:
     chosen = frozenset(modes)
     if not chosen:
-        raise InvalidCatalogInput("Pick at least one way to get it: pickup, delivery, or dine-in.")
+        raise InvalidCatalogInput("Pick at least one way to get it: pickup, delivery, or go out.")
     if not chosen <= ALLOWED_MODES[kind]:
-        allowed = ", ".join(m.value for m in ITEM_MODE_ORDER if m in ALLOWED_MODES[kind])
+        allowed = ", ".join(m.label.lower() for m in ITEM_MODE_ORDER if m in ALLOWED_MODES[kind])
         raise InvalidCatalogInput(f"A {kind.label.lower()} supports only: {allowed}.")
     return chosen
 

@@ -2,7 +2,7 @@
   "blocks": [
     {
       "text": {
-        "text": "*Dinner decision · Thursday, Oct 22*\n*The household is going out for dinner: Taco Place* · Dine in · Mexican\nLocked in by <@U01ALEX>.",
+        "text": "*Dinner decision · Thursday, Oct 22*\n*The household is going out for dinner: Taco Place* · Mexican\nLocked in by <@U01ALEX>.",
         "type": "mrkdwn"
       },
       "type": "section"

@@ -139,7 +139,7 @@ class OfferForm:
 
     @property
     def places(self) -> PlacesToEat:
-        """The restaurants, marked **Dine in** first: an offer to go out can name any (#57)."""
+        """The restaurants, marked **Go out** first: an offer to go out can name any (#57)."""
         return places_to_eat(self.items)
 
     @property

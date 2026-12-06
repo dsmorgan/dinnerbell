@@ -108,7 +108,7 @@ restaurants:
   - name: Siam Garden
     cuisine: [Thai]
     tags: [spicy]
-    modes: [pickup, delivery]
+    modes: [pickup, delivery, dine_in]
     meals: [lunch, dinner]
     url: https://example.com/menu
 home_meals:
@@ -116,6 +116,6 @@ home_meals:
     cuisine: [Mexican]
     servings: 6
     cooks: [you@example.com]</pre>
-  <p class="small muted"><code>meals</code> can list breakfast, lunch, and dinner. Leave it out for lunch and dinner.</p>
+  <p class="small muted"><code>modes</code> can list pickup, delivery, and dine_in, which is <strong>Go out</strong> in the catalog. Leave it out for pickup. <code>meals</code> can list breakfast, lunch, and dinner. Leave it out for lunch and dinner.</p>
 </details>
 {% endblock %}

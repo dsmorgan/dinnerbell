@@ -136,7 +136,7 @@ def check_nomination_room(nominations: Iterable[Nomination], actor: Member) -> N
 
 
 def check_eat_out(item: CatalogItem) -> None:
-    """You can go out to any active restaurant, marked **Dine in** or not: deciding on one marks
+    """You can go out to any active restaurant, marked **Go out** or not: deciding on one marks
     it. Only **Let Dinnerbell pick** needs the mark."""
     if not item.active:
         raise EventRuleViolation("That isn't in the catalog anymore.", code="not_in_catalog")
@@ -147,7 +147,7 @@ def check_eat_out(item: CatalogItem) -> None:
 @dataclass(frozen=True, slots=True)
 class PlacesToEat:
     """The catalog's active restaurants, as every form that names a place to go out to lists them:
-    those marked **Dine in**, then the rest, each in the order given."""
+    those marked **Go out**, then the rest, each in the order given."""
 
     dine_in: tuple[CatalogItem, ...] = ()
     others: tuple[CatalogItem, ...] = ()

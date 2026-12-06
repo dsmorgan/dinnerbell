@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from dinnerbell.config import Settings
 from dinnerbell.db.models import AuditRow, HouseholdRow, OutboxRow
+from dinnerbell.domain import labels
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.schedule import DEFAULT_SLOTS, slot_fingerprint
 from tests.conftest import csrf_from, invite, page, sign_in
@@ -108,8 +109,9 @@ def test_saving_without_a_change_posts_nothing(kim: TestClient, migrated: Settin
         ({"dinner_vote_minutes": "1"}, "vote window"),
         ({"dinner_reminder_minutes": ""}, "Enter the reminder time"),
         ({"dinner_response_minutes": "ninety"}, "whole number"),
-        ({"dinner_modes": []}, "default way"),
+        ({"dinner_modes": []}, "Pick at least one usual way"),
         ({"dinner_modes": ["teleport"]}, "cook, pickup, or delivery"),
+        ({"dinner_modes": ["pickup", "dine_in"]}, "The usual ways are ways to eat at home."),
         ({"dinner_meal_time": "17:00"}, "Voting would close at 5:15 PM, but the usual meal time is 5:00 PM."),
         ({"dinner_call_time": "22:30"}, "past midnight"),
     ],
@@ -123,6 +125,17 @@ def test_bad_values_are_refused_and_kept(
         if isinstance(value, str) and value:
             assert f'value="{value}"' in response.text, name
     assert schedule_rows(migrated) == ([], [])
+
+
+def test_the_usual_ways_are_for_home_and_say_how_to_go_out(kim: TestClient) -> None:
+    """Going out is never a usual way (#57): each meal's form offers the three ways home, and says
+    where going out comes from."""
+    html = page(kim.get("/schedule"))
+    for slot in Slot:
+        offered = re.findall(rf'name="{slot.value}_modes" value="(\w+)"', html)
+        assert offered == ["cook", "pickup", "delivery"]
+        assert f'id="{slot.value}-modes-help">{labels.USUAL_WAYS_HINT}<' in html
+        assert f'aria-describedby="{slot.value}-modes-help"' in html
 
 
 def test_a_reminder_past_the_limit_is_refused(kim: TestClient, migrated: Settings) -> None:
@@ -194,6 +207,7 @@ def test_admins_reach_the_schedule_and_their_own_settings(client: TestClient, pr
     tabs = client.get("/admin/schedule").text
     assert ">Ranking</a>" in tabs and 'action="/admin/schedule/skip"' not in tabs and 'href="/schedule#skip"' in tabs
     assert re.search(r'<a href="/admin/members" aria-current="page">Admin</a>', tabs)  # the nav says Admin
+    assert "After a tie on going out, the coordinator has this long" in tabs  # the same wait (#57)
 
 
 # Admin > Ranking: reset to the defaults (#177) --------------------------------------------------

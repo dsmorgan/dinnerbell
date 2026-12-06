@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Going out to eat (#57) on the web: the catalog's dine-in way, nominating and taking it back
+"""Going out to eat (#57) on the web: the catalog's **Go out** way, nominating and taking it back
 on the answer card, I'll go out, offers to go out, and the tie's choice, through the browser's
 door."""
 
@@ -56,12 +56,33 @@ def groups(html: str) -> dict[str, list[str]]:
     return {label: re.findall(r"<option[^>]*>([^<(]+?)(?: \(|<)", options) for label, options in found}
 
 
-def test_the_catalog_form_marks_a_place_dine_in(admin: TestClient, migrated: Settings) -> None:
+def test_the_catalog_form_marks_a_place_go_out(admin: TestClient, migrated: Settings) -> None:
     (taco,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Taco Place"]
     assert sorted(taco.modes) == ["dine_in", "pickup"]
     form = page(admin.get(f"/catalog/items/{taco.id}"))
-    assert re.search(r'value="dine_in" checked> Dine in', form)
+    assert re.search(r'value="dine_in" checked> Go out', form)
     assert labels.DINE_IN_HINT in page_text(form)
+
+
+def test_a_new_restaurant_starts_with_pickup_only(admin: TestClient) -> None:
+    form = page(admin.get("/catalog/new?kind=restaurant"))
+    ways = re.findall(r'name="modes" value="(\w+)"( checked)?> ([^<]+)</label>', form)
+    assert ways == [("pickup", " checked", "Pickup"), ("delivery", "", "Delivery"), ("dine_in", "", "Go out")]
+
+
+def test_a_home_meal_never_gets_go_out(admin: TestClient, migrated: Settings) -> None:
+    form = page_text(admin.get("/catalog/new?kind=home").text)
+    assert 'name="modes"' not in form and labels.DINE_IN_HINT not in form
+    assert add_item(admin, "Chicken tacos", kind="home", modes=["dine_in"]).status_code == 303  # crafted
+    (tacos,) = [i for i in rows(migrated, CatalogItemRow) if i.name == "Chicken tacos"]
+    assert tacos.modes == ["cook"]
+
+
+def test_the_way_filter_finds_the_places_to_go_out_to(admin: TestClient) -> None:
+    html = page(admin.get("/catalog?mode=dine_in"))
+    assert '<option value="dine_in" selected>Go out</option>' in html
+    assert re.findall(r'class="item-name">([^<]+)<', html) == ["Taco Place"]
+    assert '<span class="chip mode">Go out</span>' in html
 
 
 def test_nominate_and_take_it_back(admin: TestClient, migrated: Settings) -> None:
