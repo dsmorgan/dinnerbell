@@ -1374,7 +1374,8 @@ def your_answer(
     marked on the same buttons the call has (spec section 10). ``event`` is the call as it is now
     and ``mine`` their response to it. A tap in the channel posts a card; a tap on the card
     replaces it, so ``run`` is the run the tapped card named, or None after a channel tap.
-    ``notice`` is why a tap changed nothing, such as someone else coordinating already.
+    ``notice`` is why a tap changed nothing, such as someone else coordinating already, or that
+    a maybe's **I'll go out** doesn't count yet (#57).
     ``not_for_you`` names the picks that miss a late joiner's own stances or needs (#76): only
     they see it (FR-29). ``away_line`` and ``away_end`` are the member's away window's status
     line and the button that ends it, while they have one (FR-63). ``going_out`` is what the card

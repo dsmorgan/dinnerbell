@@ -360,6 +360,24 @@ class PushRepository:
             target,
         )
 
+    async def newer_exists(self, queued: QueuedPush) -> bool:
+        """Whether a later push of ``queued``'s kind, about its call, to its member's device was
+        sent or still can be, as ``OutboxRepository.newer_to_member`` asks of the outbox."""
+        newer = await self._session.scalar(
+            select(PushRow.id)
+            .join(OutboxRow, OutboxRow.id == PushRow.outbox_id)
+            .where(
+                PushRow.subscription_id == queued.target.subscription_id,
+                PushRow.member_id == queued.member_id,
+                PushRow.id > queued.id,
+                PushRow.closed_at.is_(None),
+                OutboxRow.event_id == queued.event_id,
+                OutboxRow.kind == queued.kind,
+            )
+            .limit(1)
+        )
+        return newer is not None
+
     async def sent(self, push_id: int, token: str, now: datetime) -> bool:
         return await self._finish(push_id, token, sent_at=now, last_error=None)
 

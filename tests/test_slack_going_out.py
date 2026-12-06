@@ -410,6 +410,24 @@ async def test_a_maybe_who_taps_ill_go_out_hears_it_counts_once_theyre_in(slack:
     assert labels.MAYBE_GO_OUT in home and WOULD_GO_OUT[True] not in home
 
 
+async def test_the_card_and_the_reminder_tell_a_maybe_too(slack: Slack, house: House) -> None:
+    """The card has the line, as it has why a tap changed nothing; the reminder's goes beside it."""
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    await act(house, calls.respond, house["Kim"], event_id, Status.MAYBE)
+    await slack.tap_card("Kim", ids.CARD_OFFER_GO_OUT, await card_for(slack, "Kim", event_id))
+    card = slack.cards("Kim")[-1]
+    assert selected(card) == ["✓ Maybe", "✓ I'll go out"] and labels.MAYBE_GO_OUT in text_of(card)
+    await slack.tap_card("Kim", ids.CARD_WITHDRAW_GO_OUT, card)
+    card = slack.cards("Kim")[-1]
+    assert selected(card) == ["✓ Maybe"] and labels.MAYBE_GO_OUT not in text_of(card)
+    slack.fake.clear()
+    value = ids.card_value(event_id, 1)
+    await slack.click("Kim", ids.CARD_OFFER_GO_OUT, value, channel=dm("Kim"), message_ts="1.000100")
+    (update,) = slack.fake.of("chat.update")
+    assert "✓ I'll go out" in selected(update.args) and slack.ephemerals("Kim") == [labels.MAYBE_GO_OUT]
+
+
 # A tie ------------------------------------------------------------------------------------------
 
 

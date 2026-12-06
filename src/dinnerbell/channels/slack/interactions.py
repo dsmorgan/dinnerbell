@@ -1363,7 +1363,9 @@ class Interactions:
             try:
                 if action_id == ids.CARD_DETAILS:
                     return await self._card_details(db, member, source, event_id, run, trigger)
-                await self._card_change(db, member, action_id, event_id, run)
+                said = await self._card_change(db, member, action_id, event_id, run)
+                if said == labels.MAYBE_GO_OUT:  # the rest of what Home says, the card shows
+                    notice = said
             except SHOWN_ERRORS as exc:
                 notice, refusal = going_out_refusal(exc), exc
             except IllegalTransition as exc:
