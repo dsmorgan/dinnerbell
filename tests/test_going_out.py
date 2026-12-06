@@ -21,6 +21,7 @@ from dinnerbell.domain.catalog import ItemKind, Mode
 from dinnerbell.domain.events import (
     CHOOSING_GOING_OUT,
     WORK_ROLES,
+    AssignmentRole,
     EventRuleViolation,
     EventState,
     GoingOut,
@@ -186,7 +187,7 @@ async def test_a_place_added_to_the_vote_can_be_unmarked_too(house: House) -> No
 async def test_only_a_place_someone_named_may_lack_dine_in(
     house: House, source: ProposalSource, refused: str | None
 ) -> None:
-    """Dinnerbell's own draw needs **Dine in**, such as when a place loses it during the vote."""
+    """Dinnerbell's own draw needs **Go out**, such as when a place loses it during the vote."""
     event_id = await open_dinner(house)
     ctx = await house.context(event_id)
     garden = house.items["Siam Garden"]
@@ -196,6 +197,8 @@ async def test_only_a_place_someone_named_may_lack_dine_in(
         group = await group_preferences(db, house.household.id, ctx.veto_people)
     problem = misfit(ctx, pick, group, settled=True)
     assert (problem.code if problem is not None else None) == refused
+    if problem is not None:
+        assert str(problem) == "Siam Garden isn't marked Go out in the catalog."
 
 
 async def test_a_place_is_nominated_once(house: House) -> None:
@@ -250,6 +253,8 @@ async def test_more_going_out_with_one_place_decides_at_once(house: House) -> No
     with pytest.raises(EventRuleViolation) as no_roles:
         await act(house, coordinator.choose_roles, coordinating, event_id)
     assert no_roles.value.code == "going_out"
+    with pytest.raises(EventRuleViolation, match=r"^Nobody cooks when the household goes out\.$"):
+        await act(house, calls.change_assignment, coordinating, event_id, AssignmentRole.COOK, house["Sam"].id)
     # Mark done logs it as eaten out.
     await act(house, calls.mark_done, house["Alex"], event_id)
     assert [m.item_id for m in await house.meals()] == [house.items["Taco Place"].id]

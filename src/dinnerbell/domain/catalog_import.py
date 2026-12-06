@@ -389,7 +389,7 @@ class _Planner:
         shown: dict[str, Callable[[ItemState], str]] = {
             "cuisine": lambda s: tags(s, True),
             "tags": lambda s: tags(s, False),
-            "modes": lambda s: _list(m.value for m in sorted_modes(s.modes)),
+            "modes": lambda s: _list(m.label.lower() for m in sorted_modes(s.modes)),
             "meals": lambda s: meal_words(s.meals),
             "url": lambda s: s.url or "none",
             "order_url": lambda s: s.order_url or "none",

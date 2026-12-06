@@ -131,7 +131,7 @@ def test_servings_range(servings: int) -> None:
 def test_modes_rules() -> None:
     with pytest.raises(InvalidCatalogInput, match="at least one"):
         check_modes(ItemKind.RESTAURANT, [])
-    with pytest.raises(InvalidCatalogInput, match="supports only: pickup, delivery"):
+    with pytest.raises(InvalidCatalogInput, match="supports only: pickup, delivery, go out"):
         check_modes(ItemKind.RESTAURANT, [Mode.COOK])
 
 

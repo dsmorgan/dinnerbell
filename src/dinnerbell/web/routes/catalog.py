@@ -221,7 +221,7 @@ class ItemForm:
     def to_input(self, kind: ItemKind) -> ItemInput:
         modes = {choice(Mode, m) for m in self.modes}
         if None in modes:
-            raise BadFormValue("Pick pickup, delivery, or both.")
+            raise BadFormValue("Pick pickup, delivery, go out, or a mix.")
         meals = {choice(Meal, m) for m in self.meals}
         if None in meals:
             raise BadFormValue("Pick breakfast, lunch, dinner, or a mix.")

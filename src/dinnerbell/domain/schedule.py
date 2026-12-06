@@ -153,10 +153,11 @@ def _minutes(value: object, low: int, high: int) -> int | None:
 
 
 def _modes(value: object) -> frozenset[Mode] | None:
+    """The stored usual ways. Going out is never one (``check_schedule``), so it's dropped."""
     if not isinstance(value, list) or not value:
         return None
     try:
-        return frozenset(Mode(v) for v in value)
+        return frozenset(mode for v in value if (mode := Mode(v)).home)
     except (ValueError, TypeError):
         return None
 
@@ -256,7 +257,9 @@ def check_schedule(schedule: SlotSchedule) -> SlotSchedule:
         # Stored settings past this read back as the default (``_minutes``), so refuse them here.
         raise InvalidSchedule(f"Send the reminder at most {MAX_REMINDER_MINUTES} minutes before answers close.")
     if not schedule.modes:
-        raise InvalidSchedule("Pick at least one default way to get the meal.")
+        raise InvalidSchedule("Pick at least one usual way to get the meal.")
+    if not all(mode.home for mode in schedule.modes):  # people nominate places to go out to on a call (#57)
+        raise InvalidSchedule("The usual ways are ways to eat at home. Pick cook, pickup, or delivery.")
     start = schedule.call_time.hour * 60 + schedule.call_time.minute
     if start + schedule.response_minutes + schedule.vote_minutes > MINUTES_PER_DAY:
         raise InvalidSchedule("The call's windows run past midnight. Move the call earlier or shorten them.")

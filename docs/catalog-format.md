@@ -80,7 +80,7 @@ A complete starter file is in [seed/example.yaml](../seed/example.yaml).
 | `name` | Yes | Display name. Unique among restaurants, ignoring case. |
 | `cuisine` | Yes | One or more cuisine tags. Variety tracking uses these. |
 | `tags` | No | Any other tags: protein, dietary, or other. |
-| `modes` | No | `pickup`, `delivery`, `dine_in`, or any of them. `dine_in` makes a place eligible for going out: it's listed first when members nominate a place, and **Let Dinnerbell pick** can draw it (see [members.md](members.md#go-out-to-eat)). Default: `[pickup]`. |
+| `modes` | No | `pickup`, `delivery`, `dine_in`, or any of them. `dine_in` is **Go out** on the Catalog page and in the import preview. It marks a place you'd go out to: it's listed first when members nominate a place, and **Let Dinnerbell pick** can draw it (see [members.md](members.md#go-out-to-eat)). Default: `[pickup]`. |
 | `meals` | No | Which meals it's for: `breakfast`, `lunch`, `dinner`, or any mix. Default: `[lunch, dinner]`. See [Meals](#meals). |
 | `url` | No | Menu or website link. |
 | `order_url` | No | Link to order online, such as a delivery app page. |

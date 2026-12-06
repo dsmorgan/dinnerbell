@@ -553,9 +553,12 @@ def _item_name(item: note.ItemInfo) -> str:
     return link(item.url, item.name) if item.url else escape(item.name)
 
 
+def _cuisines(item: note.ItemInfo) -> str:
+    return f" · {escape(', '.join(item.cuisines))}" if item.cuisines else ""
+
+
 def _kind(proposal: note.ProposalInfo) -> str:
-    cuisines = f" · {escape(', '.join(proposal.item.cuisines))}" if proposal.item.cuisines else ""
-    return f"{proposal.mode.label}{cuisines}"
+    return f"{proposal.mode.label}{_cuisines(proposal.item)}"
 
 
 def _proposal_text(proposal: note.ProposalInfo, number: int, ctx: RenderContext) -> str:
@@ -756,7 +759,7 @@ def decision_message(
         reason = event.end_note.translate(MARKERS) if event.end_note else event.end_note
         top = f"~{item}~ {escape(_call_status(replace(event, end_note=reason)))}"
     elif out:
-        top = f"*The household is going out for {_slot(event)}: {item}* · {_kind(proposal)}"
+        top = f"*The household is going out for {_slot(event)}: {item}*{_cuisines(proposal.item)}"
     else:
         top = f"*{_slot(event).capitalize()} is decided: {item}* · {_kind(proposal)}"
     top = f"*{_post_title(event, 'decision')}*\n{top}"
@@ -1877,7 +1880,7 @@ def started_call_cancelled_message(notification: note.StartedCallCancelled, ctx:
 
 # The schedule (FR-44) ----------------------------------------------------------------------------
 
-MODE_WORDS = {Mode.COOK: "cook", Mode.PICKUP: "pickup", Mode.DELIVERY: "delivery", Mode.DINE_IN: "dine-in"}
+MODE_WORDS = {Mode.COOK: "cook", Mode.PICKUP: "pickup", Mode.DELIVERY: "delivery", Mode.DINE_IN: "go out"}
 SCHEDULE_LINK = "Schedule on the web"
 STATS_LINK = "Stats on the web"
 """One name per page a message links to (#149), as every event link is **View on web**."""

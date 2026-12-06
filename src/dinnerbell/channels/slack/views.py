@@ -180,7 +180,7 @@ def _item_groups(
 def _place_groups(
     places: PlacesToEat, picked: Collection[int] = (), hint: Callable[[CatalogItem], str | None] = _no_hint
 ) -> list[Block]:
-    """The restaurants to go out to as option groups (#57): those marked **Dine in**, then the rest,
+    """The restaurants to go out to as option groups (#57): those marked **Go out**, then the rest,
     at most 100 each. A place past that can still be typed."""
     named = ((labels.DINE_IN_PLACES, places.dine_in), (labels.OTHER_PLACES, places.others))
     return [
@@ -478,7 +478,7 @@ def going_out_card(v: EventView) -> GoingOutCard:
 
 
 def nominate_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
-    """**Nominate a place** (#57): any restaurant in the catalog, those marked **Dine in**
+    """**Nominate a place** (#57): any restaurant in the catalog, those marked **Go out**
     first; a place by name, with its cuisine if it's new; or **Let Dinnerbell pick**.
     ``origin.run`` is the run of the call, which nominating checks."""
     blocks: list[Block] = [_intro(v), context(NOMINATE_NOTE)]
@@ -497,7 +497,7 @@ def nominate_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
         cuisines = {"type": "static_select", "options": _tag_options(v.cuisine_tags), **CHOOSE_CUISINE}
         blocks.append(_input("cuisine", "Cuisine", cuisines, hint=labels.NAMED_PLACE_HINT))
     picks: Block = {"type": "checkboxes", "options": [option(labels.DINNERBELL_PICKS, PICKS_FOR_YOU)]}
-    hint = "Dinnerbell draws from the places marked Dine in that suit everyone."
+    hint = "Dinnerbell draws from the places marked Go out that suit everyone."
     blocks.append(_input("dinnerbell_picks", "Or", picks, hint=hint))
     return _modal("Nominate a place", ids.NOMINATE_VIEW, origin, blocks, "Nominate")
 

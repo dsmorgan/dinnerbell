@@ -311,7 +311,7 @@ async def test_nominate_opens_the_modal_and_saves_a_place(slack: Slack, house: H
         "errors": {"cuisine": GOING_OUT_REFUSALS["no_cuisine"]},
     }
     assert len(slack.ephemerals("Sam")) == told
-    # A restaurant the catalog has needs none, marked Dine in or not: it's that place.
+    # A restaurant the catalog has needs none, marked Go out or not: it's that place.
     for typed in ("taco  place", "SIAM garden"):
         by_name = state(free_text={"value": typed}, cuisine={"selected_option": None})
         assert not (await slack.submit("Sam", ids.NOMINATE_VIEW, by_name, event_id, origin=origin)).body

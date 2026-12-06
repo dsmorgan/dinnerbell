@@ -17,7 +17,7 @@
     {
       "block_id": "proposal-24",
       "text": {
-        "text": "*1. Taco Place* · Dine in · Mexican\n_Nominated by Sam._\n1 vote: <@U01ALEX>",
+        "text": "*1. Taco Place* · Go out · Mexican\n_Nominated by Sam._\n1 vote: <@U01ALEX>",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -65,7 +65,7 @@
     {
       "block_id": "proposal-25",
       "text": {
-        "text": "*2. <https://siam.example/menu|Siam Garden>* · Dine in · Thai\n_Picked for Kim._\nNo votes yet",
+        "text": "*2. <https://siam.example/menu|Siam Garden>* · Go out · Thai\n_Picked for Kim._\nNo votes yet",
         "type": "mrkdwn"
       },
       "type": "section"

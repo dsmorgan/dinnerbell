@@ -264,7 +264,7 @@ class EventView:
     nominations: tuple[NominationView, ...] = ()
     """The places nominated to go out to that count now: their nominators are in (#57)."""
     places: going_out_rules.PlacesToEat = going_out_rules.NO_PLACES
-    """The catalog's restaurants, marked **Dine in** first, for **Nominate a place** and, while the
+    """The catalog's restaurants, marked **Go out** first, for **Nominate a place** and, while the
     household goes out, **Add a place** (#57)."""
     going_out_count: going_out_rules.GoingOutCount | None = None
     """While answers are open on a call with a nomination, members in on time each way so far

@@ -954,7 +954,8 @@ async def change_assignment(
         if mode is None:  # pragma: no cover - a decided or done call always has a mode
             raise EventRuleViolation("There's no decision to change.", code="not_decided")
         if role not in MODE_ROLES[mode]:
-            wrong = f"Nobody {ROLE_VERBS[role]} for a {mode.label.lower()} meal."
+            when = f"for a {mode.label.lower()} meal" if mode.home else "when the household goes out"
+            wrong = f"Nobody {ROLE_VERBS[role]} {when}."
             raise EventRuleViolation(wrong, code="wrong_role")
         current = next((a.member_id for a in ctx.assignments if a.role is role), None)
         if member_id == current:

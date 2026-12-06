@@ -43,7 +43,7 @@
           {
             "label": {
               "emoji": true,
-              "text": "Dine in",
+              "text": "Marked Go out",
               "type": "plain_text"
             },
             "options": [
@@ -165,7 +165,7 @@
       },
       "hint": {
         "emoji": true,
-        "text": "Dinnerbell draws from the places marked Dine in that suit everyone.",
+        "text": "Dinnerbell draws from the places marked Go out that suit everyone.",
         "type": "plain_text"
       },
       "label": {

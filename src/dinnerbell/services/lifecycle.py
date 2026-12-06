@@ -950,9 +950,7 @@ def misfit(
             and proposal.source is not ProposalSource.SYSTEM
         )
         if proposal.mode not in item.modes and not named_out:
-            return EventRuleViolation(
-                f"{item.name} isn't available by {proposal.mode.label.lower()}.", code="unavailable"
-            )
+            return unavailable(item, proposal.mode)
         cooks = item.cook_ids
     else:
         # A new item's only known tag is its cuisine, so it can't show it meets a dietary need.
@@ -960,6 +958,12 @@ def misfit(
             return EventRuleViolation(DOESNT_FIT, code="doesnt_fit")
         cooks = frozenset()
     return uncovered(ctx.coverage, proposal.mode, cooks)
+
+
+def unavailable(item: CatalogItem, mode: Mode) -> EventRuleViolation:
+    """The refusal for a pick the catalog says can't be had ``mode``'s way."""
+    why = f"isn't available by {mode.label.lower()}" if mode.home else f"isn't marked {mode.label} in the catalog"
+    return EventRuleViolation(f"{item.name} {why}.", code="unavailable")
 
 
 def uncovered(coverage: Coverage, mode: Mode, cooks: frozenset[int]) -> EventRuleViolation | None:
@@ -1015,7 +1019,7 @@ async def catalog_free_text(db: AsyncSession, ctx: CallContext, proposal: Propos
 async def mark_dine_in(
     db: AsyncSession, household_id: int, item: CatalogItem, now: datetime, **why: int
 ) -> CatalogItem:
-    """Going out to ``item`` turns on its **Dine in** (#57), so **Let Dinnerbell pick** can draw it.
+    """Going out to ``item`` turns on its **Go out** (#57), so **Let Dinnerbell pick** can draw it.
     Audited as ``catalog.mode_added``, with what it came ``from``, unless it's on already."""
     if Mode.DINE_IN in item.modes:
         return item
@@ -1058,7 +1062,7 @@ def named_roles(
     the first volunteer where nobody was named. ``pickup`` counts only for a pickup."""
     way = named.mode or mode
     if way not in item.modes:
-        raise EventRuleViolation(f"{item.name} isn't available by {way.label.lower()}.", code="unavailable")
+        raise unavailable(item, way)
     pickup = named.pickup if way is Mode.PICKUP else None
     for who in (named.lead, pickup):
         if who is None:

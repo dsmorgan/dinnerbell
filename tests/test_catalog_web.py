@@ -136,7 +136,7 @@ def test_add_item_validation_keeps_the_form(client: TestClient, provider: FakePr
         ({"cuisines": ""}, "Pick at least one cuisine."),
         ({"url": "javascript:alert(1)"}, "A link must start with http:// or https://."),
         ({"modes": []}, "Pick at least one way to get it"),
-        ({"modes": ["teleport"]}, "Pick pickup, delivery, or both."),
+        ({"modes": ["teleport"]}, "Pick pickup, delivery, go out, or a mix."),
         ({"notes": "x" * 501}, "Notes are at most 500 characters."),
     ]
     for fields, message in cases:
