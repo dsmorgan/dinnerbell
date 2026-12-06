@@ -267,7 +267,7 @@ async def test_taking_on_coordinating_is_refused_once_the_members_answer_changed
     would make Confirm put them back in, which the card never said."""
     event_id = await collecting(house, coordinator_name=None)
     draft = draft_id(await tool(house, "draft_coordinate", DINNER, who="Lee"))
-    assert (await row(house, draft)).payload == {"state": "collecting", "joins": ""}
+    assert (await row(house, draft)).payload == {"state": "collecting", "joins": "", "nominations": ""}
     await act(house, calls.respond, house["Lee"], event_id, Status.OUT)
     with pytest.raises(EventRuleViolation, match="changed since the draft"):
         await confirm(house, "Lee", draft)

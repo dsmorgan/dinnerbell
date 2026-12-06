@@ -91,9 +91,9 @@ def state(ctx: CallContext, actor: Member, *, label: Labeler) -> dict[str, Any] 
     nothing: while answers are open, the places nominated, who nominated each, and the count each
     way so far, with the member's own that don't count while they aren't in; after a tie, who
     chooses and by when; and once it's settled, whether the household goes out, and why it
-    stays in."""
+    stays in. Nothing for a call that was called off or abandoned: it goes nowhere."""
     event = ctx.event
-    if event.is_offer:
+    if event.is_offer or event.state in {EventState.SCHEDULED, EventState.CANCELLED, EventState.ABANDONED}:
         return None
     if event.state is EventState.COLLECTING:
         live = {n.id for n in ctx.live_nominations}
@@ -114,7 +114,7 @@ def state(ctx: CallContext, actor: Member, *, label: Labeler) -> dict[str, Any] 
             ],
             "so_far": {"would_go_out": tally.out, "would_eat_at_home": tally.home},
         }
-    if event.going_out is None or event.state is EventState.SCHEDULED:
+    if event.going_out is None:
         return None
     if event.choosing_going_out:
         due = event.going_out_due_at
@@ -205,6 +205,12 @@ async def nominate(
     return DraftSpec(DraftKind.NOMINATE, payload, f"{title} for {when}'s {slot.value} call", lines, event)
 
 
+def _check_open(event: Event) -> None:
+    """A nomination comes back only while answers are open, as ``withdraw`` checks."""
+    if event.is_offer or event.state is not EventState.COLLECTING:
+        raise EventRuleViolation(NOMINATIONS_CLOSED, code="responses_closed")
+
+
 async def take_back(
     db: AsyncSession, actor: Member, event: Event, *, number: int, name: str, dinnerbell_picks: bool, today: date
 ) -> DraftSpec:
@@ -213,8 +219,7 @@ async def take_back(
     else's and none at all get the same refusal."""
     ctx = await load(db, event)
     event = ctx.event
-    if event.is_offer or event.state is not EventState.COLLECTING:
-        raise EventRuleViolation(NOMINATIONS_CLOSED, code="responses_closed")
+    _check_open(event)
     found = [n for n in ctx.nominations if n.member_id == actor.id]
     if number:
         found = [n for n in found if n.id == number]
@@ -268,6 +273,7 @@ async def confirm(db: AsyncSession, actor: Member, draft: Draft, *, today: date,
     ctx = await load(db, event)
     shown = payload.get("name")
     if draft.kind is DraftKind.NOMINATE:
+        check_can_nominate(ctx.event, actor, ctx.response_of(actor.id))  # its reason comes first
         if not ctx.live_nominations and not payload["first"]:
             raise EventRuleViolation(TELLS_NOW, code="stale_draft")
         nomination = await going_out.nominate(
@@ -283,6 +289,7 @@ async def confirm(db: AsyncSession, actor: Member, draft: Draft, *, today: date,
         )
         did = "Dinnerbell will pick places to go out to" if nomination.dinnerbell_picks else f"{shown} is nominated"
         return ActionConfirmed(event.id, f"Confirmed. {did} for {when}'s {slot} call, and {ILL_GO_OUT} is on for you.")
+    _check_open(ctx.event)
     if _ends_the_last(ctx, int(payload["nomination_id"])) and not payload["last"]:
         raise EventRuleViolation(TELLS_NOW, code="stale_draft")
     await going_out.withdraw(db, actor, event.id, int(payload["nomination_id"]), run=run, now=now)
