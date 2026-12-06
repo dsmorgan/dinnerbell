@@ -922,10 +922,13 @@ async def confirm(db: AsyncSession, actor: Member, draft: Draft, *, today: date,
         return await _confirm_guest_needs(db, actor, event, payload, now=now)
     if draft.kind is DraftKind.COORDINATE:
         ctx = await load(db, event)
-        if (ctx.event.state.value, _coordinate_joins(ctx, actor)) != (payload["state"], payload["joins"]):
+        if ctx.event.state.value != payload["state"]:
             raise EventRuleViolation(CHANGED_SINCE, code="stale_draft")
-        check_claim_coordinator(ctx.event, actor, mine=ctx.response_of(actor.id))  # its reason comes first
-        check_nominations(payload, nominations_now(ctx, actor, draft.kind, payload, now))
+        if not is_coordinator(ctx.event, actor):  # if they claimed it meanwhile, claiming again changes nothing
+            if _coordinate_joins(ctx, actor) != payload["joins"]:
+                raise EventRuleViolation(CHANGED_SINCE, code="stale_draft")
+            check_claim_coordinator(ctx.event, actor, mine=ctx.response_of(actor.id))  # its reason comes first
+            check_nominations(payload, nominations_now(ctx, actor, draft.kind, payload, now))
         await calls.claim_coordinator(db, actor, event.id, run=run, now=now)
         return ActionConfirmed(event.id, f"Confirmed. You coordinate {when}'s {slot} call.")
     if draft.kind is DraftKind.POST_NOW:

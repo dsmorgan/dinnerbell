@@ -27,6 +27,7 @@ import pytest
 from dinnerbell.config import Settings
 from dinnerbell.db.models import AssistantDraftRow
 from dinnerbell.domain.assistant import AssistantSettings, Pseudonyms, slack_key
+from dinnerbell.domain.assistant_coordinating import BACK_IN_TELLS
 from dinnerbell.domain.assistant_drafts import (
     BACK,
     FIRST_PLACE_TELLS,
@@ -250,11 +251,16 @@ async def test_a_tie_says_who_chooses_and_by_when(house: House) -> None:
         assert found["coordinator"].startswith("Member ")
 
 
-async def test_a_call_called_off_during_a_tie_says_nothing_about_going_out(house: House) -> None:
+@pytest.mark.parametrize("ended", [EventState.CANCELLED, EventState.ABANDONED])
+async def test_a_call_that_ended_during_a_tie_says_nothing_about_going_out(house: House, ended: EventState) -> None:
     event_id = await tied(house)
-    await act(house, calls.cancel_call, house["Alex"], event_id)
+    if ended is EventState.CANCELLED:
+        await act(house, calls.cancel_call, house["Alex"], event_id)
+    else:  # the server was down past the meal, so nobody chose
+        house.clock.now = RESPOND_BY + timedelta(hours=5)
+        await house.tick()
     event = await house.event(event_id)
-    assert (event.state, event.going_out) == (EventState.CANCELLED, GoingOut.TIED)
+    assert (event.state, event.going_out) == (ended, GoingOut.TIED)
     found = await looked_up(house)
     assert "call" in found and "going_out" not in found and "picks" not in found
 
@@ -592,26 +598,42 @@ async def test_coordinating_or_an_offer_that_would_now_message_people_is_refused
     assert told(await house.outbox(), "going_out_nominated") == before
 
 
-async def test_a_hand_off_says_when_it_brings_back_the_only_nomination(house: House) -> None:
-    event_id = await sams_only(house, Status.OUT)
+async def test_confirming_coordinating_after_claiming_it_on_the_page_changes_nothing(house: House) -> None:
+    """In already when drafted, or out and put in by the claim: either way they coordinate now."""
+    event_id = await collecting(house)
+    for who in ("Sam", "Lee"):  # Lee hasn't answered
+        row = await drafted(house, "draft_coordinate", DINNER, who=who)
+        await act(house, calls.claim_coordinator, house[who], event_id)
+        before = await house.kinds()
+        assert (await confirm(house, who, row)).text == "Confirmed. You coordinate today's dinner call."
+        assert (await house.event(event_id)).coordinator_id == house[who].id and await house.kinds() == before
+        await act(house, calls.respond, house[who], event_id, Status.OUT)  # which ends it
+    row = await drafted(house, "draft_coordinate", DINNER)
     await act(house, calls.claim_coordinator, house["Kim"], event_id)
+    await stale(house, "Sam", row, "has_coordinator")
+
+
+async def test_a_hand_off_says_who_might_hear_and_never_whose_nomination_waits(house: House) -> None:
+    """The card is the same whether or not the new coordinator has a nomination that doesn't count."""
+    event_id = await collecting(house)
+    await act(house, calls.claim_coordinator, house["Kim"], event_id)
+    await act(house, calls.respond, house["Sam"], event_id, Status.OUT)
+    without = await drafted(house, "draft_hand_off", DINNER | {"to": "Member 2"}, who="Kim")
+    await act(house, calls.respond, house["Sam"], event_id, Status.IN)
+    await nominate(house, "Sam", event_id)
+    await act(house, calls.respond, house["Sam"], event_id, Status.OUT)
     row = await drafted(house, "draft_hand_off", DINNER | {"to": "Member 2"}, who="Kim")
-    assert row.payload == {"to": house["Sam"].id, "nominations": BACK} and row.lines[-1] == NOMINATIONS_LINES[BACK]
+    assert (row.payload, row.title, row.lines) == (without.payload, without.title, without.lines)
+    assert row.lines[-1] == BACK_IN_TELLS
     await confirm(house, "Kim", row)
     ctx = await house.context(event_id)
     assert len(ctx.live_nominations) == 1 and ctx.event.coordinator_id == house["Sam"].id
 
 
-async def test_a_hand_off_that_would_now_message_people_is_refused(house: House) -> None:
-    event_id = await sams_only(house, Status.OUT)
-    await act(house, calls.claim_coordinator, house["Kim"], event_id)
-    hers = await nominate(house, "Kim", event_id, "Taco Place")
+async def test_a_hand_off_once_answers_close_says_nothing_about_nominations(house: House) -> None:
+    await tied(house)
     row = await drafted(house, "draft_hand_off", DINNER | {"to": "Member 2"}, who="Kim")
-    assert row.payload["nominations"] == "" and NOMINATIONS_LINES[BACK] not in row.lines
-    await act(house, going_out.withdraw, house["Kim"], event_id, hers.id)
-    assert await stale(house, "Kim", row) == call_drafts.NOMINATIONS_CHANGED
-    ctx = await house.context(event_id)
-    assert ctx.live_nominations == [] and ctx.event.coordinator_id == house["Kim"].id
+    assert BACK_IN_TELLS not in row.lines
 
 
 async def test_an_answer_found_to_message_people_under_the_lock_drafts_and_says_so(

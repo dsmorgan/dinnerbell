@@ -47,7 +47,7 @@ from dinnerbell.services.assistant.tools import ToolResult, ToolSession
 from dinnerbell.services.database import open_database
 from tests.conftest import csrf_from, invite, page
 from tests.support.calls import House, household_members
-from tests.support.fake_model import answer
+from tests.support.fake_model import answer, tool_call, usage
 from tests.support.fake_oidc import FakeProvider
 from tests.test_admin import sign_in_as
 from tests.test_assistant_security import (  # noqa: F401 - fixtures
@@ -1190,15 +1190,16 @@ def test_the_notes_buttons_keep_one_primary_per_card(remembering: TestClient, mi
         assert all(c == ["button"] for t, c in found if t in ("Edit", "Cancel"))
 
 
-async def test_opus_with_full_memory_at_two_dollars_warns_and_refuses_only_a_long_conversation(
-    house: House, helper: Assistant, model: Attacker
+@pytest.mark.parametrize("notes", [am.MAX_FACTS, 0])
+async def test_opus_with_memory_at_two_dollars_warns_and_refuses_only_a_long_conversation(
+    house: House, helper: Assistant, model: Attacker, notes: int
 ) -> None:
     """The changelog's upgrade note. The largest memory block there can be puts the smallest private
     message over $2, so the pages say the cap is too low. Notes full of ordinary text take half
     those bytes once quoted, so a short message is answered, until a long conversation is too
-    much for the cap. $3 is enough for both."""
+    much for the cap. With no notes, one whose answer takes a few lookups is too. $3 is enough."""
     for who in ("Alex", "Sam", "Kim", "Lee"):
-        for n in range(am.MAX_FACTS):
+        for n in range(notes):
             await plant(house, who, f"likes soup number {n:02} ".ljust(am.MAX_FACT_CHARS, "y"))
 
     async def warned() -> bool:
@@ -1211,11 +1212,17 @@ async def test_opus_with_full_memory_at_two_dollars_warns_and_refuses_only_a_lon
     await remember(house, helper, model="claude-opus-5-5", cap_dollars=2)
     assert await warned()
     assert (await say(house, helper, "Kim", "Hi")).text == "OK"
-    assert len(model.requests) == 1 and "likes soup number 19" in json.dumps(model.requests[0]["messages"])
+    sent = json.dumps(model.requests[0]["messages"])
+    assert len(model.requests) == 1 and ("likes soup number 19" in sent) is bool(notes)
     long = "soup " * (conversation.MAX_MESSAGE_CHARS // 5 - 1)
     replies = [(await say(house, helper, "Kim", long)).text for _ in range(6)]
-    assert replies[0] == "OK" and replies[-1] == conversation.CAP_BELOW_ONE_CALL
+    assert replies[0] == "OK" and (replies[-1] == conversation.CAP_BELOW_ONE_CALL) is bool(notes)
+    look = tool_call("look_up_call", {"slot": "dinner", "day": "today"})
+    lookups = [replace(look, usage=(usage(output_tokens=4_000),)) for _ in range(2)]
+    model.script = [*lookups, answer("OK")]
+    assert (await say(house, helper, "Kim", long)).text == conversation.CAP_BELOW_ONE_CALL
 
     await remember(house, helper, model="claude-opus-5-5", cap_dollars=3)
     assert not await warned()
+    model.script = [*lookups, answer("OK")]
     assert (await say(house, helper, "Kim", long)).text == "OK"

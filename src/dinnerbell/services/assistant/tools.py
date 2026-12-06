@@ -725,10 +725,10 @@ LOOK_UP_CALL = Tool(
     description=(
         "Look up a call: its meal, day, state, meal time, and the roles someone offered; the member's own answer "
         "(in, out, maybe, or none), whether they joined late, the roles they offered, go_out (their I'll go out), "
-        "and their suggestions; going_out: the places nominated, by whom, and the count each way so far, then a tie "
-        "with who chooses and by when, or what came of it; and, once voting opens, its picks, each with a "
-        "number for draft_vote, a name (one a member typed reads as a member's own idea), a mode, "
-        "and whether the member votes for each. Call this before "
+        "and their suggestions; going_out: the places nominated, by whom (counts is false while its "
+        "nominator isn't in), and the count each way so far, then a tie with who chooses and by when, or what came "
+        "of it; and, once voting opens, its picks, each with a number for draft_vote, a name (one a member "
+        "typed reads as a member's own idea), a mode, and whether the member votes for each. Call this before "
         "draft_vote, and whenever the member asks where they stand. It never says how anyone else voted, or answered "
         "beyond that."
     ),
@@ -1791,7 +1791,6 @@ async def draft_hand_off_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
         _text(raw, "to", empty=False),
         labels=ctx.session.pseudonyms,
         today=today,
-        now=ctx.now,
     )
     return await _keep_action(ctx, spec)
 
