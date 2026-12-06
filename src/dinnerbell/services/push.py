@@ -294,7 +294,7 @@ async def _prepare(
             return
         notification = await outbox.as_it_stands(db, from_payload(queued.kind, queued.payload))
         at = clock()
-        body = push.message(notification, at).payload(base_url)
+        body = push.message(notification, at, to=queued.member_id).payload(base_url)
         built.append(
             _Ready(
                 queued, token, body, push.ttl(notification, at), push.urgency(queued.kind), push.topic_for(notification)

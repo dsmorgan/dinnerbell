@@ -51,6 +51,7 @@ from dinnerbell.domain.notifications import (
     ChannelUnavailable,
     CoordinatorPicked,
     EventInfo,
+    GoingOutToChoose,
     GuestJoined,
     HeldDelivery,
     LinkNeeded,
@@ -364,7 +365,8 @@ async def overtaken_by(db: AsyncSession, notification: Notification) -> str | No
     """Why ``notification`` is no longer worth sending, or None. A row in ``CALL_OFF_SUPERSEDES``
     is overtaken when its call was called off or has started a newer run since it was queued; a
     row in ``STEP_BOUND``, also when the call has left the states its step is in. A
-    ``CoordinatorPicked`` row, also when its member no longer coordinates. An ``AssignmentMade``
+    ``CoordinatorPicked`` row, or a ``GoingOutToChoose`` that says they were picked, also when its
+    member no longer coordinates. An ``AssignmentMade``
     row, also when its member has none of the roles it names any more: a retry must never say
     "You're picking up" after "You're off it" (#331). One whose member still has some of them
     goes with only those (``as_it_stands``). A ``BadgesEarned``
@@ -388,7 +390,10 @@ async def overtaken_by(db: AsyncSession, notification: Notification) -> str | No
     steps = STEP_BOUND.get(notification.kind)
     if steps is not None and event.state not in steps:
         return SUPERSEDED_BY_CALL_OFF if event.state is EventState.CANCELLED else SUPERSEDED_BY_PROGRESS
-    if isinstance(notification, CoordinatorPicked) and event.coordinator_id != notification.member.id:
+    picked = isinstance(notification, CoordinatorPicked) or (
+        isinstance(notification, GoingOutToChoose) and notification.picked
+    )
+    if picked and event.coordinator_id != notification.recipient_id:
         return SUPERSEDED_BY_PROGRESS  # they handed it off, said out, or were deactivated since (#179)
     if isinstance(notification, AssignmentMade) and notification.roles and not await _roles_held(db, notification):
         return SUPERSEDED_BY_ROLE_MOVE

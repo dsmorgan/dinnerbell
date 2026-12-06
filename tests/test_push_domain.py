@@ -293,7 +293,22 @@ def test_going_out_pushes_name_the_place_but_nobody() -> None:
     assert nominated.title == "Dinner: going out?" and "Taco Place" in nominated.body and "Sam" not in nominated.body
     picks = note.GoingOutNominated(EVENT, KIM, SAM, "Let Dinnerbell pick", 2)
     assert "asked Dinnerbell to pick" in push.message(picks, NOW).body
+    assert "turn on I'll go out" in nominated.body
     assert push.message(SAMPLES["going_out_to_choose"], NOW).body == "It's a tie. Choose by 3:15 PM, or it's out."
+    picked = note.GoingOutToChoose(EVENT, KIM, NOW + timedelta(minutes=15), 2, picked=True)
+    assert push.message(picked, NOW).body == (
+        "You were picked to coordinate. It's a tie. Choose by 3:15 PM, or it's out."
+    )
+
+
+def test_a_decision_to_go_out_tells_only_its_coordinator_theyre_coordinating() -> None:
+    """#57: no other message does. A push still never names a member."""
+    led = replace(EVENT, coordinator=KIM)
+    out = replace(DECISION, proposal=replace(DECISION.proposal, mode=Mode.DINE_IN))
+    going = note.DecisionMade(led, out)
+    assert push.message(going, NOW, to=KIM.id).body == "Siam Garden, at 6:30 PM. You're coordinating."
+    for other in (push.message(going, NOW, to=SAM.id), push.message(note.DecisionMade(led, DECISION), NOW, to=KIM.id)):
+        assert other.body == "Siam Garden, at 6:30 PM."
 
 
 def test_the_new_direct_messages_say_what_happened_to_the_member() -> None:

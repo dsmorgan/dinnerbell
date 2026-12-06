@@ -1,0 +1,92 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "text": "*You're coordinating dinner on Thursday, Oct 22.* Nobody had claimed it, so Dinnerbell picked you at random.\n\n*Dinner on Thursday, Oct 22 is a tie: stay in or go out?*\n2 each way. Choose by *6:00 PM*.\nIf nobody chooses, the household goes out.\n\n*Can't do it?* Hand it off on the call's page.",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "more",
+      "elements": [
+        {
+          "action_id": "choose_go_out",
+          "confirm": {
+            "confirm": {
+              "emoji": true,
+              "text": "Go out",
+              "type": "plain_text"
+            },
+            "deny": {
+              "emoji": true,
+              "text": "Not yet",
+              "type": "plain_text"
+            },
+            "text": {
+              "emoji": true,
+              "text": "The household is going out to eat. The vote is among places to eat at.",
+              "type": "plain_text"
+            },
+            "title": {
+              "emoji": true,
+              "text": "Go out for dinner?",
+              "type": "plain_text"
+            }
+          },
+          "text": {
+            "emoji": true,
+            "text": "Go out",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "choose_stay_in",
+          "confirm": {
+            "confirm": {
+              "emoji": true,
+              "text": "Stay in",
+              "type": "plain_text"
+            },
+            "deny": {
+              "emoji": true,
+              "text": "Not yet",
+              "type": "plain_text"
+            },
+            "text": {
+              "emoji": true,
+              "text": "The household eats at home, and the vote is among the home picks.",
+              "type": "plain_text"
+            },
+            "title": {
+              "emoji": true,
+              "text": "Stay in for dinner?",
+              "type": "plain_text"
+            }
+          },
+          "text": {
+            "emoji": true,
+            "text": "Stay in",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "link_event",
+          "text": {
+            "emoji": true,
+            "text": "View on web",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://dinnerbell.example.com/events/7"
+        }
+      ],
+      "type": "actions"
+    }
+  ],
+  "text": "You're coordinating, and dinner on Thursday, Oct 22 is a tie: stay in or go out?"
+}

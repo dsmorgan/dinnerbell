@@ -367,7 +367,7 @@ def _day(day: date, zone: ZoneInfo, now: datetime) -> str:
     return "tomorrow" if day == today + timedelta(days=1) else f"on {day:%A}"
 
 
-def message(notification: note.Notification, now: datetime) -> PushMessage:
+def message(notification: note.Notification, now: datetime, *, to: int | None = None) -> PushMessage:
     """What a push of ``notification`` says: the meal, the time, and what to do. A tap opens the
     call's page. Every kind in ``PUSHED_KINDS`` has its own words; any other raises ValueError.
 
@@ -376,7 +376,10 @@ def message(notification: note.Notification, now: datetime) -> PushMessage:
     member may have entered as a free-text pick or an offer, and, in the admin's guest-join
     notice, the guest's name, which starts as their Slack display name. A push never carries
     anyone's answer, note, suggestion, or vote, a call-off reason, feedback, dietary needs, or
-    the name of a member."""
+    the name of a member.
+
+    ``to`` is the member it's for. A decision to go out tells its coordinator that they're
+    coordinating, since no other message does (#57)."""
     if isinstance(notification, note.GuestJoined):
         return PushMessage(
             "A guest joined", f"{notification.guest.name} joined. Keep or remove them.", "/admin/members"
@@ -409,6 +412,9 @@ def message(notification: note.Notification, now: datetime) -> PushMessage:
     elif isinstance(notification, note.DecisionMade):
         decision = notification.decision
         title, body = f"{meal} is decided", f"{decision.proposal.item.name}, at {at(decision.meal_time)}."
+        coordinator = event.coordinator
+        if decision.proposal.mode is Mode.DINE_IN and coordinator is not None and coordinator.id == to:
+            body += " You're coordinating."
     elif isinstance(notification, note.EventCancelled):
         title, body = f"{meal} is called off", f"There's no {lower} call now."
     elif isinstance(notification, note.CallAbandoned):
@@ -438,6 +444,8 @@ def message(notification: note.Notification, now: datetime) -> PushMessage:
             body = "Someone asked Dinnerbell to pick a place to eat out. To go, turn on I'll go out."
     elif isinstance(notification, note.GoingOutToChoose):
         title, body = f"{meal}: stay in or go out?", f"It's a tie. Choose by {at(notification.due_at)}, or it's out."
+        if notification.picked:
+            body = f"You were picked to coordinate. {body}"
     elif isinstance(notification, note.GoingOutNoPlace):
         title, body = f"{meal}: eating at home", "No nominated place works for everyone who's in."
     elif isinstance(notification, note.GoingOutAtHome):

@@ -13,14 +13,14 @@ Whoever invited a guest without Slack to a call can change the guest's dietary n
 Any call can end with the household going out to eat ([spec](spec.md) FR-65, [ADR 0013](adr/0013-going-out.md)).
 
 1. While answers are open, answer **In**, then open **Nominate a place to go out** on the call. Choose a restaurant from the catalog, type a place's name, or select **Let Dinnerbell pick**. The list shows restaurants marked **Dine in** first, then the rest. A new place needs its cuisine; one the catalog has doesn't.
-2. Once anyone nominates, **I'll go out** appears beside **I can cook**, **I can pick up**, and **I'll order**. Turn it on if you'd go out. Nominating turns it on for you. If you're in without it, you get a message about each new nomination.
+2. Once anyone nominates, **I'll go out** appears beside **I can cook**, **I can pick up**, and **I'll order**. Turn it on if you'd go out. Nominating turns it on for you. If you're in without it, you get a message about the first place nominated. Later places show on the call.
 3. When answers close, members who are in count: with **I'll go out** on, for going out; without it, for home. Guests and anyone who joins late count toward the head count only.
    - More at home: the call goes on as usual.
    - More going out: the whole household goes out. With one place, it's decided at once. With more, you vote among the places.
    - A tie: the coordinator, or any admin, selects **Go out** or **Stay in** on the call. If nobody does within the household's role-choice wait (**Admin** > **Ranking**), the household goes out.
    - If no nominated place fits everyone who's in any more, the household eats at home. Everyone with **I'll go out** on gets a message, and the call says why.
 
-Going out has no cook, pickup, or order roles; the coordinator owns the time, the reservation, and who drives. History logs it as eaten out, and feedback works as for any meal.
+Going out has no cook, pickup, or order roles; the coordinator owns the time, the reservation, and who drives. The decision names the coordinator, so they don't get a separate message. If nobody claimed it, Dinnerbell picks someone who's in and messages them once. History logs it as eaten out, and feedback works as for any meal.
 
 You can also [offer to go out](#offer-to-go-out).
 
@@ -28,7 +28,7 @@ Keep in mind:
 
 - **I'll go out** combines with your other offers. If you can cook and you'd go out, you count for going out, and your offer to cook still holds if the household eats at home.
 - A nomination counts only while you're in. Answer Out or Maybe, and it's out of play until you answer In again. You can take back your own with **Take back**.
-- If no nomination is left in play, because it was taken back or its nominator answered Out or Maybe, **I'll go out** turns off for everyone. You get a message, and the next nomination messages you again.
+- If no nomination is left in play, because it was taken back or its nominator answered Out or Maybe, **I'll go out** turns off for everyone. You get a message, and another if someone nominates a place while none is in play.
 - After a tie settles into a vote, you get at least 15 minutes to vote, never past the meal time.
 - A place that doesn't fit everyone who's in, because of a veto or a dietary need, is refused, as an added pick is.
 - **Let Dinnerbell pick** draws only from restaurants marked **Dine in**. To mark one, tick **Dine in** under **How we get it** on its catalog page, or add `dine_in` to its `modes` in a [catalog file](catalog-format.md). Deciding to go out to a restaurant marks it for you.

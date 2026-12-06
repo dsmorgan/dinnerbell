@@ -108,13 +108,10 @@ async def test_nominating_turns_on_ill_go_out_and_tells_each_member_at_home_once
     assert sorted(nominated_to(await house.outbox())) == sorted(
         [(house["Alex"].id, str(first.id)), (house["Kim"].id, str(first.id))]
     )
-    # Kim turns on I'll go out, so the next nomination reaches only Alex, and Lee, who's in now.
     await act(house, calls.offer_going_out, house["Kim"], event_id, True)
     await act(house, calls.respond, house["Lee"], event_id, Status.IN)
-    second = await nominate(house, "Alex", event_id, dinnerbell_picks=True)
-    told = nominated_to(await house.outbox())
-    assert sorted(t for t in told if t[1] == str(second.id)) == [(house["Lee"].id, str(second.id))]
-    assert len(told) == len(set(told)) == 3  # once per member per nomination
+    await nominate(house, "Alex", event_id, dinnerbell_picks=True)
+    assert len(nominated_to(await house.outbox())) == 2  # only the first place messages anyone
     view = await act(house, event_views.event_view, house["Kim"], event_id)
     assert [n.place for n in view.nominations] == ["Taco Place", DINNERBELL_PICKS_LABEL]
     assert view.can.go_out and not view.can.choose_going_out
