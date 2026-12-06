@@ -83,6 +83,7 @@ COORDINATING_TOOLS = {
     "draft_call_off",
     "draft_close_window",
     "draft_decision_time",
+    "draft_going_out_choice",
 }
 """Private only too, from #252: ``tests.test_assistant_coordinating`` covers them."""
 OWN_TOOLS = {

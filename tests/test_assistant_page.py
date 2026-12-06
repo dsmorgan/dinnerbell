@@ -793,6 +793,14 @@ def test_a_refusal_from_the_service_shows_as_it_is_and_keeps_the_card(
             OfferConfirmed(Posted(OfferPath.REPLACE, 7, Slot.DINNER, date(2026, 10, 23), "Siam Garden", Mode.COOK)),
             "replaces that day's scheduled dinner call",
         ),
+        (
+            OfferConfirmed(Posted(OfferPath.NOMINATE, 7, Slot.DINNER, date(2026, 10, 22), "Taco Place", Mode.DINE_IN)),
+            "Taco Place is nominated on today's dinner call",
+        ),
+        (
+            OfferConfirmed(Posted(OfferPath.ATTACH, 7, Slot.DINNER, date(2026, 10, 22), "Taco Place", Mode.DINE_IN)),
+            "Taco Place is one of the places to vote on for today's dinner.",
+        ),
         (ActionConfirmed(7, "Confirmed. You're in for today's dinner call."), "You're in for today's dinner call."),
         (ActionConfirmed(7, "Confirmed. Your offer is called off.", offer=True), "Open the offer"),
     ],

@@ -106,7 +106,8 @@ home_meals:
 
 Fields:
 - A restaurant has name and cuisine (one or more cuisines), and optionally tags (protein, \
-dietary, or other, never a cuisine), modes (pickup, delivery, or both, only when the page says), \
+dietary, or other, never a cuisine), modes (pickup, delivery, and dine_in for a place where people \
+can eat, only those the page says), \
 and meals (breakfast, lunch, dinner; leave it out for lunch and dinner).
 - A home meal, such as from a recipe page, has name and cuisine, and optionally tags, meals, \
 and servings (a whole number).

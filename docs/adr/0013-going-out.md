@@ -46,7 +46,7 @@ The owner left these open. Each follows what suggestions, offers, and added pick
 - **During a going-out vote**, members add only places, and shuffle is off.
 - **The decision is fixed.** Assign roles and Change the place refuse it; re-run the call to choose again. The time and hand-off still change. After Mark done, an admin corrects it only to a home way.
 - **Let Dinnerbell pick** draws the household's usual number of places.
-- **The assistant** doesn't nominate, turn on I'll go out, or offer to go out yet.
+- **The assistant** does all this too; only the coordinator settles a tie there.
 
 ## Consequences
 

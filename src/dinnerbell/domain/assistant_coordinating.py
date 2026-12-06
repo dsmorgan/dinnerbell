@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """What **Confirm** does on the assistant's coordinating drafts (#252, spec 6.14, **Drafts**):
 deciding a pick (a lock or a tie broken), shuffling the picks, changing the plan as **Adjust**
-does, handing off coordinating, marking the meal done, and calling off a call (FR-56).
+does, handing off coordinating, marking the meal done, calling off a call (FR-56), and choosing
+**Go out** or **Stay in** after a tie (#57).
 
 The services work out what changes with their own rules; these say it in the words the call page
 and Slack's **Adjust** use. A person goes in a line as ``person`` of their member ID, never a name:
@@ -18,7 +19,7 @@ from datetime import time
 
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import AssignmentRole, Window
-from dinnerbell.domain.labels import CLOSE_EFFECT, CLOSE_LABELS, EARLIER_CLOSES
+from dinnerbell.domain.labels import CLOSE_EFFECT, CLOSE_LABELS, EARLIER_CLOSES, GO_OUT, STAY_IN
 from dinnerbell.domain.meals import Slot
 
 ROLE_DOES = {AssignmentRole.COOK: "cooks it", AssignmentRole.ORDER: "orders it", AssignmentRole.PICKUP: "picks it up"}
@@ -74,7 +75,9 @@ def clock(at: time) -> str:
 
 
 def pick_words(name: str, mode: Mode) -> str:
-    return f"{name} ({mode.label.lower()})"
+    """A pick with its way, such as "Siam Garden (pickup)". A place to go out to is its name alone
+    (#57): every pick is one then, so the way would say nothing."""
+    return f"{name} ({mode.label.lower()})" if mode.home else name
 
 
 def role_lines(roles: Mapping[AssignmentRole, str]) -> list[str]:
@@ -245,3 +248,24 @@ def decision_time_lines(was: time, to: time, *, earlier: bool) -> tuple[str, ...
     if earlier:
         lines.append(EARLIER_CLOSES)
     return tuple(lines)
+
+
+# Choosing after a tie on going out (#57) ------------------------------------------------------
+
+
+def choose_out_title(*, out: bool, slot: Slot, when: str) -> str:
+    return f"{GO_OUT if out else STAY_IN} for {when}'s {slot.value}"
+
+
+def choose_out_lines(*, out: bool, slot: Slot, when: str) -> tuple[str, ...]:
+    """What choosing after a tie does (``going_out.choose``): the other set of picks goes."""
+    if out:
+        first = (
+            f"The household goes out for {when}'s {slot.value}: it votes among the places that still work for "
+            "everyone who's in, or, if only one does, that's decided now."
+        )
+        dropped = "The proposals for eating at home are dropped."
+    else:
+        first = f"The household stays in for {when}'s {slot.value}, and votes on the proposals for eating at home."
+        dropped = "The places to go out to are dropped."
+    return (first, dropped, "Dinnerbell tells the household, and nobody can choose again.")

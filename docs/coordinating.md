@@ -22,7 +22,7 @@ When voting starts with nobody coordinating, Dinnerbell picks a member who said 
 
 ## Coordinate through the assistant
 
-When the household's assistant is on, you can ask it to coordinate for you in a direct message with Dinnerbell or on the web's **Assistant** page, never in a channel thread. Nothing changes until you select **Confirm**, which runs the same checks as the buttons below. An admin who isn't the coordinator can't coordinate there. See [The Assistant page](members.md#the-assistant-page).
+When the household's assistant is on, you can ask it to coordinate for you in a direct message with Dinnerbell or on the web's **Assistant** page, never in a channel thread. Nothing changes until you select **Confirm**, which runs the same checks as the buttons below. That includes choosing **Go out** or **Stay in** after a tie. An admin who isn't the coordinator can't coordinate there, and settles a tie on the call's page or in Slack. See [The Assistant page](members.md#the-assistant-page).
 
 ## What you can do at each stage
 

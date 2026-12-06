@@ -279,8 +279,9 @@ def _confirmed(
         return Outcome(PROPOSAL_CONFIRMED, True, (f"/events/{result.event_id}", "Open the call"))
     posted = result.posted
     when = day_words(posted.day, household_today(principal.household, context.clock()))
-    text = offer_confirmed_text(posted.path, item=posted.item_name, slot=posted.slot, when=when)
-    label = "Open the call" if posted.path is OfferPath.ATTACH else "Open the offer"
+    text = offer_confirmed_text(posted.path, item=posted.item_name, slot=posted.slot, when=when, mode=posted.mode)
+    joined = posted.path in (OfferPath.ATTACH, OfferPath.NOMINATE)
+    label = "Open the call" if joined else "Open the offer"
     return Outcome(text, True, (f"/events/{posted.event_id}", label))
 
 

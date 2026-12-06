@@ -611,7 +611,7 @@ async def test_look_up_call_gives_the_members_own_answer_and_the_picks_but_no_on
     result = await tool(house, "look_up_call", CALL, who="Sam")
     assert not result.is_error
     found = json.loads(result.content)
-    assert found["you"] == {"answer": "in", "late": False, "roles": ["pickup"], "suggestions": []}
+    assert found["you"] == {"answer": "in", "late": False, "roles": ["pickup"], "go_out": False, "suggestions": []}
     assert {p["name"] for p in found["picks"]} == {"Siam Garden", "Taqueria"}
     assert not any(p["you_voted"] for p in found["picks"])
     for never in ("Kim", "Sam", "Lee", "Alex", "@example.com", "votes"):

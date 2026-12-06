@@ -31,19 +31,22 @@ from dinnerbell.domain.assistant_drafts import (
     narrowed,
     reasons_snapshot,
 )
-from dinnerbell.domain.catalog import name_key
+from dinnerbell.domain.catalog import Mode, name_key
 from dinnerbell.domain.events import (
     Event,
     EventKind,
     EventRuleViolation,
     EventState,
+    GoingOut,
     RoleOffer,
     check_can_join_late,
+    check_not_choosing_going_out,
+    check_pick_mode,
     with_late_join,
 )
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
-from dinnerbell.domain.ranking import candidates
+from dinnerbell.domain.ranking import RankingSnapshot, candidates
 from dinnerbell.services.assistant.acting import ToolRefusal
 from dinnerbell.services.call_context import CallContext, load
 from dinnerbell.services.lifecycle import ranking_snapshot, suggester_ids
@@ -148,6 +151,13 @@ def as_proposer(ctx: CallContext, actor: Member, now: datetime) -> CallContext:
     return replace(ctx, responses=[*others, offering])
 
 
+def places_to_vote_on(snapshot: RankingSnapshot) -> RankingSnapshot:
+    """``snapshot`` for a vote among places to go out to (#57): every restaurant, marked **Dine
+    in** or not, as **Add a place** allows, and only to go out to."""
+    items = tuple(i if Mode.COOK in i.modes else replace(i, modes=i.modes | {Mode.DINE_IN}) for i in snapshot.items)
+    return replace(snapshot, items=items, modes=(Mode.DINE_IN,))
+
+
 @dataclass(frozen=True, slots=True)
 class Candidates:
     ctx: CallContext
@@ -160,7 +170,9 @@ async def find_candidates(
 ) -> Candidates:
     """The candidates for ``event`` that ``actor`` could propose, narrowed by ``narrowing``.
     Read-only. Raises ``ToolRefusal`` unless the call is voting: one text for a call that
-    hasn't reached voting, another for one past it. Candidates for the call's meal come first,
+    hasn't reached voting, another for one past it. While a tie on going out waits for a choice
+    (#57), nobody adds a pick, so it's refused, and once the household goes out, the candidates are
+    the places it could go to. Candidates for the call's meal come first,
     then those usually had at other meals, each group in name order."""
     if event.kind is not EventKind.CALL or event.state is not EventState.VOTING:
         early = event.state in {EventState.SCHEDULED, EventState.COLLECTING}
@@ -168,9 +180,14 @@ async def find_candidates(
     ctx = await load(db, event)
     if ctx.event.state is not EventState.VOTING:  # pragma: no cover - read again just now
         raise ToolRefusal(NOT_VOTING)
+    check_not_choosing_going_out(ctx.event)
+    if narrowing.mode is not None:
+        check_pick_mode(ctx.event, narrowing.mode)
     group = await group_preferences(db, actor.household_id, ctx.veto_people)
     taken = frozenset(p.item_id for p in ctx.proposals if p.item_id is not None)
     snapshot = await ranking_snapshot(db, ctx, group, taken=taken)
+    if ctx.event.going_out is GoingOut.OUT:
+        snapshot = places_to_vote_on(snapshot)
     proposer = as_proposer(ctx, actor, now)
     filters = replace(snapshot, coverage=proposer.coverage, guest_needs=proposer.guest_needs)
     suggested = suggester_ids(ctx)

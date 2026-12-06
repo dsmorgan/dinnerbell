@@ -71,6 +71,7 @@ COORDINATING_TOOLS = {
     "draft_call_off",
     "draft_close_window",
     "draft_decision_time",
+    "draft_going_out_choice",
 }
 
 
@@ -92,6 +93,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "draft_call_off": DINNER | {"reason": ""},
     "draft_close_window": DINNER,
     "draft_decision_time": DINNER | {"move": "plus15"},
+    "draft_going_out_choice": DINNER | {"choice": "go_out"},
 }
 
 
@@ -405,7 +407,7 @@ async def test_exactly_these_tools_are_coordinating_and_private_only() -> None:
     assert all(by_name[n].private_only for n in COORDINATING_TOOLS)
     assert {t.name for t in tools.tools_for(False)}.isdisjoint(COORDINATING_TOOLS)
     assert {t.name for t in tools.tools_for(True)} >= COORDINATING_TOOLS
-    kinds = {"decide", "shuffle", "plan", "hand_off", "mark_done", "call_off", "close", "decision_time"}
+    kinds = {"decide", "shuffle", "plan", "hand_off", "mark_done", "call_off", "close", "decision_time", "choose_out"}
     assert {k.value for k in COORDINATING} == kinds
 
 

@@ -27,7 +27,8 @@ from enum import StrEnum
 from ipaddress import ip_address
 from typing import Any
 
-from dinnerbell.domain.catalog import MAX_URL_LENGTH, MODE_ORDER, CatalogItem, ItemKind, Mode, name_key
+from dinnerbell.domain.assistant_coordinating import pick_words
+from dinnerbell.domain.catalog import ITEM_MODE_ORDER, MAX_URL_LENGTH, CatalogItem, ItemKind, Mode, name_key
 from dinnerbell.domain.catalog_export import dump_document
 from dinnerbell.domain.catalog_file import (
     FORMAT_VERSION,
@@ -37,10 +38,12 @@ from dinnerbell.domain.catalog_file import (
     RestaurantEntry,
     TagSection,
 )
-from dinnerbell.domain.events import Event, EventState, RoleOffer, Status
+from dinnerbell.domain.events import Event, EventState, Response, RoleOffer, Status
 from dinnerbell.domain.fetch_policy import FetchError, Target, parse_target
+from dinnerbell.domain.going_out import Nomination, live
+from dinnerbell.domain.labels import DINNERBELL_PICKS, ILL_GO_OUT, MAYBE_GO_OUT
 from dinnerbell.domain.meals import Slot
-from dinnerbell.domain.offers import OfferPath, offer_path
+from dinnerbell.domain.offers import REPLACING_MODES, OfferPath, offer_path, spare_word
 from dinnerbell.domain.ranking import (
     MODE_COMPONENTS,
     GroupPreferences,
@@ -60,7 +63,7 @@ MAX_DIRECT_ACTIONS = 5
 """The most direct actions one message runs (#374); any more become drafts."""
 
 DOING = {Mode.COOK: "cook it", Mode.PICKUP: "pick it up", Mode.DELIVERY: "order it"}
-"""What whoever takes a mode's role does, as the offer service words it."""
+"""What whoever takes a mode's role does, as the offer service words it. Going out has no role (#57)."""
 STRIPPED_FIELDS = frozenset({"cooks", "active"})
 """Fields a catalog draft never carries: cooks are other people's emails, and a draft only adds
 items people can pick."""
@@ -100,6 +103,10 @@ class DraftKind(StrEnum):
     MEAL_LOG = "meal_log"
     MEAL_EDIT = "meal_edit"
     MEAL_DELETE = "meal_delete"
+    NOMINATE = "nominate"
+    NOMINATION_OFF = "nomination_off"
+    GO_OUT = "go_out"
+    CHOOSE_OUT = "choose_out"
 
 
 CALL_ACTIONS = frozenset(
@@ -116,11 +123,15 @@ CALL_ACTIONS = frozenset(
         DraftKind.POST_NOW,
         DraftKind.GUEST_OFF,
         DraftKind.GUEST_NEEDS,
+        DraftKind.NOMINATE,
+        DraftKind.NOMINATION_OFF,
+        DraftKind.GO_OUT,
     }
 )
-"""The call actions (#251, and #400's claiming coordinating, posting a call early, and taking a
-guest off or changing their needs): each confirms through one call use case, on the draft's
-call, or for ``CALL``, the slot and day it starts."""
+"""The call actions (#251, #400's claiming coordinating, posting a call early, and taking a
+guest off or changing their needs, and #57's nominating a place, taking it back, and **I'll go
+out**): each confirms through one call use case, on the draft's call, or for ``CALL``, the slot
+and day it starts."""
 
 OWN_DATA = frozenset({DraftKind.PREFERENCE, DraftKind.FEEDBACK, DraftKind.AWAY, DraftKind.NEEDS, DraftKind.CAN_USUALLY})
 """The member's own data (#253, #278): drafted only in a private conversation, and each confirms
@@ -136,11 +147,12 @@ COORDINATING = frozenset(
         DraftKind.CALL_OFF,
         DraftKind.CLOSE,
         DraftKind.DECISION_TIME,
+        DraftKind.CHOOSE_OUT,
     }
 )
-"""Coordinating (#252, and #400's closing a window now and moving the decision time): drafted
-only in a private conversation, and each confirms through the use case the call page or Slack's
-button runs, whose own checks say who may."""
+"""Coordinating (#252, #400's closing a window now and moving the decision time, and #57's choice
+after a tie on going out): drafted only in a private conversation, and each confirms through the
+use case the call page or Slack's button runs, whose own checks say who may."""
 
 CATALOG_AND_MEALS = frozenset(
     {DraftKind.ITEM_EDIT, DraftKind.ITEM_ACTIVE, DraftKind.MEAL_LOG, DraftKind.MEAL_EDIT, DraftKind.MEAL_DELETE}
@@ -154,6 +166,7 @@ DIRECT_KINDS = frozenset(
         DraftKind.VOTE,
         DraftKind.SUGGESTION,
         DraftKind.ROLE,
+        DraftKind.GO_OUT,
         DraftKind.GUEST_ANSWER,
         DraftKind.PREFERENCE,
         DraftKind.FEEDBACK,
@@ -172,11 +185,15 @@ def acts_directly(kind: DraftKind, payload: Mapping[str, Any]) -> bool:
 
     - joining late, which can't be taken back, and an Out that ends the member's coordinating,
       which tells the household;
+    - anything that brings the call's only nomination back into play, or takes the last one out,
+      which messages whoever would go out or would eat at home (#57, ``nominations_change``);
     - lifting a veto, or taking off a dietary need, which loosens a guarantee (ADR 0005), and a
       level on an item the member's own ratings move, since a level stops them for good (FR-55);
     - feedback that thanks the cook or leaves them a note, which the cook sees, or replaces one
       that did, and the member's first feedback on a meal, which counts toward badges."""
     if kind not in DIRECT_KINDS:
+        return False
+    if payload.get("nominations"):
         return False
     if kind in (DraftKind.ANSWER, DraftKind.VOTE, DraftKind.ROLE):
         return not payload.get("join_late") and not payload.get("coordinating")
@@ -220,7 +237,8 @@ class Draft:
       ``outcome``
     - catalog: ``content`` (the cleaned catalog file) and ``dropped`` (names left out)
     - answer: ``status``, ``join_late`` for an In while voting, and ``coordinating``, whether an
-      Out ends the member's coordinating
+      Out ends the member's coordinating. It, suggestion, role, and go_out have ``nominations``:
+      what the new answer does to the call's nominations (``nominations_change``), or ""
     - vote: ``proposal_id``, ``vote`` (False takes it back), and ``join_late``
     - suggestion: ``item_id``
     - role: ``role``, ``offered`` (False gives it up), and ``join_late``
@@ -247,6 +265,11 @@ class Draft:
     - hand_off: ``to``, the member ID
     - mark_done: ``state``, the call's state
     - call_off: ``note``, the reason or None, and ``state``, the call's state
+    - nominate: ``item_id``, or ``free_text`` and ``cuisine_id``, or ``dinnerbell_picks``; ``name``,
+      the place in words; and ``first``, whether no other nomination was live
+    - nomination_off: ``nomination_id``, ``name``, and ``last``, whether no other was live
+    - go_out: ``on``
+    - choose_out: ``out``
     - item_edit: ``item_id``, ``before`` (the item as drafted, ``item_snapshot``), and ``after``
       (the fields **Confirm** saves)
     - item_active: ``item_id``, ``active`` (what it becomes), and ``before``, the item as drafted
@@ -313,8 +336,15 @@ def day_words(day: date, today: date) -> str:
 PROPOSAL_CONFIRMED = "Confirmed. Your proposal is on the call."
 
 
-def offer_confirmed_text(path: OfferPath, *, item: str, slot: Slot, when: str) -> str:
+def offer_confirmed_text(path: OfferPath, *, item: str, slot: Slot, when: str, mode: Mode) -> str:
     """What a confirmed offer's card says it did, by how it was posted (``offers.Posted``)."""
+    if path is OfferPath.NOMINATE:
+        return (
+            f"Confirmed. {item} is nominated on {when}'s {slot.value} call, and you're in, with {ILL_GO_OUT} on. The "
+            "household decides together."
+        )
+    if path is OfferPath.ATTACH and mode is Mode.DINE_IN:
+        return f"Confirmed. {item} is one of the places to vote on for {when}'s {slot.value}."
     if path is OfferPath.ATTACH:
         return f"Confirmed. {item} is a pick on {when}'s {slot.value} call, and you're in to make it happen."
     if path is OfferPath.REPLACE:
@@ -331,35 +361,41 @@ def offer_confirmed_text(path: OfferPath, *, item: str, slot: Slot, when: str) -
 def proposal_lines(*, slot: Slot, when: str, join_late: bool, volunteers: bool, mode: Mode) -> tuple[str, ...]:
     """What confirming a proposal does (spec 6.14, **Drafts**): it's added to the vote, the
     member joins late when they aren't in (``calls.add_proposal`` with ``join_late``), and they
-    take the role the mode needs when they can and haven't offered it yet (``picks.volunteer``)."""
-    lines = [f"It's added to {when}'s {slot.value} vote as a proposal."]
+    take the role the mode needs when they can and haven't offered it yet (``picks.volunteer``).
+    A place to go out to (#57) needs nobody to do anything."""
+    added = "a proposal" if mode.home else "a place to go out to"
+    lines = [f"It's added to {when}'s {slot.value} vote as {added}."]
     if join_late:
         lines.append("You'll join late.")
-    if volunteers:
+    if volunteers and mode.home:
         lines.append(f"You'll be down to {DOING[mode]}.")
     return tuple(lines)
 
 
 class OfferOutcome(StrEnum):
-    """What posting an offer does to its slot's call that day (FR-5): ``offer_path``, with a
-    cooking offer for a day that has no call yet told apart, because it keeps that call from
-    opening (``offers.replaces_call``)."""
+    """What posting an offer does to its slot's call that day (FR-5): ``offer_path``, with an
+    offer to cook or go out for a day that has no call yet told apart, because it keeps that call
+    from opening (``offers.replaces_call``)."""
 
     JOIN = "join"
+    NOMINATE = "nominate"
     REPLACE = "replace"
     HOLD = "hold"
     ALONE = "alone"
 
 
 def offer_outcome(call: Event | None, mode: Mode, at: datetime, call_at: datetime) -> OfferOutcome:
-    """``at`` is the offer's time, and ``call_at`` when the slot's call opens that day: a
-    cooking offer holds the call only for a time after that (``offers.replaces_call``)."""
+    """``at`` is the offer's time, and ``call_at`` when the slot's call opens that day: an offer
+    to cook or go out holds the call only for a time after that (``offers.replaces_call``). Raises
+    ``offer_path``'s refusal for an offer to go out while the household decides together (#57)."""
     path = offer_path(call, mode, at)
+    if path is OfferPath.NOMINATE:
+        return OfferOutcome.NOMINATE
     if path is OfferPath.ATTACH:
         return OfferOutcome.JOIN
     if path is OfferPath.REPLACE:
         return OfferOutcome.REPLACE
-    if call is None and mode is Mode.COOK and at > call_at:
+    if call is None and mode in REPLACING_MODES and at > call_at:
         return OfferOutcome.HOLD
     return OfferOutcome.ALONE
 
@@ -413,9 +449,25 @@ class OfferPlan:
         )
 
 
-def offer_lines(plan: OfferPlan, *, slot: Slot, when: str, mode: Mode, item: str) -> tuple[str, ...]:
-    """What confirming an offer does, one of four (spec 6.14, **Drafts**), then the role the
-    offerer takes. ``when`` is the day in words, and ``item`` the item's name."""
+OUT_TOGETHER = "The household decides together, so the offer's time and seats don't apply."
+
+
+def offer_lines(plan: OfferPlan, *, slot: Slot, when: str, mode: Mode, item: str, capacity: int = 0) -> tuple[str, ...]:
+    """What confirming an offer does, one of five (spec 6.14, **Drafts**), then the role the
+    offerer takes, or, going out (#57), the seats. ``when`` is the day in words, and ``item`` the
+    item's name."""
+    if plan.outcome is OfferOutcome.NOMINATE:
+        return (
+            f"It becomes a nomination on {when}'s {slot.value} call, which is collecting answers, and you're in, with "
+            f"{ILL_GO_OUT} on.",
+            OUT_TOGETHER,
+            FIRST_PLACE_TELLS,
+        )
+    if plan.outcome is OfferOutcome.JOIN and not mode.home:
+        return (
+            f"It joins {when}'s {slot.value} vote as a place to go out to.",
+            OUT_TOGETHER,
+        )
     if plan.outcome is OfferOutcome.JOIN and plan.takes_over is not None:
         after = "and you're in" if plan.state is EventState.COLLECTING else "and its votes stay"
         first = (
@@ -433,13 +485,107 @@ def offer_lines(plan: OfferPlan, *, slot: Slot, when: str, mode: Mode, item: str
         first = f"No one can start a {slot.value} call for {when} while your offer is on."
     else:
         first = "It's posted as an offer of its own."
+    if not mode.home:
+        return (first, f"You'll go out to {item}, with {capacity} {spare_word(mode, capacity)} for others.")
     return (first, f"You'll {DOING[mode]}.")
+
+
+# Going out (#57, ADR 0013) -----------------------------------------------------------------------
+
+FIRST_PLACE_TELLS = (
+    "If no other place is nominated then, Dinnerbell messages each member who's in and hasn't said they'd go out."
+)
+BACK = "back"
+"""A change that brings the call's only nominations back into play (``nominations_change``)."""
+GONE = "gone"
+"""A change that takes the call's last live nomination out of play."""
+NOMINATIONS_LINES = {
+    BACK: (
+        "It brings back the only place nominated to go out to, so Dinnerbell messages each member who's in and hasn't "
+        "said they'd go out."
+    ),
+    GONE: (
+        f"It takes the last place nominated to go out to out of play, so everyone's {ILL_GO_OUT} turns off, and "
+        "Dinnerbell messages each other member who's in and had it on."
+    ),
+}
+"""What a card says when ``nominations_change`` finds one."""
+
+
+def nominations_change(
+    event: Event, nominations: Iterable[Nomination], responses: Iterable[Response], changed: Response | None
+) -> str:
+    """What saving ``changed`` does to whether the call has a live nomination (#57): ``BACK`` when it
+    had none and does then, ``GONE`` the other way round, and "" otherwise. Each messages people
+    (``call_context.nominated_again``, ``stay_home_unless_nominated``), so the assistant never does
+    it at once. It's the same whoever would hear, so a draft says nothing about others' answers."""
+    if changed is None or event.is_offer or event.state is not EventState.COLLECTING:
+        return ""
+    before, everyone = list(responses), list(nominations)
+    after = [r for r in before if r.member_id != changed.member_id] + [changed]
+    was, will = bool(live(everyone, before)), bool(live(everyone, after))
+    if was is will:
+        return ""
+    return BACK if will else GONE
+
+
+def nominate_lines(name: str | None, *, slot: Slot, when: str, turns_on: bool, first: bool) -> tuple[str, ...]:
+    """What confirming a nomination does (``going_out.nominate``): ``name`` is the place, or None
+    for **Let Dinnerbell pick**. Only the first live place messages people."""
+    what = f"nominates {name} as a place to go out to" if name else "asks Dinnerbell to pick a place to go out to"
+    lines = [f"It {what} for {when}'s {slot.value} call."]
+    if turns_on:
+        lines.append(f"It turns on {ILL_GO_OUT} for you.")
+    lines.append("When answers close, the household goes out if more of those in would go out than eat at home.")
+    if first:
+        lines.append(
+            "It's the first place nominated, so Dinnerbell messages each member who's in and hasn't said they'd go out."
+        )
+    return tuple(lines)
+
+
+def nomination_words(name: str | None) -> str:
+    """The member's own nomination in words, such as "your nomination of Taco Place"."""
+    return f"your nomination of {name}" if name else f"your {DINNERBELL_PICKS}"
+
+
+def nomination_off_lines(name: str | None, *, slot: Slot, when: str, last: bool) -> tuple[str, ...]:
+    """What confirming taking a nomination back does (``going_out.withdraw``)."""
+    lines = [f"It takes back {nomination_words(name)} on {when}'s {slot.value} call.", "Your answer stays as it is."]
+    if last:
+        lines.append(NOMINATIONS_LINES[GONE])
+    return tuple(lines)
+
+
+def go_out_lines(
+    *,
+    on: bool,
+    slot: Slot,
+    when: str,
+    counts_in: bool = False,
+    maybe: bool = False,
+    usual_offers: bool = False,
+) -> tuple[str, ...]:
+    """What turning **I'll go out** on or off does (``calls.offer_going_out``): on counts in someone
+    who isn't (``counts_in``), unless they said ``maybe``, which counts neither way."""
+    if not on:
+        home = () if maybe else ("You'll count for eating at home.",)
+        return (f"It turns off {ILL_GO_OUT} for {when}'s {slot.value} call.", *home)
+    lines = [f"It turns on {ILL_GO_OUT} for {when}'s {slot.value} call."]
+    if counts_in:
+        lines.append("You'll be in.")
+    if usual_offers:
+        lines.append(USUAL_OFFERS_ON)
+    if maybe:
+        lines.append(MAYBE_GO_OUT)
+    return tuple(lines)
 
 
 # What Confirm does for a call action (#251) -----------------------------------------------------
 
 ROLE_DOING = {RoleOffer.COOK: "cook", RoleOffer.PICKUP: "pick up", RoleOffer.ORDER: "order"}
 """What a role offer says the member will do, as the call's roster words it."""
+USUAL_OFFERS_ON = "Your usual offers from Preferences turn on."
 LATE_VOTE_WAITS = "Your votes show, and count once the coordinator says so."
 LATE_VOTE_COUNTS = "Your votes count, since answers closed early on your maybe."
 
@@ -470,7 +616,7 @@ def answer_lines(
         word = {Status.IN: "in for", Status.OUT: "out of", Status.MAYBE: "a maybe for"}[status]
         lines = [f"You'll be {word} {when}'s {slot.value} call."]
     if usual_offers:
-        lines.append("Your usual offers from Preferences turn on.")
+        lines.append(USUAL_OFFERS_ON)
     if withdraws_roles:
         lines.append("Your role offers are withdrawn.")
     if coordinating:
@@ -484,7 +630,7 @@ def vote_lines(
     """What confirming a vote does (``calls.vote``, ``calls.unvote``): someone who isn't in joins
     late first, as **I'm in (late)** and vote does; a late joiner's vote counts only once the
     coordinator says so, unless ``vote_counts``."""
-    pick = f"{name} ({mode.label.lower()})"
+    pick = pick_words(name, mode)
     if not vote:
         return (f"It takes back your vote for {pick}.",)
     lines = [f"It adds your vote for {pick}."]
@@ -663,7 +809,7 @@ class Narrowing:
 class Candidate:
     item: RankItem
     modes: tuple[Mode, ...]
-    """Every way it passes the filters, in ``MODE_ORDER``."""
+    """Every way it passes the filters, in ``ITEM_MODE_ORDER``."""
     reasons: tuple[str, ...]
     for_meal: bool
 
@@ -685,11 +831,11 @@ def reasons_snapshot(
 
 def _best_mode(item: RankItem, modes: Iterable[Mode], snapshot: RankingSnapshot) -> Mode:
     """Ranking's choice among an item's modes (step 4): the mode's own components, then
-    ``MODE_ORDER``."""
+    ``ITEM_MODE_ORDER``."""
 
     def key(mode: Mode) -> tuple[float, int]:
         parts = components(item, mode, snapshot)
-        return (-round(sum(parts[c] for c in MODE_COMPONENTS), 6), MODE_ORDER.index(mode))
+        return (-round(sum(parts[c] for c in MODE_COMPONENTS), 6), ITEM_MODE_ORDER.index(mode))
 
     return min(modes, key=key)
 
@@ -722,7 +868,7 @@ def narrowed(
         if cuisine and not any(cuisine in name_key(cuisine_names.get(t, "")) for t in item.cuisine_ids):
             continue
         found.setdefault(item.id, (item, []))[1].append(mode)
-    return {i: (item, tuple(m for m in MODE_ORDER if m in modes)) for i, (item, modes) in found.items()}
+    return {i: (item, tuple(m for m in ITEM_MODE_ORDER if m in modes)) for i, (item, modes) in found.items()}
 
 
 # Catalog drafts ----------------------------------------------------------------------------------

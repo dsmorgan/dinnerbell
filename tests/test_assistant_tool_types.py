@@ -33,7 +33,7 @@ from dinnerbell.domain.catalog import Mode, TagKind
 from dinnerbell.domain.events import EventState, RoleOffer, Status
 from dinnerbell.domain.guests import GuestInput
 from dinnerbell.domain.meals import MealInput, Slot
-from dinnerbell.services import call_admin, calls, guests, meals, offers
+from dinnerbell.services import call_admin, calls, going_out, guests, meals, offers
 from dinnerbell.services.assistant import admin, tools
 from dinnerbell.services.assistant.runtime import AssistantConfig
 from dinnerbell.services.assistant.tools import ToolResult, ToolSession
@@ -134,6 +134,33 @@ async def voting(house: House) -> None:
     await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house[ASKER].id)
 
 
+async def nominated(house: House) -> None:
+    """As ``answered``, and Kim nominates Taqueria to go out to."""
+    await answered(house)
+    taqueria = house.items["Taqueria"].id
+    await act(house, going_out.nominate, house["Kim"], await dinner_id(house), item_id=taqueria)
+
+
+async def own_nomination(house: House) -> dict[str, Any]:
+    """As ``answered``, and Sam nominates Taqueria; the baseline names it by its number."""
+    await answered(house)
+    taqueria = house.items["Taqueria"].id
+    mine = await act(house, going_out.nominate, house[ASKER], await dinner_id(house), item_id=taqueria)
+    return {"nomination": mine.id}
+
+
+async def tied(house: House) -> None:
+    """As ``nominated``, with Lee out, so the answers tie: Sam at home, Kim out. Sam coordinates."""
+    await nominated(house)
+    event_id = await dinner_id(house)
+    await act(house, calls.respond, house["Lee"], event_id, Status.OUT)
+    await act(house, calls.offer_role, house[ASKER], event_id, RoleOffer.PICKUP, True)
+    await act(house, calls.claim_coordinator, house[ASKER], event_id)
+    house.clock.now = RESPOND_BY
+    await house.tick()
+    assert (await house.event(event_id)).choosing_going_out
+
+
 async def decided(house: House) -> None:
     """As ``voting``, then Sam locks Taqueria (pickup), and it's the meal time."""
     await voting(house)
@@ -226,6 +253,7 @@ class Baseline:
 
 CALL = {"slot": "", "day": ""}
 NO_ROLES = {"way": "", "lead": "", "pickup": ""}
+NOMINATION = {"name": "", "cuisine": "", "dinnerbell_picks": False, "take_back": False, "nomination": 0}
 NO_EDIT = {
     "kind": "",
     "catalog": "",
@@ -264,7 +292,15 @@ BASELINES: dict[str, tuple[Baseline, ...]] = {
         Baseline(voting_with_pick, CALL | {"pick": 0, "name": "", "mode": "", "vote": True}, "by_number"),
     ),
     "draft_suggestion": (Baseline(answered, CALL | {"name": "Taqueria"}),),
-    "draft_role": (Baseline(answered, CALL | {"role": "pickup", "offer": True}),),
+    "draft_role": (
+        Baseline(answered, CALL | {"role": "pickup", "offer": True}),
+        Baseline(nominated, CALL | {"role": "go_out", "offer": True}, "go_out"),
+    ),
+    "draft_nomination": (
+        Baseline(answered, CALL | NOMINATION | {"name": "Taqueria"}),
+        Baseline(answered, CALL | NOMINATION | {"dinnerbell_picks": True}, "dinnerbell_picks"),
+        Baseline(own_nomination, CALL | NOMINATION | {"take_back": True}, "take_back"),
+    ),
     "draft_take_back_offer": (Baseline(offered, CALL),),
     "draft_invite_guest": (Baseline(answered, CALL | {"name": "Gwendolyn", "needs": []}),),
     "draft_guest_answer": (
@@ -316,6 +352,7 @@ BASELINES: dict[str, tuple[Baseline, ...]] = {
     "draft_call_off": (Baseline(voting, DINNER | {"reason": ""}),),
     "draft_close_window": (Baseline(voting, DINNER),),
     "draft_decision_time": (Baseline(voting, DINNER | {"move": "plus15"}),),
+    "draft_going_out_choice": (Baseline(tied, DINNER | {"choice": "go_out"}),),
     "draft_catalog_edit": (
         Baseline(nothing, NO_EDIT | {"name": "Taqueria", "meals": ["dinner"], "notes": "Cash only."}),
     ),
