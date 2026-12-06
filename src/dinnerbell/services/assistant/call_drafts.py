@@ -78,6 +78,7 @@ from dinnerbell.domain.events import (
     drops_coordinating,
     is_coordinator,
     late_vote_counts,
+    with_coordinating,
     with_details,
     with_going_out,
     with_late_join,
@@ -170,8 +171,9 @@ def predicted_answer(
     ctx: CallContext, actor: Member, kind: DraftKind, payload: Mapping[str, Any], now: datetime
 ) -> Response | None:
     """The answer a call action leaves, by the rules its use case applies: ``respond``,
-    ``offer_role``, ``offer_going_out``, ``save_details``, or ``guests.answer_for``. None for an
-    action that changes no answer. Under the call's lock, exactly what the use case will save."""
+    ``offer_role``, ``offer_going_out``, ``save_details``, ``guests.answer_for``, or
+    ``claim_coordinator``. None for an action that changes no answer. Under the call's lock,
+    exactly what the use case will save."""
     whose = int(payload["guest_id"]) if kind is DraftKind.GUEST_ANSWER else actor.id
     mine = ctx.response_of(whose)
     if kind is DraftKind.ANSWER:
@@ -193,6 +195,8 @@ def predicted_answer(
             return with_status(mine, whose, Status(str(payload["status"])), now)
         role = RoleOffer(str(payload["role"]))
         return with_offer(mine, whose, role, bool(payload["offered"]), now) or mine
+    if kind is DraftKind.COORDINATE:
+        return with_coordinating(ctx.event, mine, whose, now)
     return None
 
 
@@ -210,6 +214,14 @@ def saying_nominations(spec: DraftSpec, change: str) -> DraftSpec:
     a line on its card that says who hears. ``change`` is ``nominations_change``'s."""
     lines = (*spec.lines, NOMINATIONS_LINES[change]) if change else spec.lines
     return replace(spec, payload={**spec.payload, "nominations": change}, lines=lines)
+
+
+def check_nominations(payload: Mapping[str, Any], change: str) -> None:
+    """**Confirm**'s check that a draft messages nobody its card didn't say it would (#57):
+    ``change`` is what it does to the call's nominations now. A draft from before this rule has
+    no ``nominations``, and confirms as it did."""
+    if change and "nominations" in payload and change != payload["nominations"]:
+        raise EventRuleViolation(NOMINATIONS_CHANGED, code="stale_draft")
 
 
 def _with_nominations(ctx: CallContext, actor: Member, spec: DraftSpec, now: datetime) -> DraftSpec:
@@ -326,12 +338,12 @@ async def vote(
     """A vote for one of the call's picks (``calls.vote``), or taking it back (``calls.unvote``).
     Someone who isn't in joins late first, as the button that asks them does (``join_late``);
     a coordinator who isn't in votes without joining, as they always could. A call that isn't
-    voting gets ``check_can_vote``'s refusal before any pick is looked up, so it never says
-    which picks a call has."""
+    voting, or waits for a choice on going out (#57), gets ``check_can_vote``'s refusal before any
+    pick is looked up, so it never says which picks a call has."""
     ctx = await load(db, event)
     event = ctx.event
     mine = ctx.response_of(actor.id)
-    if event.state is not EventState.VOTING:
+    if event.state is not EventState.VOTING or event.choosing_going_out:
         check_can_vote(event, actor, mine)
     pick, item = find_pick(ctx, handle, name, mode)
     voted = actor.id in ctx.votes.get(pick.id, [])
@@ -673,12 +685,9 @@ async def coordinate(db: AsyncSession, actor: Member, event: Event, *, today: da
     joins = _coordinate_joins(ctx, actor)
     when, slot = _call_words(event, today)
     lines = coordinate_lines(slot=event.slot, when=when, joins=joins)
-    if joins == JOINS_IN:  # In can bring back their own nomination (#57)
-        answer = with_status(ctx.response_of(actor.id), actor.id, Status.IN, now)
-        change = nominations_change(event, ctx.nominations, ctx.responses, answer)
-        lines = (*lines, NOMINATIONS_LINES[change]) if change else lines
     payload = {"state": event.state.value, "joins": joins}
-    return DraftSpec(DraftKind.COORDINATE, payload, f"Coordinate {when}'s {slot} call", lines, event)
+    spec = DraftSpec(DraftKind.COORDINATE, payload, f"Coordinate {when}'s {slot} call", lines, event)
+    return _with_nominations(ctx, actor, spec, now)  # In can bring back their own nomination (#57)
 
 
 def _coordinate_joins(ctx: CallContext, actor: Member) -> str:
@@ -829,10 +838,8 @@ async def confirm(db: AsyncSession, actor: Member, draft: Draft, *, today: date,
     event = await drafted_call(db, actor, draft)
     run, payload = draft.run, draft.payload
     when, slot = _call_words(event, today)
-    if "nominations" in payload:  # a draft from before #57's rule has none
-        change = nominations_now(await load(db, event), actor, draft.kind, payload, now)
-        if change and change != payload["nominations"]:  # it would message people the card didn't say
-            raise EventRuleViolation(NOMINATIONS_CHANGED, code="stale_draft")
+    if "nominations" in payload and draft.kind is not DraftKind.COORDINATE:  # which checks its own first
+        check_nominations(payload, nominations_now(await load(db, event), actor, draft.kind, payload, now))
     if draft.kind is DraftKind.ANSWER:
         status = Status(str(payload["status"]))
         if payload.get("join_late"):
@@ -917,6 +924,8 @@ async def confirm(db: AsyncSession, actor: Member, draft: Draft, *, today: date,
         ctx = await load(db, event)
         if (ctx.event.state.value, _coordinate_joins(ctx, actor)) != (payload["state"], payload["joins"]):
             raise EventRuleViolation(CHANGED_SINCE, code="stale_draft")
+        check_claim_coordinator(ctx.event, actor, mine=ctx.response_of(actor.id))  # its reason comes first
+        check_nominations(payload, nominations_now(ctx, actor, draft.kind, payload, now))
         await calls.claim_coordinator(db, actor, event.id, run=run, now=now)
         return ActionConfirmed(event.id, f"Confirmed. You coordinate {when}'s {slot} call.")
     if draft.kind is DraftKind.POST_NOW:

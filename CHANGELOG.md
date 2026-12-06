@@ -27,6 +27,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - Upgrading runs migration 0049. It rebuilds the `event`, `proposal`, and `feedback` tables so their mode checks take `dine_in`, adds what the answers said about going out to `event`, adds `response.going_out`, false for every answer so far, and adds the empty `nomination` table. `dinnerbell serve` and `dinnerbell migrate` run it with foreign keys off, as they run every migration, and take a `pre-migrate-*` backup first; the rebuild keeps every row and ID. A large install can take a few seconds longer to start. To roll back, restore that backup: a downgrade refuses while any dine-in call, pick, feedback, or catalog item exists.
 - Migration `0050_assistant_gaps` lets the assistant store its new drafts. It rebuilds the small `assistant_draft` table and runs on start, as usual.
 - Migration `0051_assistant_going_out` does the same for its drafts about going out. A downgrade deletes only those drafts, which last 30 minutes.
+- If the assistant uses `claude-opus-5-5` with **Memory** on and a $2 monthly cap, raise the cap to $3 or more. Its instructions grew, so the most a short message can cost is now just over $2, and Admin > **Assistant** and the Assistant page say the cap is too low. Short messages still get answers, but once members' notes fill their space, a long conversation can be refused.
 
 ## [0.21.0] - 2026-12-02
 

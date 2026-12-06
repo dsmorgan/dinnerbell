@@ -351,6 +351,19 @@ async def _offer_plan(
     return OfferPlan(outcome, call.id, call.run, call.state, takes_over=existing.mode if existing else None)
 
 
+async def _offer_nominations(
+    db: AsyncSession, actor: Member, call: Event | None, plan: OfferPlan, now: datetime
+) -> str:
+    """What an offer that joins a call as a pick does to its nominations (``nominations_change``,
+    #57): it answers the offerer In, which can bring back their own. One that nominates says
+    on every card that a first place messages people."""
+    if call is None or plan.outcome is not OfferOutcome.JOIN:
+        return ""
+    ctx = await load(db, call)
+    answer = with_status(ctx.response_of(actor.id), actor.id, Status.IN, now)
+    return nominations_change(ctx.event, ctx.nominations, ctx.responses, answer)
+
+
 async def _check_nomination(db: AsyncSession, actor: Member, call: Event, item: CatalogItem, now: datetime) -> None:
     """What ``going_out.add_nomination`` refuses for an offer to go out on a call taking answers
     (#57), besides a place that doesn't fit, which waits for Confirm: someone else's nomination of
@@ -391,11 +404,8 @@ async def draft_offer(db: AsyncSession, actor: Member, key: str, request: OfferR
     plan = await _offer_plan(db, actor, call, item, request, today=today, zone=zone, now=now, drafting=True)
     when = day_words(request.day, today)
     lines = offer_lines(plan, slot=request.slot, when=when, mode=request.mode, item=item.name, capacity=capacity)
-    if call is not None and plan.outcome is OfferOutcome.JOIN:  # its In can bring back their nomination (#57)
-        ctx = await load(db, call)
-        answer = with_status(ctx.response_of(actor.id), actor.id, Status.IN, now)
-        change = nominations_change(ctx.event, ctx.nominations, ctx.responses, answer)
-        lines = (*lines, NOMINATIONS_LINES[change]) if change else lines
+    change = await _offer_nominations(db, actor, call, plan, now)
+    lines = (*lines, NOMINATIONS_LINES[change]) if change else lines
     local = moment.astimezone(zone)
     payload = {
         "item_id": item.id,
@@ -405,6 +415,7 @@ async def draft_offer(db: AsyncSession, actor: Member, key: str, request: OfferR
         "at": f"{local:%H:%M}",
         "capacity": capacity,
         "plan": plan.to_json(),
+        "nominations": change,
     }
     doing = request.mode.verb if request.mode.home else "go out to"
     if plan.outcome in (OfferOutcome.JOIN, OfferOutcome.NOMINATE):  # its time and servings are the call's
@@ -705,7 +716,8 @@ async def _confirm_offer(db: AsyncSession, actor: Member, draft: Draft, now: dat
 
     async def expect(call: Event | None, path: OfferPath) -> None:
         """Still what the card said: the same outcome on the same run of the same call, in the
-        same state, taking over the same pick. Then use the draft."""
+        same state, taking over the same pick, and messaging nobody new about the places nominated
+        (#57). Then use the draft."""
         today, zone = await _today(db, actor.household_id, now)
         item = await CatalogRepository(db).item(actor.household_id, int(payload["item_id"]))
         if item is None:  # pragma: no cover - an item is taken off the catalog, never deleted
@@ -717,6 +729,7 @@ async def _confirm_offer(db: AsyncSession, actor: Member, draft: Draft, now: dat
             raise EventRuleViolation(
                 f"That changed since the draft. Now: {line} Ask the assistant for a new draft.", code="stale_draft"
             )
+        call_drafts.check_nominations(payload, await _offer_nominations(db, actor, call, plan, now))
         await _use(db, draft, actor, now)
 
     posted = await offers.post_offer(db, actor, data, now=now, expect=expect)

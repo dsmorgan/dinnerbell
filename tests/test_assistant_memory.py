@@ -41,7 +41,7 @@ from dinnerbell.domain.assistant_memory import Fact
 from dinnerbell.domain.preferences import Stance
 from dinnerbell.services import members as member_service
 from dinnerbell.services import reset
-from dinnerbell.services.assistant import conversation, history, memory, prompt, retention, tools
+from dinnerbell.services.assistant import admin, conversation, history, memory, prompt, retention, tools
 from dinnerbell.services.assistant.conversation import Assistant, least_private_call_micros
 from dinnerbell.services.assistant.tools import ToolResult, ToolSession
 from dinnerbell.services.database import open_database
@@ -1188,3 +1188,34 @@ def test_the_notes_buttons_keep_one_primary_per_card(remembering: TestClient, mi
         assert [t for t, c in found if "primary" in c] == (["Save"] if "edit=" in path else [])
         assert ("Cancel" in [t for t, _ in found]) is ("edit=" in path)
         assert all(c == ["button"] for t, c in found if t in ("Edit", "Cancel"))
+
+
+async def test_opus_with_full_memory_at_two_dollars_warns_and_refuses_only_a_long_conversation(
+    house: House, helper: Assistant, model: Attacker
+) -> None:
+    """The changelog's upgrade note. The largest memory block there can be puts the smallest private
+    message over $2, so the pages say the cap is too low. Notes full of ordinary text take half
+    those bytes once quoted, so a short message is answered, until a long conversation is too
+    much for the cap. $3 is enough for both."""
+    for who in ("Alex", "Sam", "Kim", "Lee"):
+        for n in range(am.MAX_FACTS):
+            await plant(house, who, f"likes soup number {n:02} ".ljust(am.MAX_FACT_CHARS, "y"))
+
+    async def warned() -> bool:
+        async with house.sessionmaker() as db:
+            view = await admin.assistant_admin(db, helper.config, house["Alex"], now=house.clock())
+            notice = await conversation.at_cap_notice(db, helper.config, house["Kim"], house.clock())
+        assert view.cap_below_one_call is (notice == conversation.PAGE_CAP_TOO_LOW)
+        return view.cap_below_one_call
+
+    await remember(house, helper, model="claude-opus-5-5", cap_dollars=2)
+    assert await warned()
+    assert (await say(house, helper, "Kim", "Hi")).text == "OK"
+    assert len(model.requests) == 1 and "likes soup number 19" in json.dumps(model.requests[0]["messages"])
+    long = "soup " * (conversation.MAX_MESSAGE_CHARS // 5 - 1)
+    replies = [(await say(house, helper, "Kim", long)).text for _ in range(6)]
+    assert replies[0] == "OK" and replies[-1] == conversation.CAP_BELOW_ONE_CALL
+
+    await remember(house, helper, model="claude-opus-5-5", cap_dollars=3)
+    assert not await warned()
+    assert (await say(house, helper, "Kim", long)).text == "OK"

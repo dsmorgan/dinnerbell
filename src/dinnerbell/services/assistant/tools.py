@@ -220,8 +220,8 @@ LOOK_UP_CATALOG_ITEMS = Tool(
         "Look up the household's catalog of places and home meals. Call this whenever the member "
         "asks what's in the catalog, whether a place or dish is there, or what has a tag such as a "
         "cuisine or a dietary tag. Returns active items in name order, at most 25, with each item's "
-        "name, kind (home or restaurant), tags, modes (cook, pickup, delivery, and dine_in for a place "
-        "marked to go out to), and meals (breakfast, lunch, dinner); more is true when more items matched."
+        "name, kind (home or restaurant), tags, modes (cook, pickup, delivery, dine_in), and meals "
+        "(breakfast, lunch, dinner); more is true when more items matched."
     ),
     input_schema={
         "type": "object",
@@ -449,9 +449,8 @@ FIND_CANDIDATES = Tool(
         "before draft_proposal, and whenever the member asks what fits, what's new, or what they haven't "
         "had in a while. Before voting opens it returns an error: tell the member to ask again once voting "
         "opens. Narrow with not_eaten_in_days (0 for any), cuisine (text a cuisine contains, or an empty "
-        "string), and mode (cook, pickup, delivery, dine_in, or an empty string). Once the household is going "
-        "out, the candidates are places to go out to, in dine_in. It never says why something is missing, and you "
-        "mustn't guess."
+        "string), and mode (cook, pickup, delivery, dine_in, or an empty string). In a vote on "
+        "where to go out, they're places, in dine_in. It never says why something is missing, and you mustn't guess."
     ),
     input_schema={
         "type": "object",
@@ -504,8 +503,7 @@ DRAFT_PROPOSAL = Tool(
         "Draft a proposal for the member: one of a voting call's candidates, by the name and in a mode "
         "find_candidates returned. Dinnerbell shows the member the draft with Confirm and Cancel, and nothing "
         "changes until they confirm. The draft says what Confirm does, such as joining late or taking the role "
-        "the mode needs. In a vote among places to go out to, it adds a place, in dine_in. Returns the draft's ID "
-        "and what Confirm will do."
+        "the mode needs. Returns the draft's ID and what Confirm will do."
     ),
     input_schema={
         "type": "object",
@@ -549,18 +547,17 @@ DRAFT_OFFER = Tool(
     name="draft_offer",
     description=(
         "Draft an offer for the member: they cook, pick up, or order something already in the catalog, or go out "
-        "to eat at a catalog restaurant (dine_in, any restaurant), for a meal on a day, with servings or seats to "
-        "spare. Use an item's name exactly as look_up_catalog_items returned it; "
+        "to any restaurant in it (dine_in), for a meal on a day, with servings or seats to spare. Use an "
+        "item's name exactly as look_up_catalog_items returned it; "
         "something new needs draft_catalog_items first. Dinnerbell shows the member the draft with Confirm and "
         "Cancel, and nothing changes until they confirm. The draft says what Confirm does: join an open call as "
-        "a pick, or, to go out while it takes answers, as a nomination; replace a scheduled call; keep the day's "
-        "call from opening; or stand on its own."
+        "a pick or a nomination, replace a scheduled call, keep the day's call from opening, or stand on its own."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "The catalog item's name."},
-            "mode": {"type": "string", "enum": PICK_MODES, "description": "How it comes, or dine_in to go out."},
+            "mode": {"type": "string", "enum": PICK_MODES, "description": "How it comes."},
             "slot": {"type": "string", "enum": [s.value for s in Slot], "description": "The meal."},
             "day": {"type": "string", "description": "today, tomorrow, or YYYY-MM-DD."},
             "time": {
@@ -569,7 +566,7 @@ DRAFT_OFFER = Tool(
             },
             "spare_servings": {
                 "type": "integer",
-                "description": "How many others it feeds, or seats, guests included, 1 to 20. 0 for the usual 3.",
+                "description": "How many others it feeds or seats, guests included, 1 to 20. 0 for the usual 3.",
             },
         },
         "required": ["name", "mode", "slot", "day", "time", "spare_servings"],
@@ -594,7 +591,7 @@ DRAFT_CATALOG_ITEMS = Tool(
     description=(
         "Draft new catalog items for the member, as a Dinnerbell catalog file: YAML starting with version: 1, "
         "then restaurants and home_meals lists. A restaurant has name, cuisine (a list), and optionally tags, "
-        "modes (pickup, delivery, dine_in for a place to go out to), meals (breakfast, lunch, dinner), url, "
+        "modes (pickup, delivery, dine_in), meals (breakfast, lunch, dinner), url, "
         "order_url, and notes; a home meal has "
         "name, cuisine, and optionally tags, meals, servings, url, and notes. Leave out cooks and active. "
         "Items the catalog has already are dropped and listed. Dinnerbell shows the member the draft with "
@@ -709,7 +706,8 @@ async def look_up_call_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     outing = going_out_drafts.state(loaded, ctx.actor, label=ctx.session.label)
     if outing is not None:
         found["going_out"] = outing
-    if loaded.event.state not in {EventState.SCHEDULED, EventState.COLLECTING}:
+    unsettled = loaded.event.state in {EventState.SCHEDULED, EventState.COLLECTING}
+    if not unsettled and not loaded.event.choosing_going_out:  # a tie hides them, as on the page (#57)
         found["picks"] = [
             {
                 "pick": p.id,
@@ -727,11 +725,10 @@ LOOK_UP_CALL = Tool(
     description=(
         "Look up a call: its meal, day, state, meal time, and the roles someone offered; the member's own answer "
         "(in, out, maybe, or none), whether they joined late, the roles they offered, go_out (their I'll go out), "
-        "and their suggestions; going_out, when places are nominated to go out to: each place, who nominated it, "
-        "whether it counts, and how many would go out or eat at home so far, then a tie with who chooses and by when, "
-        "or why the household goes out or stays in; and, once voting opens, its picks, each with a "
-        "number for draft_vote, a name (a place a member typed reads as "
-        "a member's own idea), a mode, and whether the member votes for each. Call this before "
+        "and their suggestions; going_out: the places nominated, by whom, and the count each way so far, then a tie "
+        "with who chooses and by when, or what came of it; and, once voting opens, its picks, each with a "
+        "number for draft_vote, a name (one a member typed reads as a member's own idea), a mode, "
+        "and whether the member votes for each. Call this before "
         "draft_vote, and whenever the member asks where they stand. It never says how anyone else voted, or answered "
         "beyond that."
     ),
@@ -793,7 +790,7 @@ DRAFT_ANSWER = Tool(
         "means joining late; out and maybe aren't possible then."
         + at_once(
             "joining late, an out that ends their coordinating, an answer that completes the call's answers, or one "
-            "that leaves no place nominated to go out to or brings the only one back"
+            "that ends the last nomination or brings back the only one"
         )
     ),
     input_schema={
@@ -899,17 +896,16 @@ DRAFT_ROLE = Tool(
     name="draft_role",
     description=(
         'Put the member down for a role on a call, such as "put me down for pickup", or take them off one: cook, '
-        "pickup, or order. go_out turns their I'll go out on or off instead: it needs a place nominated and answers "
-        "open, and counts them for going out when answers close. Taking one counts them in. While the call is voting, "
-        "someone who isn't in joins late first, as a draft."
-        + at_once("joining late first, completing the call's answers, or bringing back the only place nominated")
+        "pickup, or order; or go_out, their I'll go out, while answers are open and a place is nominated. Taking one "
+        "counts them in. While the call is voting, someone who isn't in joins late first, as a draft."
+        + at_once("joining late first, completing the call's answers, or bringing back the only nomination")
     ),
     input_schema={
         "type": "object",
         "properties": {
             **CALL_PROPERTIES,
-            "role": {"type": "string", "enum": [*ROLE_NAMES, GO_OUT_ROLE], "description": "The role, or go_out."},
-            "offer": {"type": "boolean", "description": "true to take it or turn it on, false to give it up."},
+            "role": {"type": "string", "enum": [*ROLE_NAMES, GO_OUT_ROLE], "description": "The role."},
+            "offer": {"type": "boolean", "description": "true to take it, false to give it up."},
         },
         "required": ["slot", "day", "role", "offer"],
         "additionalProperties": False,
@@ -1147,25 +1143,19 @@ NOMINATION_FIELDS = ("slot", "day", "name", "cuisine", "dinnerbell_picks", "take
 DRAFT_NOMINATION = Tool(
     name="draft_nomination",
     description=(
-        "Draft nominating a place to go out to for a call, while its answers are open and the member is in: a "
-        "restaurant by name, any in the catalog, or a new one with its cuisine; or, with dinnerbell_picks, Let "
-        "Dinnerbell pick. Or, with take_back, draft taking back the member's own nomination." + DRAFTS
+        "Draft nominating a place to go out to, while answers are open and the member is in: any catalog "
+        "restaurant, a new one with its cuisine, or, with dinnerbell_picks, Let Dinnerbell pick. With take_back, "
+        "draft taking back the member's own." + DRAFTS
     ),
     input_schema={
         "type": "object",
         "properties": {
             **CALL_PROPERTIES,
-            "name": {"type": "string", "description": "The place's name, or an empty string."},
-            "cuisine": {
-                "type": "string",
-                "description": "The cuisine of a place the catalog doesn't have, or an empty string.",
-            },
-            "dinnerbell_picks": {"type": "boolean", "description": "true for Let Dinnerbell pick, with no name."},
-            "take_back": {"type": "boolean", "description": "true to take one back, false to nominate."},
-            "nomination": {
-                "type": "integer",
-                "description": "To take one back, its number from look_up_call, or 0 to use name. Otherwise 0.",
-            },
+            "name": {"type": "string", "description": "The place, or empty."},
+            "cuisine": {"type": "string", "description": "A new place's, or empty."},
+            "dinnerbell_picks": {"type": "boolean", "description": "With name empty."},
+            "take_back": {"type": "boolean"},
+            "nomination": {"type": "integer", "description": "With take_back, its number, or 0 to use name."},
         },
         "required": list(NOMINATION_FIELDS),
         "additionalProperties": False,
@@ -1646,9 +1636,8 @@ LOOK_UP_COORDINATING = Tool(
         COORDINATOR + "Look up a call the member coordinates: who's in, as labels, with the roles each offered; "
         "guests_in; while voting, each pick's number, name, mode, and whether it's tied, and shuffles_left; once "
         "decided, the decision: name, mode, ways the place allows, meal_time, who has each role, and whether you "
-        "wait on the coordinator to choose roles; and going_out, whether the household goes out, or a tie to choose. "
-        "Never anyone's vote or a tally. Call it before the other "
-        "coordinating drafts."
+        "wait on the coordinator to choose roles; and going_out, as look_up_call's. Never anyone's vote or a tally. "
+        "Call it before the other coordinating drafts."
     ),
     input_schema={
         "type": "object",
@@ -1691,8 +1680,7 @@ DRAFT_DECIDE = Tool(
         COORDINATOR + 'Draft deciding a voting call on one pick now, such as "lock the taco place": a lock, or with '
         "break_tie, breaking a tie between tied picks. Send the pick's number from look_up_coordinating, or 0 with "
         "a name and mode. Optionally assign its roles too: way, lead (who cooks or orders), and pickup (who picks "
-        "up), each by label; empty for the first volunteer, and for a place to go out to, which has no roles."
-        + CONFIRMS
+        "up), each by label; empty for the first volunteer, or for dine_in." + CONFIRMS
     ),
     input_schema={
         "type": "object",
@@ -1802,8 +1790,8 @@ async def draft_hand_off_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
         event,
         _text(raw, "to", empty=False),
         labels=ctx.session.pseudonyms,
-        label=ctx.session.label,
         today=today,
+        now=ctx.now,
     )
     return await _keep_action(ctx, spec)
 
@@ -1946,15 +1934,13 @@ OUT_CHOICES = {"go_out": True, "stay_in": False}
 DRAFT_GOING_OUT_CHOICE = Tool(
     name="draft_going_out_choice",
     description=(
-        COORDINATOR + "When a call's answers tied on going out, draft the choice for the whole household: go out or "
-        "stay in. An admin who isn't the coordinator chooses on the call's page or in Slack, not through you."
-        + CONFIRMS
+        COORDINATOR + "When a call's answers tied on going out, draft the choice for the household." + CONFIRMS
     ),
     input_schema={
         "type": "object",
         "properties": {
             **CALL_PROPERTIES,
-            "choice": {"type": "string", "enum": list(OUT_CHOICES), "description": "go_out or stay_in."},
+            "choice": {"type": "string", "enum": list(OUT_CHOICES)},
         },
         "required": ["slot", "day", "choice"],
         "additionalProperties": False,
@@ -2086,9 +2072,7 @@ DRAFT_CATALOG_EDIT = Tool(
                 "description": "off hides it and keeps its history; back undoes that. Then send no other change.",
             },
             "new_name": {"type": "string"},
-            "modes": _list_of(
-                "A restaurant's ways, replacing them. dine_in marks a place to go out to.", RESTAURANT_MODES
-            ),
+            "modes": _list_of("A restaurant's ways, replacing them.", RESTAURANT_MODES),
             "meals": _list_of("Replacing them.", MEAL_NAMES),
             "add_tags": _list_of(),
             "remove_tags": _list_of(),

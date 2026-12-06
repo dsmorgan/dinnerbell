@@ -37,7 +37,13 @@ from dinnerbell.domain.assistant_drafts import (
 )
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import CHOOSING_GOING_OUT, EventRuleViolation, EventState, GoingOut, RoleOffer, Status
-from dinnerbell.domain.going_out import ALREADY_CHOSEN, STAYING_IN_NOTE
+from dinnerbell.domain.going_out import (
+    ALREADY_CHOSEN,
+    NO_NOMINATION,
+    NOMINATED_ENOUGH,
+    NOMINATIONS_CLOSED,
+    STAYING_IN_NOTE,
+)
 from dinnerbell.domain.guests import GuestInput
 from dinnerbell.domain.labels import DINNERBELL_PICKS, ILL_GO_OUT
 from dinnerbell.domain.meals import Slot
@@ -93,8 +99,12 @@ async def act(house: House, use_case: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 async def tool(house: House, name: str, args: dict[str, Any], *, who: str = "Sam", private: bool = True) -> ToolResult:
+    """Run a tool as ``who``, Member 1. The others are Members 2 to 4, in the order Kim, Sam, Alex, Lee."""
     member = house[who]
-    session = ToolSession(key=DM if private else THREAD, pseudonyms=Pseudonyms().with_member(member.id))
+    labels = Pseudonyms().with_member(member.id)
+    for other in ("Kim", "Sam", "Alex", "Lee"):
+        labels = labels.with_member(house[other].id)
+    session = ToolSession(key=DM if private else THREAD, pseudonyms=labels)
     async with house.sessionmaker() as db:
         return await tools.run_tool(
             name, args, db=db, member=member, private=private, now=house.clock(), session=session
@@ -240,6 +250,32 @@ async def test_a_tie_says_who_chooses_and_by_when(house: House) -> None:
         assert found["coordinator"].startswith("Member ")
 
 
+async def test_a_call_called_off_during_a_tie_says_nothing_about_going_out(house: House) -> None:
+    event_id = await tied(house)
+    await act(house, calls.cancel_call, house["Alex"], event_id)
+    event = await house.event(event_id)
+    assert (event.state, event.going_out) == (EventState.CANCELLED, GoingOut.TIED)
+    found = await looked_up(house)
+    assert "call" in found and "going_out" not in found and "picks" not in found
+
+
+async def test_the_picks_stay_hidden_until_the_choice_is_made(house: House) -> None:
+    """As on the page and in Slack. The vote's refusal doesn't say which picks there are either."""
+    event_id = await tied(house)
+    names = {p.item_id for p in (await house.context(event_id)).proposals}
+    assert names  # there are picks to hide
+    assert not (await looked_up(house)).get("picks")
+    seen = json.loads((await tool(house, "look_up_coordinating", DINNER, who="Kim")).content)
+    assert "picks" not in seen and "shuffles_left" not in seen
+    real = next(p for p in (await house.context(event_id)).picks if p.item_id is not None)
+    vote = DINNER | {"pick": 0, "mode": "", "vote": True}
+    for wanted in ({"name": "", "pick": real.id}, {"name": "Siam Garden"}, {"name": "No Such Place"}):
+        assert await refused(house, "draft_vote", vote | wanted) == CHOOSING_GOING_OUT
+    await act(house, going_out.choose, house["Kim"], event_id, out=False)
+    assert (await looked_up(house))["picks"]
+    assert json.loads((await tool(house, "look_up_coordinating", DINNER, who="Kim")).content)["picks"]
+
+
 async def test_a_settled_call_says_what_came_of_it(house: House) -> None:
     event_id = await tied(house)
     await act(house, going_out.choose, house["Kim"], event_id, out=False)
@@ -347,7 +383,13 @@ async def test_nominating_is_refused_as_the_page_refuses_it(house: House) -> Non
     house.clock.now = RESPOND_BY
     await house.tick()
     await refused(house, "draft_nomination", NOMINATION | {"name": "Siam Garden"})
-    await refused(house, "draft_nomination", NOMINATION | {"take_back": True}, who="Kim")
+
+
+async def test_taking_one_back_is_refused_once_answers_close(house: House) -> None:
+    """A tie keeps the nominations, so Sam still has one to take back."""
+    event_id = await tied(house)
+    assert any(n.member_id == house["Sam"].id for n in (await house.context(event_id)).nominations)
+    assert await refused(house, "draft_nomination", NOMINATION | {"take_back": True}) == NOMINATIONS_CLOSED
 
 
 async def test_a_draft_never_says_a_place_doesnt_fit_and_confirm_refuses_it(house: House) -> None:
@@ -370,6 +412,36 @@ async def test_a_second_nomination_that_would_become_the_first_is_refused_at_con
     await act(house, going_out.withdraw, house["Kim"], event_id, hers.id)
     assert await stale(house, "Sam", row) == going_out_drafts.TELLS_NOW
     assert (await house.context(event_id)).nominations == []
+
+
+async def test_confirm_says_the_member_isnt_in_before_who_would_hear(house: House) -> None:
+    event_id = await collecting(house)
+    hers = await nominate(house, "Kim", event_id)
+    row = await drafted(house, "draft_nomination", NOMINATION | {"name": "Taco Place"})
+    await act(house, going_out.withdraw, house["Kim"], event_id, hers.id)
+    await act(house, calls.respond, house["Sam"], event_id, Status.OUT)
+    await stale(house, "Sam", row, "not_in")
+
+
+@pytest.mark.parametrize("take_back", [True, False])
+async def test_confirm_says_answers_closed_before_who_would_hear(house: House, take_back: bool) -> None:
+    """Drafted while Kim's place was nominated too. She takes hers back, and the answers tie."""
+    event_id = await collecting(house, "Alex", "Sam", "Kim", "Lee")
+    hers = await nominate(house, "Kim", event_id)
+    house.clock.now = RESPOND_BY - timedelta(minutes=5)
+    if take_back:
+        await nominate(house, "Sam", event_id, "Taco Place")
+        row = await drafted(house, "draft_nomination", NOMINATION | {"take_back": True})
+        await act(house, calls.offer_going_out, house["Lee"], event_id, True)
+        await act(house, calls.offer_going_out, house["Kim"], event_id, False)
+    else:
+        row = await drafted(house, "draft_nomination", NOMINATION | {"name": "Taco Place"})
+    await act(house, going_out.withdraw, house["Kim"], event_id, hers.id)
+    house.clock.now = RESPOND_BY
+    await house.tick()
+    ctx = await house.context(event_id)
+    assert ctx.event.state is EventState.VOTING and len(ctx.live_nominations) == int(take_back)
+    assert await stale(house, "Sam", row, "responses_closed") == NOMINATIONS_CLOSED
 
 
 async def test_taking_back_the_last_nomination_says_who_hears(house: House) -> None:
@@ -424,7 +496,8 @@ async def test_taking_one_back_that_became_the_last_is_refused_at_confirm(house:
 async def test_ill_go_out_is_at_once_in_private_and_a_draft_in_a_thread(house: House) -> None:
     event_id = await collecting(house)
     on, off = (DINNER | {"role": "go_out", "offer": offer} for offer in (True, False))
-    await refused(house, "draft_role", on)  # nothing nominated
+    for private in (True, False):  # nothing nominated, so a thread gets no draft either
+        assert await refused(house, "draft_role", on, private=private) == NO_NOMINATION
     await nominate(house, "Kim", event_id)
     row = await drafted(house, "draft_role", on, private=False)
     assert (row.kind, row.title) == ("go_out", f"Turn on {ILL_GO_OUT} for today's dinner call")
@@ -504,6 +577,64 @@ async def test_an_offer_at_home_says_when_it_brings_back_the_only_nomination(hou
     assert len((await house.context(event_id)).live_nominations) == 1
 
 
+@pytest.mark.parametrize("name", ["draft_coordinate", "draft_offer"])
+async def test_coordinating_or_an_offer_that_would_now_message_people_is_refused(house: House, name: str) -> None:
+    """Drafted while Kim's place was nominated, so the card said nothing about messaging people."""
+    event_id = await sams_only(house, Status.OUT)
+    hers = await nominate(house, "Kim", event_id, "Taco Place")
+    row = await drafted(house, name, DINNER if name == "draft_coordinate" else offer("Taqueria", "pickup"))
+    assert row.payload["nominations"] == "" and NOMINATIONS_LINES[BACK] not in row.lines
+    await act(house, going_out.withdraw, house["Kim"], event_id, hers.id)
+    before = told(await house.outbox(), "going_out_nominated")
+    assert await stale(house, "Sam", row) == call_drafts.NOMINATIONS_CHANGED
+    ctx = await house.context(event_id)
+    assert ctx.live_nominations == [] and ctx.event.coordinator_id != house["Sam"].id
+    assert told(await house.outbox(), "going_out_nominated") == before
+
+
+async def test_a_hand_off_says_when_it_brings_back_the_only_nomination(house: House) -> None:
+    event_id = await sams_only(house, Status.OUT)
+    await act(house, calls.claim_coordinator, house["Kim"], event_id)
+    row = await drafted(house, "draft_hand_off", DINNER | {"to": "Member 2"}, who="Kim")
+    assert row.payload == {"to": house["Sam"].id, "nominations": BACK} and row.lines[-1] == NOMINATIONS_LINES[BACK]
+    await confirm(house, "Kim", row)
+    ctx = await house.context(event_id)
+    assert len(ctx.live_nominations) == 1 and ctx.event.coordinator_id == house["Sam"].id
+
+
+async def test_a_hand_off_that_would_now_message_people_is_refused(house: House) -> None:
+    event_id = await sams_only(house, Status.OUT)
+    await act(house, calls.claim_coordinator, house["Kim"], event_id)
+    hers = await nominate(house, "Kim", event_id, "Taco Place")
+    row = await drafted(house, "draft_hand_off", DINNER | {"to": "Member 2"}, who="Kim")
+    assert row.payload["nominations"] == "" and NOMINATIONS_LINES[BACK] not in row.lines
+    await act(house, going_out.withdraw, house["Kim"], event_id, hers.id)
+    assert await stale(house, "Kim", row) == call_drafts.NOMINATIONS_CHANGED
+    ctx = await house.context(event_id)
+    assert ctx.live_nominations == [] and ctx.event.coordinator_id == house["Kim"].id
+
+
+async def test_an_answer_found_to_message_people_under_the_lock_drafts_and_says_so(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kim takes hers back after the tool read the call and before it acts."""
+    event_id = await collecting(house)
+    await nominate(house, "Sam", event_id)
+    hers = await nominate(house, "Kim", event_id, "Taco Place")
+    answer = call_drafts.answer
+
+    async def then_kim_withdraws(*args: Any, **kwargs: Any) -> Any:
+        spec = await answer(*args, **kwargs)
+        assert spec.payload["nominations"] == ""
+        await act(house, going_out.withdraw, house["Kim"], event_id, hers.id)
+        return spec
+
+    monkeypatch.setattr(call_drafts, "answer", then_kim_withdraws)
+    row = await drafted(house, "draft_answer", DINNER | {"answer": "out"})
+    assert row.payload["nominations"] == GONE and row.lines[-1] == NOMINATIONS_LINES[GONE]
+    assert len((await house.context(event_id)).live_nominations) == 1
+
+
 @pytest.mark.parametrize("answer", ["out", "maybe"])
 async def test_ending_the_last_nomination_drafts(house: House, answer: str) -> None:
     event_id = await collecting(house)
@@ -573,6 +704,30 @@ async def test_an_offer_while_answers_are_open_becomes_a_nomination(house: House
     assert await going(house, event_id, "Lee")
     again = await refused(house, "draft_offer", offer("Siam Garden"), who="Kim")
     assert "is nominated already" in again
+
+
+async def test_an_offer_past_three_nominations_is_refused(house: House) -> None:
+    event_id = await collecting(house)
+    for place in ("Noodle Bar", "Taco Place", "Siam Garden"):
+        await nominate(house, "Sam", event_id, place)
+    assert await refused(house, "draft_offer", offer("Taqueria")) == NOMINATED_ENOUGH
+    # Out, his three don't count, but the offer answers In, which brings them back.
+    await nominate(house, "Kim", event_id, dinnerbell_picks=True)
+    await act(house, calls.respond, house["Sam"], event_id, Status.OUT)
+    assert await refused(house, "draft_offer", offer("Taqueria")) == NOMINATED_ENOUGH
+
+
+async def test_an_offer_takes_the_place_of_the_members_own_returning_nomination(house: House) -> None:
+    """It's one of three, so it fits only because it replaces the one it names."""
+    event_id = await collecting(house)
+    for place in ("Noodle Bar", "Taco Place", "Siam Garden"):
+        await nominate(house, "Sam", event_id, place)
+    await act(house, calls.respond, house["Sam"], event_id, Status.OUT)
+    await confirm(house, "Sam", await drafted(house, "draft_offer", offer("Noodle Bar")))
+    live = (await house.context(event_id)).live_nominations
+    assert sorted(n.item_id or 0 for n in live) == sorted(
+        house.items[place].id for place in ("Noodle Bar", "Taco Place", "Siam Garden")
+    )
 
 
 async def test_an_offer_for_a_day_with_no_call_yet_holds_it_and_says_the_seats(house: House) -> None:
