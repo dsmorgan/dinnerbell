@@ -599,7 +599,7 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
     if outing is GoingOut.NO_PLACE:
         await publish(db, ctx, *going_out_no_place(ctx), now=now)
     if tied:
-        await publish(db, ctx, *going_out_to_choose(ctx), now=now)
+        await publish(db, ctx, *going_out_to_choose(ctx, picked=picked is not None), now=now)
     elif not single:
         await publish(db, ctx, cc.proposals_ready(ctx), now=now)
     await publish(db, ctx, cc.call_updated(ctx), now=now)
@@ -610,20 +610,22 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
         payload["going_out"] = outing.value
     await audit(db, event.household_id, None, "event.voting", _target(event), payload, now)
     if picked is not None:
-        await _coordinator_picked(db, ctx, picked, now)
+        await _coordinator_picked(db, ctx, picked, now, tell=not tied)  # a tie's message says both
     if single:  # one place in all: decided at once (#57)
         await decide(db, voting, now, locked=stored[0], only_place=True)
 
 
-def going_out_to_choose(ctx: CallContext) -> list[note.Notification]:
-    """The coordinator's message after a tie on going out (#57). With nobody coordinating, none:
+def going_out_to_choose(ctx: CallContext, *, picked: bool) -> list[note.Notification]:
+    """The coordinator's message after a tie on going out (#57), which also says so if Dinnerbell
+    just ``picked`` them to coordinate. With nobody coordinating, none:
     any admin can still choose on the call's page, and the wait runs out to going out."""
     event = ctx.event
     member = ctx.members.get(event.coordinator_id) if event.coordinator_id is not None else None
     if member is None or not member.active or event.going_out_due_at is None:
         return []
     each_way = going_out_rules.count(ctx.responses, ctx.members).home
-    return [note.GoingOutToChoose(cc.event_info(ctx), ctx.person(member.id), event.going_out_due_at, each_way)]
+    due = event.going_out_due_at
+    return [note.GoingOutToChoose(cc.event_info(ctx), ctx.person(member.id), due, each_way, picked=picked)]
 
 
 async def going_out_places(
@@ -822,15 +824,18 @@ async def _drop_pick(db: AsyncSession, ctx: CallContext, proposal: Proposal, now
     await audit(db, ctx.event.household_id, None, "event.pick_dropped", _target(ctx.event), payload, now)
 
 
-async def _coordinator_picked(db: AsyncSession, ctx: CallContext, member_id: int, now: datetime) -> None:
-    """Tell the member voting picked to coordinate (#179), audit it as
+async def _coordinator_picked(
+    db: AsyncSession, ctx: CallContext, member_id: int, now: datetime, *, tell: bool = True
+) -> None:
+    """Tell the member voting picked to coordinate (#179), unless another message does, audit it as
     ``event.coordinator_picked`` with whom it picked among, and log it. They were in already, so
     picking them changes no answer (``with_coordinating``). The pick commits with the move to
     voting, under the call's lock, so it happens once a run, and never over a claim."""
     event = ctx.event
     among = coordinator_candidates(ctx.responses, ctx.members)
-    told = note.CoordinatorPicked(cc.event_info(ctx), ctx.person(member_id), roles_choice_minutes(ctx.settings))
-    await publish(db, ctx, told, now=now)
+    if tell:
+        told = note.CoordinatorPicked(cc.event_info(ctx), ctx.person(member_id), roles_choice_minutes(ctx.settings))
+        await publish(db, ctx, told, now=now)
     payload = {"member_id": member_id, "among": among, "run": event.run}
     await audit(db, event.household_id, None, "event.coordinator_picked", _target(event), payload, now)
     activity.action(db, "coordinator_picked", event, None, to_member_id=member_id, among=len(among))
@@ -1275,6 +1280,10 @@ async def _announce_decision(
             first.setdefault(a.member_id, a.id)
     if asking:  # the coordinator's message below says they coordinate
         first.pop(event.coordinator_id or 0, None)
+    if decision.proposal.mode is Mode.DINE_IN:
+        # Going out has only a coordinator, whom the decision's post and push tell, if they're eating (#57).
+        eating = {p.member.id for p in decision.participants}
+        first = {who: assignment_id for who, assignment_id in first.items() if who not in eating}
     assigner = ctx.person(by.id) if by is not None else None
     dms = [
         cc.assignment_made(ctx, member_id, assignment_id, decision, assigner if member_id in unasked else None)

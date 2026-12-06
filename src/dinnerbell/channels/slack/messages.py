@@ -1601,7 +1601,7 @@ STAYING_IN = "The household eats at home, and the vote is among the home picks."
 
 def going_out_to_choose_message(notification: note.GoingOutToChoose, ctx: RenderContext) -> Message:
     """To the coordinator after a tie on going out (#57): **Go out** or **Stay in** by the time,
-    or the household goes out."""
+    or the household goes out. One Dinnerbell just picked hears that first."""
     event = notification.event
     slot, day = _slot(event), day_label(event.day)
     until = local_clock(notification.due_at, event.timezone)
@@ -1611,32 +1611,44 @@ def going_out_to_choose_message(notification: note.GoingOutToChoose, ctx: Render
         f"{notification.each_way} each way. Choose by *{until}*.",
         "If nobody chooses, the household goes out.",
     ]
+    if notification.picked:
+        lines = [_picked_line(event), "", *lines, "", HAND_OFF]
+        text = f"You're coordinating, and {text[0].lower()}{text[1:]}"
     blocks = [section(join_lines(lines)), actions(*going_out_buttons(event), _web_button(ctx, event), block_id="more")]
     return _finish(text, blocks)
+
+
+HAND_OFF = "*Can't do it?* Hand it off on the call's page."
+
+
+def _picked_line(event: note.EventInfo) -> str:
+    when = f"{_slot(event)} on {day_label(event.day)}"
+    return f"*You're coordinating {when}.* Nobody had claimed it, so Dinnerbell picked you at random."
 
 
 def coordinator_picked_message(notification: note.CoordinatorPicked, ctx: RenderContext) -> Message:
     """To the member voting picked to coordinate because nobody had (#179): why them, what a
     coordinator can do, and that they can hand it off. It may arrive before or after the decision,
-    so it says when each thing applies."""
+    so it says when each thing applies. Going out (#57) has no way or roles to choose."""
     event = notification.event
     slot, day = _slot(event), day_label(event.day)
-    lines = [
-        f"*You're coordinating {slot} on {day}.* Nobody had claimed it, so Dinnerbell picked you at random.",
-        "",
-        "*While the vote is open:*",
-        "• Tap ⋯ beside a pick to decide it, break a tie, or set pickup or delivery",
-        "• Shuffle the proposals",
-        "",
-        "*After it's decided:*",
-        "• Change the place, how you get it, and who does it",
-        f"• If that isn't clear, choose within {_minutes(notification.choose_minutes)}, or by the meal time if "
-        "sooner. Otherwise, the first person who offered does it.",
-        "",
-        "*Can't do it?* Hand it off on the call's page.",
-        "",
-        "Thanks for steering!",
-    ]
+    if event.going_out is GoingOut.OUT:
+        jobs = [
+            "*The household is going out.* You sort out the time, any reservation, and who drives.",
+            "If there's a vote, tap ⋯ beside a place to decide it or break a tie.",
+        ]
+    else:
+        jobs = [
+            "*While the vote is open:*",
+            "• Tap ⋯ beside a pick to decide it, break a tie, or set pickup or delivery",
+            "• Shuffle the proposals",
+            "",
+            "*After it's decided:*",
+            "• Change the place, how you get it, and who does it",
+            f"• If that isn't clear, choose within {_minutes(notification.choose_minutes)}, or by the meal time if "
+            "sooner. Otherwise, the first person who offered does it.",
+        ]
+    lines = [_picked_line(event), "", *jobs, "", HAND_OFF, "", "Thanks for steering!"]
     blocks = [section(join_lines(lines)), actions(_web_button(ctx, event), block_id="more")]
     return _finish(f"You're coordinating {slot} on {day}.", blocks)
 

@@ -452,7 +452,10 @@ def parse_proposal(values: Any) -> ProposalInput:
 
 # Going out (#57) ----------------------------------------------------------------------------------
 
-NOMINATE_NOTE = f"Nominating turns on {labels.ILL_GO_OUT} for you. Everyone who's in without it hears about it."
+NOMINATE_NOTE = (
+    f"Nominating turns on {labels.ILL_GO_OUT} for you. Everyone who's in without it hears about the first place "
+    "nominated."
+)
 PICKS_FOR_YOU = "dinnerbell_picks"
 """The value of the one choice in **Let Dinnerbell pick**'s checkbox."""
 PICKS_AND_PLACE = f"{labels.DINNERBELL_PICKS}, or name a place, but not both."

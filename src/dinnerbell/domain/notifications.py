@@ -883,13 +883,16 @@ class GoingOutAtHome(_Notification):
 @dataclass(frozen=True, slots=True)
 class GoingOutToChoose(_Notification):
     """The answers tied on going out (#57): one direct message to the coordinator, who chooses
-    stay in or go out by ``due_at``. Otherwise the household goes out."""
+    stay in or go out by ``due_at``. Otherwise the household goes out. ``picked`` is whether
+    Dinnerbell picked them at random when answers closed: this says so, in place of a
+    ``CoordinatorPicked``."""
 
     kind: ClassVar[str] = "going_out_to_choose"
     event: EventInfo
     member: PersonInfo
     due_at: datetime
     each_way: int
+    picked: bool = False
 
     @property
     def idempotency_key(self) -> str:

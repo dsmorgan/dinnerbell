@@ -40,7 +40,7 @@ from tests.support.fake_oidc import FakeProvider
 from tests.support.pages import inline_code
 from tests.support.slack import Slack, link, wire
 from tests.support.web import submit
-from tests.test_push_domain import AUTH, P256DH
+from tests.test_push_domain import AUTH, DECISION, P256DH
 
 pytestmark = pytest.mark.anyio
 
@@ -465,6 +465,24 @@ async def test_the_drainer_sends_a_declarative_push_with_its_headers(house: Hous
     assert row is not None and row.last_success_at == house.clock()
 
 
+async def test_a_decision_to_go_out_tells_the_coordinators_device_theyre_coordinating(house: House) -> None:
+    """Going out sends its coordinator no other message (#57)."""
+    await switch(house, True)
+    kims, sams = await device(house, "Kim"), await device(house, "Sam")
+    kim, sam = who(house, "Kim", "Sam")
+    event = replace(await a_call(house, "decided"), coordinator=kim)
+    out = replace(
+        DECISION,
+        proposal=replace(DECISION.proposal, mode=Mode.DINE_IN),
+        participants=tuple(replace(DECISION.participants[0], member=p) for p in (kim, sam)),
+    )
+    await enqueue(house, note.DecisionMade(event, out))
+    sender = FakeSender()
+    assert (await drain(house, sender)).sent == 2
+    said = {target.subscription_id: b"You're coordinating." in body for target, body, *_ in sender.sent}
+    assert said == {kims: True, sams: False}
+
+
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
@@ -674,10 +692,10 @@ async def test_a_row_that_raises_retries_alone_and_gives_up_after_its_attempts(
     await enqueue(house, note.CallOpened(event, who(house, "Kim")), note.ResponseReminder(event, who(house, "Kim")[0]))
     real = rules.message
 
-    def poison(notification: note.Notification, now: datetime) -> rules.PushMessage:
+    def poison(notification: note.Notification, now: datetime, *, to: int | None = None) -> rules.PushMessage:
         if notification.kind == "response_reminder":
             raise RuntimeError("bad row")
-        return real(notification, now)
+        return real(notification, now, to=to)
 
     monkeypatch.setattr(rules, "message", poison)
     sender = FakeSender()

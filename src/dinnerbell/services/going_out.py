@@ -188,7 +188,9 @@ async def add_nomination(
     if mine is not None and not mine.going_out:  # nominating turns on I'll go out
         await ResponseRepository(db).save(actor.household_id, event.id, replace(mine, going_out=True), now)
     ctx = await load(db, event)
-    await publish(db, ctx, cc.call_updated(ctx), *nominated(ctx, nomination), now=now)
+    # Only the first place messages people; later ones show in the call message's silent edit.
+    told = nominated(ctx, nomination) if not before else []
+    await publish(db, ctx, cc.call_updated(ctx), *told, now=now)
     return ctx, nomination
 
 
@@ -223,7 +225,7 @@ async def _candidate(
 
 def nominated(ctx: CallContext, nomination: Nomination) -> list[note.Notification]:
     """One message to each household member who's in without **I'll go out**, other than the
-    nominator, about ``nomination`` (#57). Guests' answers don't count toward going out."""
+    nominator, about ``nomination``, the call's only live one (#57). Guests' answers don't count toward going out."""
     info = cc.event_info(ctx)
     by, place = ctx.person(nomination.member_id), place_name(ctx, nomination)
     told: list[note.Notification] = []

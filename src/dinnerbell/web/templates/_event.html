@@ -252,7 +252,7 @@
           <select name="cuisine_id"><option value="">{{ labels.CHOOSE_CUISINE }}</option>{% for tag in v.cuisine_tags %}<option value="{{ tag.id }}">{{ tag.name }}</option>{% endfor %}</select>
         </label>
       </div>
-      <p class="small muted">{{ labels.NAMED_PLACE_HINT }} Nominating turns on {{ labels.ILL_GO_OUT }} for you. Everyone who's in without it hears about it.</p>
+      <p class="small muted">{{ labels.NAMED_PLACE_HINT }} Nominating turns on {{ labels.ILL_GO_OUT }} for you. Everyone who's in without it hears about the first place nominated.</p>
       <button type="submit" class="button primary">Nominate</button>
     </form>
     <div class="button-row">{{ act(e.id, base ~ "/nominate", labels.DINNERBELL_PICKS, "button small", {"dinnerbell_picks": "1", "run": e.run}) }}</div>

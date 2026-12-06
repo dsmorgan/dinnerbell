@@ -560,7 +560,11 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
     "going_out_nominated": lambda: note.GoingOutNominated(event(), SAM, KIM, "Taco Place", 1),
     "going_out_no_place": lambda: note.GoingOutNoPlace(VOTING, SAM),
     "going_out_at_home": lambda: note.GoingOutAtHome(event(), SAM, ROLES_DUE),
+    "coordinator_picked_going_out": lambda: note.CoordinatorPicked(replace(GOING_OUT, coordinator=KIM), KIM),
     "going_out_to_choose": lambda: note.GoingOutToChoose(replace(VOTING, coordinator=KIM), KIM, ROLES_DUE, 2),
+    "going_out_to_choose_picked": lambda: note.GoingOutToChoose(
+        replace(VOTING, coordinator=KIM), KIM, ROLES_DUE, 2, picked=True
+    ),
     "call_updated_going_out": lambda: note.CallUpdated(
         event(), OUT_ROSTER, (LEE,), head_count=3, nominations=NOMINATIONS, at_home=1, going_out=2
     ),

@@ -1,0 +1,28 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "text": "*You're coordinating dinner on Thursday, Oct 22.* Nobody had claimed it, so Dinnerbell picked you at random.\n\n*The household is going out.* You sort out the time, any reservation, and who drives.\nIf there's a vote, tap ⋯ beside a place to decide it or break a tie.\n\n*Can't do it?* Hand it off on the call's page.\n\nThanks for steering!",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "block_id": "more",
+      "elements": [
+        {
+          "action_id": "link_event",
+          "text": {
+            "emoji": true,
+            "text": "View on web",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "url": "https://dinnerbell.example.com/events/7"
+        }
+      ],
+      "type": "actions"
+    }
+  ],
+  "text": "You're coordinating dinner on Thursday, Oct 22."
+}
