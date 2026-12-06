@@ -447,7 +447,7 @@ class ResponseRow(Base):
     away_until: Mapped[date | None] = mapped_column(Date)
     """Set on an out that their away window wrote (#196): the day they're back."""
     going_out: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    """In, and answered Go out rather than In, at home (#57)."""
+    """**I'll go out** is on (#57), beside the role offers."""
 
 
 class NominationRow(Base):

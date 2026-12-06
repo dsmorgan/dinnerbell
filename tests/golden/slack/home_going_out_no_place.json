@@ -11,7 +11,7 @@
     {
       "block_id": "event-7",
       "text": {
-        "text": "*Dinner* · Voting\nYou're in. You're bringing 1 guest. You offered to cook.\n*Coordinator:* Alex\n_More of you answered Go out, but no nominated place works for everyone who's in, so the household is eating at home._\nYou voted for *Sam's Tacos*.\nThe proposals are posted in the channel.",
+        "text": "*Dinner* · Voting\nYou're in. You're bringing 1 guest. You offered to cook.\n*Coordinator:* Alex\n_More of you would go out, but no nominated place works for everyone who's in, so the household is eating at home._\nYou voted for *Sam's Tacos*.\nThe proposals are posted in the channel.",
         "type": "mrkdwn"
       },
       "type": "section"

@@ -337,6 +337,7 @@ def _picks_of(ctx: CallContext, member_id: int) -> tuple[str, ...]:
 
 
 def roster(ctx: CallContext) -> tuple[note.RosterEntry, ...]:
+    deciding = ctx.event.state is EventState.COLLECTING or ctx.event.choosing_going_out
     return tuple(
         note.RosterEntry(
             member=ctx.person(r.member_id),
@@ -347,6 +348,7 @@ def roster(ctx: CallContext) -> tuple[note.RosterEntry, ...]:
             eat_until=r.eat_until,
             # A late joiner switched off keeps their offers for when they're back on (#76).
             offers=tuple(sorted(r.offers)) if r.status is not Status.OUT else (),
+            going_out=r.going_out and deciding,
             suggestions=_picks_of(ctx, r.member_id),
             note=r.note,
             late=r.late,
@@ -811,15 +813,16 @@ def messages_for_state(ctx: CallContext) -> list[note.Notification]:
 async def stay_home_unless_nominated(
     db: AsyncSession, event: Event, actor: Member | None, now: datetime, *, why: str, answers_open: bool = True
 ) -> CallContext:
-    """Once a call has no live nomination left (#57), every **Go out** answer turns back into
-    **In, at home**, without touching when they answered, so the early close's quiet spell
-    doesn't start over. The last nomination was taken back (``why`` "withdrawn"), its
-    nominator answered Out or Maybe ("answer"), or none was live when answers closed
-    ("closed", with ``answers_open`` False). Each member it turns gets one message
-    (``GoingOutAtHome``), but ``actor``, whose own tap did it. Audited as ``event.going_out_reset`` and logged as
+    """Once a call has no live nomination left (#57), everyone's **I'll go out** turns off,
+    without touching when they answered, so the early close's quiet spell doesn't start over.
+    The last nomination was taken back (``why`` "withdrawn"), its nominator answered Out or Maybe
+    ("answer"), or none was live when answers closed ("closed", with ``answers_open`` False).
+    Each member who's in and had it on gets one message (``GoingOutAtHome``), but ``actor``, whose
+    own tap did it; a maybe counted for neither. Audited as ``event.going_out_reset`` and logged as
     ``going_out_reset``. Returns the call as it is now. The caller holds the lock."""
     ctx = await load(db, event)
-    going = [r.member_id for r in ctx.responses if r.is_in and r.going_out]
+    going = [r.member_id for r in ctx.responses if r.going_out]
+    hear = [r.member_id for r in ctx.responses if r.going_out and r.is_in]
     if not going or ctx.live_nominations:
         return ctx
     await ResponseRepository(db).stay_home(event.household_id, event.id, going)
@@ -830,9 +833,7 @@ async def stay_home_unless_nominated(
     info = event_info(ctx)
     # Whoever's own tap ended the last nomination knows already.
     told = [
-        note.GoingOutAtHome(info, ctx.person(m), now, open=answers_open)
-        for m in going
-        if actor is None or m != actor.id
+        note.GoingOutAtHome(info, ctx.person(m), now, open=answers_open) for m in hear if actor is None or m != actor.id
     ]
     await publish(db, ctx, *told, now=now)
     return ctx

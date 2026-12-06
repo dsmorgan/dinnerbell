@@ -76,7 +76,7 @@ from dinnerbell.domain.events import (
     Window,
 )
 from dinnerbell.domain.feedback import FeedbackInput, MealFacts, PlaceIssue, Rating
-from dinnerbell.domain.going_out import STAYING_IN_NOTE, GoingOutCount
+from dinnerbell.domain.going_out import STAYING_IN_NOTE, GoingOutCount, PlacesToEat
 from dinnerbell.domain.meals import MemberRef, Slot
 from dinnerbell.domain.members import Capabilities, Member, Role
 from dinnerbell.domain.schedule import DEFAULT_SLOTS
@@ -148,6 +148,8 @@ ROSTER = (
     ),
     note.RosterEntry(KIM, Status.MAYBE),
 )
+OUT_ROSTER = (ROSTER[0], replace(ROSTER[1], going_out=True), ROSTER[2])
+"""Sam offered to cook, and has **I'll go out** on too (#57)."""
 AWAY_ENTRY = note.RosterEntry(LEE, Status.OUT, away_until=date(2026, 10, 27))
 """Lee is away until Tuesday (FR-63), so the call answered them Out."""
 PROPOSALS = (
@@ -263,6 +265,8 @@ WAY_OPEN_DECISION = replace(
 
 # Going out to eat (#57): Sam nominated Taco Place, and Kim asked Dinnerbell to pick.
 TACO_PLACE = note.ItemInfo(14, "Taco Place", ItemKind.RESTAURANT, cuisines=("Mexican",))
+OUT_OFFER = replace(OFFER, item=TACO_PLACE, mode=Mode.DINE_IN)
+"""Alex is going out to Taco Place for lunch, with 1 of 3 seats left (#57)."""
 NOMINATIONS = (
     note.NominationInfo(61, "Taco Place", SAM),
     note.NominationInfo(62, labels.DINNERBELL_PICKS, KIM, dinnerbell_picks=True),
@@ -482,6 +486,8 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
         OFFER_ROSTER,
         3,
     ),
+    "offer_posted_going_out": lambda: note.OfferPosted(LUNCH_OFFER, OUT_OFFER, OFFER_ROSTER, 3),
+    "offer_updated_going_out_full": lambda: note.OfferUpdated(LUNCH_OFFER, replace(OUT_OFFER, taken=3), FULL_ROSTER, 4),
     "offer_full": lambda: note.OfferFull(LUNCH_OFFER, ALEX, FULL_OFFER),
     "offer_cancelled": lambda: note.EventCancelled(
         replace(LUNCH_OFFER, state=EventState.CANCELLED), (ALEX, SAM), cancelled_by=ALEX, audience=(ALEX, SAM)
@@ -556,7 +562,7 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
     "going_out_at_home": lambda: note.GoingOutAtHome(event(), SAM, ROLES_DUE),
     "going_out_to_choose": lambda: note.GoingOutToChoose(replace(VOTING, coordinator=KIM), KIM, ROLES_DUE, 2),
     "call_updated_going_out": lambda: note.CallUpdated(
-        event(), ROSTER, (LEE,), head_count=3, nominations=NOMINATIONS, at_home=1, going_out=2
+        event(), OUT_ROSTER, (LEE,), head_count=3, nominations=NOMINATIONS, at_home=1, going_out=2
     ),
     "call_updated_going_out_no_place": lambda: note.CallUpdated(
         replace(VOTING, going_out=GoingOut.NO_PLACE, going_out_note=STAYING_IN_NOTE), ROSTER, (), head_count=3
@@ -799,6 +805,9 @@ def left_over(days_ago: int) -> EventView:
 TACO_PLACE_ITEM = CatalogItem(
     14, 1, ItemKind.RESTAURANT, "Taco Place", frozenset({Mode.DINE_IN, Mode.PICKUP}), frozenset({43}), frozenset()
 )
+NOODLE_BAR_ITEM = CatalogItem(
+    15, 1, ItemKind.RESTAURANT, "Noodle Bar", frozenset({Mode.DELIVERY}), frozenset({43}), frozenset()
+)
 NOMINATING_VIEW = replace(
     COLLECTING_VIEW,
     mine=replace(SAM_RESPONSE, going_out=True),
@@ -807,10 +816,10 @@ NOMINATING_VIEW = replace(
         NominationView(61, "Taco Place", SAM, mine=True),
         NominationView(62, labels.DINNERBELL_PICKS, KIM, mine=False, dinnerbell_picks=True),
     ),
-    dine_in_items=(TACO_PLACE_ITEM,),
+    places=PlacesToEat((TACO_PLACE_ITEM,), (NOODLE_BAR_ITEM,)),
     going_out_count=GoingOutCount(home=1, out=2),
 )
-"""Sam nominated Taco Place and answered **Go out**; Kim asked Dinnerbell to pick (#57)."""
+"""Sam nominated Taco Place, so has **I'll go out** on; Kim asked Dinnerbell to pick (#57)."""
 TIED_VIEW = replace(
     VOTING_VIEW,
     event=replace(VOTING_VIEW.event, going_out=GoingOut.TIED, going_out_due_at=ROLES_DUE),
@@ -824,7 +833,7 @@ OUT_VOTING_VIEW = replace(
     event=replace(VOTING_VIEW.event, going_out=GoingOut.OUT),
     info=GOING_OUT,
     proposals=tuple(ProposalView(p, voted=False) for p in OUT_PROPOSALS),
-    dine_in_items=(TACO_PLACE_ITEM,),
+    places=PlacesToEat((TACO_PLACE_ITEM,), (NOODLE_BAR_ITEM,)),
 )
 """The household is going out, and the vote is among places to eat at (#57)."""
 OUT_ADJUST_VIEW = replace(
@@ -1002,6 +1011,9 @@ VIEWS: dict[str, Callable[[], dict[str, Any]]] = {
     ),
     "home_offer": lambda: home_view(TodayView(DAY, [OFFER_VIEW, COLLECTING_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
     "home_offer_joined": lambda: home_view(TodayView(DAY, [OFFER_JOINED_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),
+    "home_offer_going_out": lambda: home_view(
+        TodayView(DAY, [replace(OFFER_VIEW, offer=OUT_OFFER)], tuple(Slot)), HomeLinks(BASE_URL)
+    ),
     "offer_modal": lambda: offer_modal(OFFER_FORM, ids.FormOrigin("C0DINNER")),
     "log_modal": lambda: log_modal(LOG_FORM, ids.FormOrigin(None, home=True)),
     "invite_modal": lambda: invite_modal(
@@ -1097,7 +1109,7 @@ CARDS: dict[str, CardSample] = {
         ctx,
         run=1,
         going_out=GoingOutCard(
-            split=True,
+            can_go_out=True,
             can_nominate=True,
             places=(("Taco Place", "Sam"), (labels.DINNERBELL_PICKS, "Kim")),
             yours=((62, labels.DINNERBELL_PICKS),),
@@ -1113,7 +1125,7 @@ CARDS: dict[str, CardSample] = {
         ctx,
         run=1,
         going_out=GoingOutCard(
-            split=True,
+            can_go_out=True,
             places=(("Taco Place", "Kim"), ("Noodle Bar", "Kim"), (labels.DINNERBELL_PICKS, "Kim")),
             yours=((61, "Taco Place"), (63, "Noodle Bar"), (62, labels.DINNERBELL_PICKS)),
             going_out=1,

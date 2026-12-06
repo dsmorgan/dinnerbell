@@ -343,6 +343,9 @@ def no_role_offers(event: note.EventInfo) -> bool:
     return event.going_out is GoingOut.TIED or offers_moot(event)
 
 
+WOULD_GO_OUT = labels.WOULD_GO_OUT.lower()
+
+
 def _entry_line(entry: note.RosterEntry, ctx: RenderContext, *, offers: bool = True) -> str:
     parts: list[str] = []
     if entry.late:
@@ -354,6 +357,8 @@ def _entry_line(entry: note.RosterEntry, ctx: RenderContext, *, offers: bool = T
         parts.append(guests)
     if entry.offers and offers:
         parts.append("can " + " or ".join(OFFER_WORDS[o] for o in entry.offers))
+    if entry.going_out:
+        parts.append(WOULD_GO_OUT)
     window = _window(entry)
     if window:
         parts.append(window)
@@ -926,8 +931,8 @@ def reminder_message(
         blocks = [section(text), actions(_web_button(ctx, event), block_id="more")]
         return _finish(f"The {_slot(event)} call for {day_label(event.day)} moved on.", blocks)
     guest = isinstance(notification, note.GuestInvited) or notification.guest
-    # Once the call has a nomination, In is In, at home or Go out (#57).
-    split = isinstance(notification, note.ResponseReminder) and notification.going_out and not guest
+    # Once the call has a nomination, I'll go out is beside the role offers (#57).
+    can_go_out = isinstance(notification, note.ResponseReminder) and notification.going_out and not guest
     if mine is None and isinstance(notification, note.GuestInvited):
         text = (
             f"Hi {escape(notification.member.name)}! {escape(notification.invited_by.name)} invited you to "
@@ -941,13 +946,13 @@ def reminder_message(
         )
         fallback = f"Are you in for {when}? Answer by {closes}."
     else:
-        word = answer_word(mine, split=split)
+        word = ANSWER_WORDS[mine.status]
         text = (
             f"Thanks, {escape(notification.member.name)}! Your answer for {when} is "
             f"*{word}*. You can change it here until *{closes}*."
         )
         fallback = f"Your answer for {when}: {word}."
-    answer = answer_actions(event, mine, guest=guest, split=split)
+    answer = answer_actions(event, mine, guest=guest, can_go_out=can_go_out)
     blocks = [
         section(text),
         # In, Maybe, Out on a row of their own: one choice, apart from the role offers, which are
@@ -1114,28 +1119,21 @@ def can_join_late(event: note.EventInfo, mine: Response | None, *, guest: bool =
 GUEST_ANSWERS = labels.GUEST_ANSWER_ORDER
 
 
-def _answer_buttons(value: str, mine: Response | None, *, guest: bool = False, split: bool = False) -> list[Block]:
-    """In, Maybe, and Out, or a guest's In and Out. With ``split``, once the call has a
-    nomination (#57), In is **In, at home** and **Go out**, each with its own action ID: In on a
-    card drawn before the split keeps whichever the member answered."""
-    buttons: list[Block] = []
-    for s in GUEST_ANSWERS if guest else ANSWERS:
-        chosen = mine is not None and mine.status is s
-        if s is Status.IN and split and not guest:
-            going = chosen and mine is not None and mine.going_out
-            buttons.append(choice_button(labels.IN_AT_HOME, ids.CARD_IN_HOME, value, selected=chosen and not going))
-            buttons.append(choice_button(labels.GO_OUT, ids.CARD_GO_OUT, value, selected=going))
-        else:
-            buttons.append(choice_button(ANSWER_WORDS[s], ids.CARD_ACTION_FOR_STATUS[s], value, selected=chosen))
-    return buttons
+def _answer_buttons(value: str, mine: Response | None, *, guest: bool = False) -> list[Block]:
+    """In, Maybe, and Out, or a guest's In and Out."""
+    return [
+        choice_button(
+            ANSWER_WORDS[s], ids.CARD_ACTION_FOR_STATUS[s], value, selected=mine is not None and mine.status is s
+        )
+        for s in (GUEST_ANSWERS if guest else ANSWERS)
+    ]
 
 
-def answer_word(mine: Response, *, split: bool = False) -> str:
-    """A member's answer in a word or two: "In", "Maybe", or "Out", and once the call has a
-    nomination (``split``, #57), "In, at home" or "Go out" for an in."""
-    if split and mine.status is Status.IN:
-        return labels.GO_OUT if mine.going_out else labels.IN_AT_HOME
-    return ANSWER_WORDS[mine.status]
+def would_go_out(event: note.EventInfo, mine: Response | None) -> bool:
+    """Whether to say the member would go out (#57): they have **I'll go out** on, and the household
+    doesn't know yet whether it goes."""
+    deciding = event.state is EventState.COLLECTING or event.going_out is GoingOut.TIED
+    return mine is not None and mine.going_out and deciding
 
 
 def _offers(mine: Response, event: note.EventInfo) -> list[RoleOffer]:
@@ -1148,8 +1146,6 @@ def _mine_lines(
     mine: Response | None,
     member_id: int,
     away_line: str | None = None,
-    *,
-    split: bool = False,
 ) -> list[str]:
     """The member's own answer, offers, and coordinating, for their eyes only, and their away
     status line (FR-63). Mentions would look the same as names here, so names are plain."""
@@ -1157,13 +1153,15 @@ def _mine_lines(
     if mine is not None and mine.late:
         lines.append(_late_answer_line(mine, event))
     elif mine is not None:
-        line = f"Your answer: *{answer_word(mine, split=split)}*"
+        line = f"Your answer: *{ANSWER_WORDS[mine.status]}*"
         if mine.away_until is not None and away_line is None:  # the status line says it otherwise
             line += f" · {labels.away_marker(mine.away_until)}"
         if mine.guests and mine.status is not Status.OUT:
             line += f" · +{plural(mine.guests, 'guest')}"
         if _offers(mine, event):
             line += " · can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine, event))
+        if would_go_out(event, mine):
+            line += f" · {WOULD_GO_OUT}"
         lines.append(line)
     elif event.state is EventState.COLLECTING:
         lines.append("You haven't answered yet.")
@@ -1202,22 +1200,22 @@ def coordinator_line(event: note.EventInfo, member_id: int | None) -> str | None
     return f"*Coordinator:* {escape(coordinator.name)}"
 
 
-def your_answer_text(
-    event: note.EventInfo, mine: Response | None, *, run: int | None = None, split: bool = False
-) -> str:
+def your_answer_text(event: note.EventInfo, mine: Response | None, *, run: int | None = None) -> str:
     """The card's words as plain text, unescaped: its notification and screen-reader fallback,
     and the line sent instead when a card or reminder can't be shown."""
     if run is not None and run != event.run:
         return f"{_title(event)}: {MOVED_ON}"
     if mine is None:
         return f"{_title(event)}: you haven't answered yet"
-    summary = answer_word(mine, split=split) + (" (joined late)" if mine.late else "")
+    summary = ANSWER_WORDS[mine.status] + (" (joined late)" if mine.late else "")
     if mine.away_until is not None:
         summary += f" ({labels.away_marker(mine.away_until)})"
     if mine.guests and mine.status is not Status.OUT:
         summary += f" with {plural(mine.guests, 'guest')}"
     if _offers(mine, event):
         summary += ", can " + " or ".join(OFFER_WORDS[o] for o in _offers(mine, event))
+    if would_go_out(event, mine):
+        summary += f", {WOULD_GO_OUT}"
     return f"{_title(event)}: your answer is {summary}"
 
 
@@ -1229,9 +1227,9 @@ class GoingOutCard:
     """What a member's own card, reminder, and Home show about going out while answers are open
     (#57). Empty, it shows nothing."""
 
-    split: bool = False
-    """The call has a nomination and the member may answer Go out: In is **In, at home** or
-    **Go out** (``EventView.can.go_out``)."""
+    can_go_out: bool = False
+    """The call has a nomination, so **I'll go out** is beside the member's role offers
+    (``EventView.can.go_out``)."""
     can_nominate: bool = False
     """Offer **Nominate a place** (``EventView.can.nominate``)."""
     places: tuple[tuple[str, str], ...] = ()
@@ -1263,7 +1261,7 @@ class GoingOutCard:
 GOING_OUT_REFUSALS: dict[str, str | None] = {
     "no_nomination": "Nobody has nominated a place to go out yet. Tap Nominate a place first.",
     "already_nominated": None,
-    "not_dine_in": None,
+    "not_a_restaurant": None,
     "not_in": "Tap In first, then nominate a place.",
     "no_cuisine": "Choose a cuisine for a place by name, so variety and vetoes still work.",
     "doesnt_fit": None,
@@ -1278,7 +1276,7 @@ GOING_OUT_REFUSALS: dict[str, str | None] = {
         "nominate another."
     ),
     "too_many_nominations": (
-        f"This call has {going_out_rules.MAX_NOMINATIONS} nominations already. Tap Go out to back one of them."
+        f"This call has {going_out_rules.MAX_NOMINATIONS} nominations already. Tap I'll go out to back one of them."
     ),
     "no_place_fits": "No nominated place works for everyone who's in now, so choose Stay in.",
 }
@@ -1380,7 +1378,7 @@ def your_answer(
     ``not_for_you`` names the picks that miss a late joiner's own stances or needs (#76): only
     they see it (FR-29). ``away_line`` and ``away_end`` are the member's away window's status
     line and the button that ends it, while they have one (FR-63). ``going_out`` is what the card
-    shows about going out while answers are open (#57): the split answer, the nominations, and
+    shows about going out while answers are open (#57): **I'll go out**, the nominations, and
     **Nominate a place** and **Take back**."""
     title = f"*{_title(event)}*"
     if run is not None and run != event.run:
@@ -1394,11 +1392,10 @@ def your_answer(
     moved_on = _moved_on(event, run, mine)
     live = not moved_on and card_live(event, mine)
     collecting = live and event.state is EventState.COLLECTING
-    split = going_out.split and collecting
     if not live:
         status = escape(_call_status(event, picks="posted in the channel"))
         lines.append(f"*{MOVED_ON}* {status}" if moved_on else status)
-    lines += _mine_lines(event, mine, member_id, away_line, split=split)
+    lines += _mine_lines(event, mine, member_id, away_line)
     if collecting and not guest:
         lines += going_out.lines()
     if not_for_you and late_answer(event, mine):
@@ -1406,7 +1403,7 @@ def your_answer(
     blocks: list[Block] = [section(join_lines(lines))]
     if notice:
         blocks.append(context(escape(notice)))
-    text = your_answer_text(event, mine, run=run, split=split)
+    text = your_answer_text(event, mine, run=run)
     if not live:
         more = [join_late_button(event)] if can_join_late(event, mine, guest=guest) else []
         blocks.append(actions(*more, _web_button(ctx, event), block_id="more"))
@@ -1423,7 +1420,9 @@ def your_answer(
     closes = local_clock(event.respond_deadline, event.timezone)
     that_day = " that day" if event.early else ""
     blocks.append(context(f"Only you can see this. Tap to change your answer until *{closes}*{that_day}."))
-    answer = answer_actions(event, mine, guest=guest, can_invite=can_invite, away_end=away_end, split=split)
+    answer = answer_actions(
+        event, mine, guest=guest, can_invite=can_invite, away_end=away_end, can_go_out=going_out.can_go_out
+    )
     blocks.append(actions(*answer.participation, block_id="participation"))
     if answer.roles:
         blocks.append(actions(*answer.roles, block_id="roles"))
@@ -1443,10 +1442,10 @@ class AnswerActions:
 
     participation: list[Block]
     """**In**, **Maybe**, and **Out**, then **Away until…**, or what ends the member's window
-    while they have one (FR-63); a guest's are **In** and **Out** (#38). Once the call has a
-    nomination, In is **In, at home** and **Go out** (#57): five buttons."""
+    while they have one (FR-63); a guest's are **In** and **Out** (#38)."""
     roles: list[Block]
-    """The role offers, each saying which way it goes, and **I'll coordinate** while nobody is."""
+    """The role offers, each saying which way it goes; **I'll go out** once the call has a
+    nomination (#57); and **I'll coordinate** while nobody is: at most five buttons."""
     more: list[Block]
     """**Details**, for members, and **Invite a guest** for whoever may: the start of a last
     row that each surface fills with its own buttons."""
@@ -1464,19 +1463,23 @@ def answer_actions(
     guest: bool = False,
     can_invite: bool = False,
     away_end: str | None = None,
-    split: bool = False,
+    can_go_out: bool = False,
 ) -> AnswerActions:
     """The answer buttons for ``event`` as it is now, drawn for its run (``ids.card_value``), with
     ``mine`` selected. The Your answer card and App Home both draw them here, so the two offer
     the same actions with the same IDs and can't drift apart (#84). ``away_end`` is the label of
-    the button that ends the member's away window, while they have one (FR-63). ``split`` draws
-    In as **In, at home** and **Go out** (#57)."""
+    the button that ends the member's away window, while they have one (FR-63). ``can_go_out``
+    adds **I'll go out** (#57)."""
     value = ids.card_value(event.id, event.run)
     roles: list[Block] = []
     for role in () if no_role_offers(event) else RoleOffer:  # going out has no roles (#57)
         offered = mine is not None and role in mine.offers
         action = (ids.CARD_ACTION_FOR_WITHDRAW if offered else ids.CARD_ACTION_FOR_OFFER)[role]
         roles.append(choice_button(OFFER_LABELS[role], action, value, selected=offered))
+    if can_go_out and not guest:
+        going = mine is not None and mine.going_out
+        toggle = ids.CARD_WITHDRAW_GO_OUT if going else ids.CARD_OFFER_GO_OUT
+        roles.append(choice_button(labels.ILL_GO_OUT, toggle, value, selected=going))
     if event.coordinator is None and not guest:  # only household members coordinate (#227)
         roles.append(button(labels.COORDINATE, ids.CARD_COORDINATE, value))
     more: list[Block] = []
@@ -1484,7 +1487,7 @@ def answer_actions(
         more.append(button(labels.DETAILS, ids.CARD_DETAILS, value))
     if can_invite:
         more.append(button("Invite a guest", ids.INVITE_GUEST, value))
-    participation = _answer_buttons(value, mine, guest=guest, split=split)
+    participation = _answer_buttons(value, mine, guest=guest)
     if not guest:  # a guest has no away window (#38)
         away = button(away_end, ids.AWAY_BACK, value) if away_end else button(labels.AWAY_UNTIL, ids.AWAY, value)
         participation.append(away)
@@ -1541,23 +1544,23 @@ def coordinating_given_message(notification: note.CoordinatingGiven, ctx: Render
 
 
 def going_out_nominated_message(notification: note.GoingOutNominated, ctx: RenderContext) -> Message:
-    """To a member in at home: someone nominated a place to go out to (#57). **Go out** switches
-    their answer, on the run the message names."""
+    """To a member in without **I'll go out**: someone nominated a place to go out to (#57). The
+    button turns it on, on the run the message names."""
     event = notification.event
     slot, day = _slot(event), day_label(event.day)
     text = f"{notification.by.name} nominated {notification.place} for {slot} on {day}."
     closes = local_clock(event.respond_deadline, event.timezone)
     lines = [
         f"*{escape(text)}*",
-        f"You're in at home. To go out instead, tap *{labels.GO_OUT}* before answers close at *{closes}*.",
+        f"You're in at home. If you'd rather go out, tap *{labels.ILL_GO_OUT}* before answers close at *{closes}*.",
     ]
-    go = button(labels.GO_OUT, ids.SWITCH_GO_OUT, ids.card_value(event.id, event.run), style="primary")
+    go = button(labels.ILL_GO_OUT, ids.SWITCH_GO_OUT, ids.card_value(event.id, event.run), style="primary")
     blocks = [section(join_lines(lines)), actions(go, _web_button(ctx, event), block_id="more")]
     return _finish(text, blocks)
 
 
 def going_out_no_place_message(notification: note.GoingOutNoPlace, ctx: RenderContext) -> Message:
-    """To a member who answered Go out (#57): more wanted to go out, but no nominated place fits
+    """To a member with **I'll go out** on (#57): more wanted to go out, but no nominated place fits
     everyone who's in, so the household eats at home."""
     event = notification.event
     slot, day = _slot(event), day_label(event.day)
@@ -1568,7 +1571,7 @@ def going_out_no_place_message(notification: note.GoingOutNoPlace, ctx: RenderCo
 
 
 def going_out_at_home_message(notification: note.GoingOutAtHome, ctx: RenderContext) -> Message:
-    """To a member whose Go out turned back into In, at home (#57): no live nomination is left.
+    """To a member whose **I'll go out** turned off (#57): no live nomination is left.
     While answers are open, they can nominate one themselves."""
     event = notification.event
     slot, day = _slot(event), day_label(event.day)
@@ -1943,12 +1946,7 @@ def _add(at: time, minutes: int) -> time:
 
 # Offers (FR-4) -----------------------------------------------------------------------------------
 
-OFFER_VERBS = {
-    Mode.COOK: "is making",
-    Mode.PICKUP: "is picking up",
-    Mode.DELIVERY: "is ordering",
-    Mode.DINE_IN: "is eating at",
-}
+OFFER_VERBS = labels.OFFER_VERBS
 CANT_MAKE_IT = labels.CANT_MAKE_IT
 
 
@@ -1968,7 +1966,7 @@ def _offer_status(event: note.EventInfo, offer: note.OfferInfo) -> str:
         case EventState.COLLECTING if offer.full:
             return "It's full. Thanks, everyone!"
         case EventState.COLLECTING:
-            return f"{plural(offer.seats_left, 'serving')} spare. Tap Count me in to join."
+            return f"{offer.spare} spare. Tap Count me in to join."
         case EventState.DECIDED:
             return "It's on! No more seats."
         case EventState.DONE:
@@ -2031,7 +2029,7 @@ def offer_buttons(event: note.EventInfo, offer: note.OfferInfo) -> list[Block]:
 
 
 def offer_message(notification: note.OfferPosted | note.OfferUpdated, ctx: RenderContext) -> Message:
-    """The offer message (spec section 10): offerer, item, mode, time, spare servings, and who's
+    """The offer message (spec section 10): offerer, item, mode, time, what's spare, and who's
     eating, with **Count me in** and **+1 guest** until it's full, and **-1 guest** and **Can't
     make it** until its time."""
     event, offer = notification.event, notification.offer

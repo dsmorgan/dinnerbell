@@ -924,7 +924,7 @@ def test_an_offer_result_naming_a_domain_isnt_a_link() -> None:
     from dinnerbell.services.assistant.drafts import OfferConfirmed
     from dinnerbell.services.offers import Posted
 
-    done = OfferConfirmed(Posted(OfferPath.ATTACH, 1, Slot.DINNER, date(2026, 10, 22), "noodles.example"))
+    done = OfferConfirmed(Posted(OfferPath.ATTACH, 1, Slot.DINNER, date(2026, 10, 22), "noodles.example", Mode.PICKUP))
     text = slack_assistant.confirmed_text(done)
     assert "noodles[.]example is a proposal on it now" in text and "noodles.example" not in text
 

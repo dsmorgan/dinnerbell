@@ -2,7 +2,7 @@
   "blocks": [
     {
       "text": {
-        "text": "Thanks, Kim! Your answer for dinner on Thursday, Oct 22 is *Go out*. You can change it here until *4:30 PM*.",
+        "text": "Thanks, Kim! Your answer for dinner on Thursday, Oct 22 is *In*. You can change it here until *4:30 PM*.",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -11,21 +11,11 @@
       "block_id": "participation",
       "elements": [
         {
-          "action_id": "card_in_home",
-          "text": {
-            "emoji": true,
-            "text": "In, at home",
-            "type": "plain_text"
-          },
-          "type": "button",
-          "value": "7:1"
-        },
-        {
-          "action_id": "card_go_out",
+          "action_id": "card_in",
           "style": "primary",
           "text": {
             "emoji": true,
-            "text": "✓ Go out",
+            "text": "✓ In",
             "type": "plain_text"
           },
           "type": "button",
@@ -98,6 +88,17 @@
           "value": "7:1"
         },
         {
+          "action_id": "card_withdraw_go_out",
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "✓ I'll go out",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
           "action_id": "card_coordinate",
           "text": {
             "emoji": true,
@@ -136,5 +137,5 @@
       "type": "context"
     }
   ],
-  "text": "Your answer for dinner on Thursday, Oct 22: Go out."
+  "text": "Your answer for dinner on Thursday, Oct 22: In."
 }

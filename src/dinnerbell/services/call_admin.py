@@ -79,7 +79,7 @@ async def rerun(db: AsyncSession, actor: Member, event_id: int, *, now: datetime
         ctx = await load(db, event)
         today = household_today(ctx.household, now)
         check_rerun(event, today, now=now, too_late_after=ctx.too_late_for(today))
-        await lifecycle.check_no_cooking_offer(db, event.household_id, event.slot, event.day)  # FR-5
+        await lifecycle.check_no_replacing_offer(db, event.household_id, event.slot, event.day)  # FR-5
         if event.state in RERUN_TELLS:
             await OutboxRepository(db).close_unsent(
                 event.household_id, event.id, CALL_OFF_SUPERSEDES, note=SUPERSEDED_BY_RERUN, now=now

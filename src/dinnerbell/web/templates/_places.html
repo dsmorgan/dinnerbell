@@ -1,0 +1,11 @@
+{#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
+{#- The restaurants to go out to, as options of a catalog menu (#57): those marked Dine in, then the
+    rest. Expects places (a PlacesToEat), labels, and optionally hint, a function of the item that
+    says which meal it's usually for, and picked, the IDs of items that are proposals already. -#}
+{% macro place_options(places, labels, hint=None, picked=()) -%}
+{%- for label, items in ((labels.DINE_IN_PLACES, places.dine_in), (labels.OTHER_PLACES, places.others)) if items %}
+<optgroup label="{{ label }}">
+  {%- for item in items %}{% set usually = hint(item) if hint else none %}<option value="{{ item.id }}">{{ item.name }}{% if usually %} ({{ usually }}){% endif %}{% if item.id in picked %} (already proposed){% endif %}</option>{% endfor -%}
+</optgroup>
+{%- endfor %}
+{%- endmacro %}

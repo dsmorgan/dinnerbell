@@ -470,14 +470,14 @@ class ResponseRepository:
         row.usual_offers_done = response.usual_offers_done
         # Only an out can be away's (#196): whatever counted them in or made them a maybe was theirs.
         row.away_until = response.away_until if response.status is Status.OUT else None
-        row.going_out = response.going_out and response.status is Status.IN  # only an in goes out (#57)
+        row.going_out = response.going_out and response.status is not Status.OUT  # as role offers (#57)
         row.updated_at = now
         await self._session.flush()
 
     async def stay_home(self, household_id: int, event_id: int, member_ids: Collection[int]) -> None:
-        """Turn these members' **Go out** back into **In, at home** (#57), once no nomination is
-        left to go to. Their ``updated_at`` stays: they didn't answer again, so the early close's
-        quiet spell doesn't start over."""
+        """Turn off these members' **I'll go out** (#57), once no nomination is left to go to.
+        Their ``updated_at`` stays: they didn't answer again, so the early close's quiet spell
+        doesn't start over."""
         await self._session.execute(
             update(ResponseRow)
             .where(

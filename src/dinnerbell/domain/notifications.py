@@ -33,6 +33,7 @@ from dinnerbell.domain.events import (
     Status,
 )
 from dinnerbell.domain.meals import Slot
+from dinnerbell.domain.offers import spare_word
 
 # Building blocks ------------------------------------------------------------------------------
 
@@ -82,7 +83,7 @@ class EventInfo:
     shuffle_note: str | None = None
     """The picks message's context line after the coordinator shuffled them (#87), plain words."""
     going_out_note: str | None = None
-    """Why the household is eating at home after more answered Go out (#57): no nominated place
+    """Why the household is eating at home when more would go out (#57): no nominated place
     fits everyone who's in. Plain words, for the call's page and its picks message."""
     replaced: bool = False
     """An admin re-ran the call from voting or decided (FR-6), so this run's messages are
@@ -140,6 +141,8 @@ class RosterEntry:
     """A late joiner whose votes the coordinator counts."""
     away_until: date | None = None
     """Out because they're away (FR-63), until this day: show it, such as "away until Nov 12"."""
+    going_out: bool = False
+    """They have **I'll go out** on (#57), until the household knows whether it goes out."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +235,11 @@ class OfferInfo:
     def full(self) -> bool:
         return self.seats_left == 0
 
+    @property
+    def spare(self) -> str:
+        """What's left, such as "3 servings", or "1 seat" going out (#57)."""
+        return f"{self.seats_left} {spare_word(self.mode, self.seats_left)}"
+
 
 @dataclass(frozen=True, slots=True)
 class DecisionInfo:
@@ -310,10 +318,10 @@ class CallOpened(_Notification):
     nominations: tuple[NominationInfo, ...] = ()
     """While answers are open, the places nominated to go out to that count now (#57)."""
     at_home: int = 0
-    """While answers are open on a call with a nomination, members in on time who answered
-    **In, at home** (#57); guests and late joiners don't count."""
+    """While answers are open on a call with a nomination, members in on time without
+    **I'll go out** on (#57); guests and late joiners don't count."""
     going_out: int = 0
-    """As ``at_home``, for **Go out**."""
+    """As ``at_home``, with **I'll go out** on."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,10 +338,10 @@ class CallUpdated(_Notification):
     nominations: tuple[NominationInfo, ...] = ()
     """While answers are open, the places nominated to go out to that count now (#57)."""
     at_home: int = 0
-    """While answers are open on a call with a nomination, members in on time who answered
-    **In, at home** (#57); guests and late joiners don't count."""
+    """While answers are open on a call with a nomination, members in on time without
+    **I'll go out** on (#57); guests and late joiners don't count."""
     going_out: int = 0
-    """As ``at_home``, for **Go out**."""
+    """As ``at_home``, with **I'll go out** on."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,7 +354,7 @@ class ResponseReminder(_Notification):
     guest: bool = False
     """The member is a guest invited to the call (#38): In and Out only."""
     going_out: bool = False
-    """The call has a nomination, so **In** is **In, at home** or **Go out** (#57). Never for a
+    """The call has a nomination, so **I'll go out** is beside the role offers (#57). Never for a
     guest."""
 
     @property
@@ -812,7 +820,7 @@ class CoordinatorPicked(_Notification):
 @dataclass(frozen=True, slots=True)
 class GoingOutNominated(_Notification):
     """Someone nominated a place to go out to (#57): one direct message per nomination to each
-    member who answered **In, at home**, so they can switch to **Go out**. ``place`` is the
+    member who's in without **I'll go out**, so they can turn it on. ``place`` is the
     place's name, or "Let Dinnerbell pick"."""
 
     kind: ClassVar[str] = "going_out_nominated"
@@ -833,8 +841,8 @@ class GoingOutNominated(_Notification):
 
 @dataclass(frozen=True, slots=True)
 class GoingOutNoPlace(_Notification):
-    """More answered Go out, but no nominated place fits everyone who's in (#57): one direct
-    message to each member who answered **Go out**, saying the household eats at home and why."""
+    """More would go out, but no nominated place fits everyone who's in (#57): one direct
+    message to each member who's in with **I'll go out** on, saying the household eats at home and why."""
 
     kind: ClassVar[str] = "going_out_no_place"
     event: EventInfo
@@ -852,8 +860,8 @@ class GoingOutNoPlace(_Notification):
 @dataclass(frozen=True, slots=True)
 class GoingOutAtHome(_Notification):
     """The call's last live nomination went, taken back or by its nominator answering Out or
-    Maybe, or none was live when answers closed (#57): one direct message to each member whose
-    **Go out** turned back into **In, at home**. ``open`` is whether answers are still open, so
+    Maybe, or none was live when answers closed (#57): one direct message to each member who's
+    in and whose **I'll go out** turned off. ``open`` is whether answers are still open, so
     they can nominate a place themselves. ``at`` keeps each time its own row."""
 
     kind: ClassVar[str] = "going_out_at_home"

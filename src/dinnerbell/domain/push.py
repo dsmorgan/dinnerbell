@@ -433,9 +433,9 @@ def message(notification: note.Notification, now: datetime) -> PushMessage:
         title, body = f"{meal}: you're coordinating", "You can hand it off on the call's page."
     elif isinstance(notification, note.GoingOutNominated):
         title = f"{meal}: going out?"
-        body = f"Someone nominated {notification.place}. Answer Go out if you'd rather eat there."
+        body = f"Someone nominated {notification.place}. To eat there, turn on I'll go out."
         if notification.place == DINNERBELL_PICKS_LABEL:
-            body = "Someone asked Dinnerbell to pick a place to go out to. Answer Go out if you'd rather."
+            body = "Someone asked Dinnerbell to pick a place to eat out. To go, turn on I'll go out."
     elif isinstance(notification, note.GoingOutToChoose):
         title, body = f"{meal}: stay in or go out?", f"It's a tie. Choose by {at(notification.due_at)}, or it's out."
     elif isinstance(notification, note.GoingOutNoPlace):

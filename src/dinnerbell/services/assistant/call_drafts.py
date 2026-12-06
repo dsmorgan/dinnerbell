@@ -13,8 +13,8 @@ the draft: the use case the web form or Slack button calls, which checks everyth
 None of these filter anything, so a refusal can say why: it's about the member's own answer
 or the call's state, never anyone's stance. Nothing here returns another member's answer,
 name, or vote. A guest is named only as the member wrote them, and nothing stored about a guest,
-such as their dietary needs, goes back to the model. A cooking offer that stands in for a call
-gets a fixed refusal, since the service's names the cook.
+such as their dietary needs, goes back to the model. An offer that stands in for a call
+gets a fixed refusal, since the service's names whoever made it.
 """
 
 from __future__ import annotations
@@ -113,8 +113,8 @@ NOT_YOUR_GUEST = (
 TWO_GUESTS = "The member invited more than one guest by that name to this call. Ask them to do that on the call's page."
 CALLED_OFF_TO_POST = "That call was called off. To start it again, use draft_call."
 POSTED_ALREADY = "That call is posted already, so there's nothing to draft. Say so."
-COOKING_OFFER = "A cooking offer stands in for that call, so there's no call to start. Say so."
-"""Not ``check_no_cooking_offer``'s words, which name the cook."""
+OFFER_STANDS_IN = "An offer stands in for that call, so there's no call to start. Say so."
+"""Not ``check_no_replacing_offer``'s words, which name the offerer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -632,9 +632,9 @@ async def start_call(
         ctx = await load(db, existing)
         check_restart(ctx.event, today, now=now, too_late_after=ctx.too_late_for(today), any_time=any_time)
     try:
-        await lifecycle.check_no_cooking_offer(db, actor.household_id, slot, day)
+        await lifecycle.check_no_replacing_offer(db, actor.household_id, slot, day)
     except lifecycle.OfferedInstead:
-        raise ToolRefusal(COOKING_OFFER) from None
+        raise ToolRefusal(OFFER_STANDS_IN) from None
     when = day_words(day, today)
     restart = existing is not None
     lines = call_lines(slot=slot, when=when, now=day == today, restart=restart)

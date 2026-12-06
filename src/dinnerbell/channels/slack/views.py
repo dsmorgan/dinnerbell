@@ -61,6 +61,7 @@ from dinnerbell.channels.slack.messages import (
     mark_done_button,
     no_role_offers,
     not_for_you_line,
+    would_go_out,
 )
 from dinnerbell.domain import labels
 from dinnerbell.domain import notifications as note
@@ -77,6 +78,7 @@ from dinnerbell.domain.events import (
     Status,
 )
 from dinnerbell.domain.feedback import COOK_NOTE_MAX, ISSUE_NOTE_MAX, FeedbackInput, PlaceIssue, Rating
+from dinnerbell.domain.going_out import PlacesToEat
 from dinnerbell.domain.guests import GuestInput
 from dinnerbell.domain.labels import ROLE_WHO
 from dinnerbell.domain.meals import CALL_ORDER, PICK_SLOT, MealInput, Slot
@@ -164,6 +166,7 @@ def _item_groups(
     keep_ids = set(keep)
     groups: list[Block] = []
     chosen: list[dict[str, Any]] = []
+    items = list(items)
     for kind, label in ((ItemKind.HOME, "Home meals"), (ItemKind.RESTAURANT, "Restaurants")):
         of_kind = [i for i in items if i.kind is kind]
         ordered = [i for i in of_kind if i.id in keep_ids] + [i for i in of_kind if i.id not in keep_ids]
@@ -172,6 +175,22 @@ def _item_groups(
         if options:
             groups.append({"label": plain(label, 75), "options": options})
     return groups, chosen
+
+
+def _place_groups(
+    places: PlacesToEat, picked: Collection[int] = (), hint: Callable[[CatalogItem], str | None] = _no_hint
+) -> list[Block]:
+    """The restaurants to go out to as option groups (#57): those marked **Dine in**, then the rest,
+    at most 100 each. A place past that can still be typed."""
+    named = ((labels.DINE_IN_PLACES, places.dine_in), (labels.OTHER_PLACES, places.others))
+    return [
+        {
+            "label": plain(label, 75),
+            "options": [option(_item_label(i, picked, hint), str(i.id)) for i in items[:MAX_OPTIONS]],
+        }
+        for label, items in named
+        if items
+    ]
 
 
 NONE = "none"
@@ -377,8 +396,10 @@ def proposal_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     ]
     if not out:
         blocks.append(_input("mode", "How", {"type": "static_select", "options": modes, **CHOOSE_WAY}, optional=False))
-    items = v.dine_in_items if out else v.items
-    groups, _ = _item_groups(items, picked=v.picked_item_ids, hint=v.meal_hint)
+    if out:
+        groups = _place_groups(v.places, v.picked_item_ids, v.meal_hint)
+    else:
+        groups, _ = _item_groups(v.items, picked=v.picked_item_ids, hint=v.meal_hint)
     if groups:
         catalog = {"type": "static_select", "option_groups": _with_none(groups), **NOTHING_PICKED}
         blocks.append(_input("item", "From the catalog", catalog))
@@ -387,7 +408,7 @@ def proposal_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     )
     if v.cuisine_tags:
         cuisines = {"type": "static_select", "options": _tag_options(v.cuisine_tags), **CHOOSE_CUISINE}
-        hint = "Needed for something new, so variety and vetoes still work."
+        hint = labels.NAMED_PLACE_HINT if out else "Needed for something new, so variety and vetoes still work."
         blocks.append(_input("cuisine", "Cuisine", cuisines, hint=hint))
     title = "Add a place" if out else "Add a proposal"
     return _modal(title, ids.PROPOSAL_VIEW, origin, blocks, "Join late and add" if late else "Add")
@@ -411,7 +432,8 @@ class ProposalInput:
 
 def parse_proposal(values: Any) -> ProposalInput:
     """The Add a proposal modal's state. A modal with no **How** was drawn while the household is
-    going out (#57), so its place is dine-in; the service refuses that on any other call."""
+    going out (#57), so its place is dine-in; the service refuses that on any other call. Whether
+    such a place needs its cuisine is checked against the catalog (``named_place_errors``)."""
     selected = _state(values, "mode").get("selected_option")
     raw = selected.get("value") if isinstance(selected, dict) else None
     if not _shown(values, "mode"):
@@ -423,19 +445,18 @@ def parse_proposal(values: Any) -> ProposalInput:
     text = _text(values, "free_text").strip() or None
     cuisine = _picked(values, "cuisine")
     _one_of(item, text, "free_text", NEITHER_ITEM if _shown(values, "item") else NO_CATALOG_ITEM, BOTH_ITEMS)
-    if text is not None and cuisine is None:
+    if text is not None and cuisine is None and mode is not Mode.DINE_IN:
         raise FormError("cuisine", "Choose a cuisine for it, so variety and vetoes still work.")
     return ProposalInput(mode, item, text, cuisine if text is not None else None)
 
 
 # Going out (#57) ----------------------------------------------------------------------------------
 
-NOMINATE_NOTE = "Nominating answers you Go out. Everyone who answered In, at home hears about it."
+NOMINATE_NOTE = f"Nominating turns on {labels.ILL_GO_OUT} for you. Everyone who's in without it hears about it."
 PICKS_FOR_YOU = "dinnerbell_picks"
 """The value of the one choice in **Let Dinnerbell pick**'s checkbox."""
 PICKS_AND_PLACE = f"{labels.DINNERBELL_PICKS}, or name a place, but not both."
 NO_PLACE = f"Pick a place from the catalog, type a name, or check {labels.DINNERBELL_PICKS}."
-NAMED_PLACE_HINT = "A place the catalog has as dine-in needs no cuisine. Anything else does."
 
 
 def going_out_card(v: EventView) -> GoingOutCard:
@@ -444,7 +465,7 @@ def going_out_card(v: EventView) -> GoingOutCard:
         return GoingOutCard()
     count = v.going_out_count
     return GoingOutCard(
-        split=v.can.go_out,
+        can_go_out=v.can.go_out,
         can_nominate=v.can.nominate,
         places=tuple((n.place, n.by.name) for n in v.nominations),
         yours=tuple((n.id, n.place) for n in v.nominations if n.mine),
@@ -454,15 +475,16 @@ def going_out_card(v: EventView) -> GoingOutCard:
 
 
 def nominate_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
-    """**Nominate a place** (#57): a restaurant marked dine-in, a place by name with its cuisine,
-    or **Let Dinnerbell pick**. ``origin.run`` is the run of the call, which nominating checks."""
+    """**Nominate a place** (#57): any restaurant in the catalog, those marked **Dine in**
+    first; a place by name, with its cuisine if it's new; or **Let Dinnerbell pick**.
+    ``origin.run`` is the run of the call, which nominating checks."""
     blocks: list[Block] = [_intro(v), context(NOMINATE_NOTE)]
     nominated = {name_key(n.place) for n in v.nominations if not n.dinnerbell_picks}
 
     def already(item: CatalogItem) -> str | None:  # as the add modal marks a pick (#77)
         return "already nominated" if name_key(item.name) in nominated else None
 
-    groups, _ = _item_groups(v.dine_in_items, hint=already)
+    groups = _place_groups(v.places, hint=already)
     if groups:
         catalog = {"type": "static_select", "option_groups": _with_none(groups), **NOTHING_PICKED}
         blocks.append(_input("item", "From the catalog", catalog))
@@ -470,9 +492,9 @@ def nominate_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     blocks.append(_input("free_text", "Or a place by name", name))
     if v.cuisine_tags:
         cuisines = {"type": "static_select", "options": _tag_options(v.cuisine_tags), **CHOOSE_CUISINE}
-        blocks.append(_input("cuisine", "Cuisine", cuisines, hint=NAMED_PLACE_HINT))
+        blocks.append(_input("cuisine", "Cuisine", cuisines, hint=labels.NAMED_PLACE_HINT))
     picks: Block = {"type": "checkboxes", "options": [option(labels.DINNERBELL_PICKS, PICKS_FOR_YOU)]}
-    hint = "Dinnerbell draws dine-in places that suit everyone, as it draws picks."
+    hint = "Dinnerbell draws from the places marked Dine in that suit everyone."
     blocks.append(_input("dinnerbell_picks", "Or", picks, hint=hint))
     return _modal("Nominate a place", ids.NOMINATE_VIEW, origin, blocks, "Nominate")
 
@@ -487,8 +509,8 @@ class NominationInput:
 
 def parse_nomination(values: Any) -> NominationInput:
     """The nominate modal's state: exactly one of a catalog place, a name, or **Let Dinnerbell
-    pick**. Whether a name needs its cuisine is the service's to say: a name the catalog has as a
-    dine-in restaurant needs none."""
+    pick**. Whether a name needs its cuisine is the service's to say: a restaurant the catalog
+    has needs none."""
     checked = _picked_values(values, "dinnerbell_picks")
     if not set(checked) <= {PICKS_FOR_YOU}:
         raise ids.BadValue("not a nomination choice")
@@ -505,16 +527,15 @@ def parse_nomination(values: Any) -> NominationInput:
     return NominationInput(item_id=item, free_text=text, cuisine_id=_picked(values, "cuisine") if text else None)
 
 
-def nomination_errors(v: EventView, form: NominationInput) -> dict[str, str]:
-    """Before the nominate modal closes: a place by name with no cuisine, unless the catalog has
-    it as a dine-in restaurant, as ``going_out.nominate`` reads it. The error shows under
+def named_place_errors(
+    places: PlacesToEat, cuisines: Collection[Tag], free_text: str | None, cuisine_id: int | None
+) -> dict[str, str]:
+    """Before a modal that names a place to go out to closes (#57): a place by name with no cuisine,
+    unless the catalog has that restaurant, as the services read it. The error shows under
     **Cuisine**, or under the name when the household has no cuisines to choose from."""
-    if form.free_text is None or form.cuisine_id is not None:
+    if free_text is None or cuisine_id is not None or places.named(free_text) is not None:
         return {}
-    key = name_key(form.free_text)
-    if any(i.kind is ItemKind.RESTAURANT and name_key(i.name) == key for i in v.dine_in_items):
-        return {}
-    return {"cuisine" if v.cuisine_tags else "free_text": NAMED_PLACE_NEEDS_CUISINE}
+    return {"cuisine" if cuisines else "free_text": NAMED_PLACE_NEEDS_CUISINE}
 
 
 NAMED_PLACE_NEEDS_CUISINE = "Choose a cuisine for a place by name, so variety and vetoes still work."
@@ -1014,7 +1035,7 @@ def parse_feedback(values: Any) -> FeedbackInput:
 # Offers and logging a meal (FR-4, spec 5.6) ---------------------------------------------------------
 
 SLOT_OPTIONS = {slot: option(slot.value.capitalize(), slot.value) for slot in Slot}
-MODE_OPTIONS = {mode: option(mode.label, mode.value) for mode in MODE_ORDER}  # offers and logged meals are at home
+OFFER_OPTIONS = {mode: option(labels.OFFER_WAYS[mode], mode.value) for mode in (*MODE_ORDER, Mode.DINE_IN)}
 
 
 def _select(options: Iterable[dict[str, Any]], initial: dict[str, Any], placeholder: str) -> Block:
@@ -1024,14 +1045,12 @@ def _select(options: Iterable[dict[str, Any]], initial: dict[str, Any], placehol
 
 
 def offer_modal(form: OfferForm, origin: ids.FormOrigin) -> dict[str, Any]:
-    """Make an offer (spec 5.2): what, how, when, and how many servings are spare. It starts on
+    """Make an offer (spec 5.2): what, how, when, and how many servings, or seats, are spare. It starts on
     the slot most likely meant, with that slot's usual mode and meal time (FR-1), so a lunch
     offer starts as pickup at its usual lunch time."""
     defaults = form.defaults[form.slot]
     blocks: list[Block] = [
-        context(
-            "Posts in the Dinnerbell channel. If that meal's call is open already, it's added there as a proposal."
-        ),
+        context(f"Posts in the Dinnerbell channel. {labels.OFFER_EXPLAINED}"),
         _input(
             "slot", "Meal", _select(SLOT_OPTIONS.values(), SLOT_OPTIONS[form.slot], labels.CHOOSE_MEAL), optional=False
         ),
@@ -1044,11 +1063,12 @@ def offer_modal(form: OfferForm, origin: ids.FormOrigin) -> dict[str, Any]:
         _input(
             "mode",
             "How",
-            _select(MODE_OPTIONS.values(), MODE_OPTIONS[defaults.mode], labels.CHOOSE_WAY),
+            _select(OFFER_OPTIONS.values(), OFFER_OPTIONS[defaults.mode], labels.CHOOSE_WAY),
             optional=False,
         ),
     ]
-    groups, _ = _item_groups(form.items, hint=form.meal_hint)
+    home, _ = _item_groups(form.home_meals, hint=form.meal_hint)
+    groups = home + _place_groups(form.places, hint=form.meal_hint)
     if groups:
         catalog = {"type": "static_select", "option_groups": _with_none(groups), **NOTHING_PICKED}
         blocks.append(_input("item", "From the catalog", catalog))
@@ -1057,7 +1077,7 @@ def offer_modal(form: OfferForm, origin: ids.FormOrigin) -> dict[str, Any]:
     )
     if form.cuisine_tags:
         cuisines = {"type": "static_select", "options": _tag_options(form.cuisine_tags), **CHOOSE_CUISINE}
-        blocks.append(_input("cuisine", "Cuisine", cuisines, hint="Needed for something new."))
+        blocks.append(_input("cuisine", "Cuisine", cuisines, hint=f"Needed for something new. {labels.NAMED_OUT_HINT}"))
     blocks.append(_input("at", "Time", {"type": "timepicker", **_hhmm(defaults.at)}, optional=False))
     spare: Block = {
         "type": "number_input",
@@ -1067,7 +1087,7 @@ def offer_modal(form: OfferForm, origin: ids.FormOrigin) -> dict[str, Any]:
         "initial_value": str(form.capacity),
     }
     blocks.append(
-        _input("capacity", "Spare servings", spare, optional=False, hint="How many others can join, guests included.")
+        _input("capacity", labels.OFFER_SPARE, spare, optional=False, hint="How many others can join, guests included.")
     )
     return _modal("Make an offer", ids.OFFER_VIEW, origin, blocks, "Post it")
 
@@ -1105,7 +1125,7 @@ def parse_offer(values: Any) -> OfferInput:
     text = _text(values, "free_text").strip() or None
     cuisine = _picked(values, "cuisine")
     _one_of(item, text, "free_text", NEITHER_ITEM if _shown(values, "item") else NO_CATALOG_ITEM, BOTH_ITEMS)
-    if text is not None and cuisine is None:
+    if text is not None and cuisine is None and mode is not Mode.DINE_IN:
         raise FormError("cuisine", "Choose a cuisine for it, so variety and vetoes still work.")
     return OfferInput(
         slot=slot,
@@ -1262,8 +1282,6 @@ def _plan_lines(v: EventView, member_id: int | None) -> list[str]:
 
 DOING = {AssignmentRole.COOK: "cooking", AssignmentRole.PICKUP: "picking up", AssignmentRole.ORDER: "ordering"}
 """Roles the decided card names; coordinating has its own line."""
-GOING_OUT_WORDS = {False: "You're in, at home.", True: "You're in, and you'd go out."}
-"""Home's line for an in once the call has a nomination (#57)."""
 
 
 def _tie_line(v: EventView) -> str:
@@ -1301,12 +1319,12 @@ def _event_card(
             lines.append(not_for_you_line(v.not_for_me))
     elif v.mine is not None:
         mine = STATUS_WORDS[v.mine.status]
-        if going.split and v.mine.is_in:  # #57
-            mine = GOING_OUT_WORDS[v.mine.going_out]
         if v.mine.guests and v.mine.status is not Status.OUT:
             mine += f" You're bringing {plural(v.mine.guests, 'guest')}."
         if v.mine.offers and not no_role_offers(v.info):  # going out has no roles (#57)
             mine += " You offered to " + " or ".join(OFFER_WORDS[o] for o in sorted(v.mine.offers)) + "."
+        if would_go_out(v.info, v.mine):  # #57
+            mine += " You'd go out."
         lines.append(mine)
     elif state is EventState.COLLECTING:
         lines.append("Are you in? Tap below.")
@@ -1334,7 +1352,7 @@ def _event_card(
         # Rows for a member's guests without Slack stay on the card: Home's budget (#51) has
         # no room for two blocks per guest.
         answer = answer_actions(
-            v.info, v.mine, guest=guest, can_invite=v.can.invite, away_end=v.away_end, split=going.split
+            v.info, v.mine, guest=guest, can_invite=v.can.invite, away_end=v.away_end, can_go_out=going.can_go_out
         )
         if v.away_line is not None:
             lines.append(f"_{escape(v.away_line)}_")
@@ -1385,7 +1403,7 @@ def _offer_card(v: EventView, offer: note.OfferInfo, links: HomeLinks, today: da
     what = f"{escape(offer.offerer.name)} {OFFER_VERBS[offer.mode]} *{escape(offer.item.name)}* at {at}"
     lines = [f"*{event.slot.value.capitalize()} offer*{day} · {what}"]
     if event.state is EventState.COLLECTING:
-        lines.append("It's full." if offer.full else f"{plural(offer.seats_left, 'serving')} spare.")
+        lines.append("It's full." if offer.full else f"{offer.spare} spare.")
     elif event.state is EventState.DECIDED:
         lines.append("It's on! No more seats.")
     else:
@@ -1601,7 +1619,7 @@ def home_view(
         return _guest_home(head, current, older, links)
     upcoming = [_upcoming_card(v, links) for v in today.upcoming if v.event.day >= today.today]
     todays = [v.event for v in today.events if v.event.day == today.today]
-    # A cooking offer stands in for that slot's call (FR-5), so there's no call to start.
+    # An offer to cook or go out stands in for that slot's call (FR-5), so there's no call to start.
     started = {e.slot for e in todays if not e.is_offer} | today.held
     called_off = {v.event.slot for v in today.events if v.event.day == today.today and v.can.restart}
     starts: list[Block] = [button("Make an offer", ids.MAKE_OFFER, ids.MAKE_OFFER)]

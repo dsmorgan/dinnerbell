@@ -5,11 +5,12 @@
 An offer is an event of kind ``offer``. It's posted as soon as it's made, takes people until
 its time, and then it's on (``decided``) until it's done. "Full" isn't a state: it's an open
 offer with no seats left, which opens again when someone drops out. Seats count everyone but
-whoever made the offer, guests included, so "3 servings spare" means three more people.
+whoever made the offer, guests included, so "3 servings spare" means three more people. An
+offer to go out to eat (#57) has seats rather than servings, and no role.
 
 FR-5 decides what posting an offer does to that slot's call on that day (``offer_path``): an
-offer for a call that's open joins it as a pick, and a cooking offer posted before the call,
-for a time after the call opens, replaces the call.
+offer for a call that's open joins it, as a pick or, to go out, as a nomination, and an offer to
+cook or go out posted before the call, for a time after the call opens, replaces the call.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from dinnerbell.domain.events import (
 from dinnerbell.domain.members import Member
 
 MAX_CAPACITY = 20
-"""Spare servings an offer can have: the most guests one response can bring."""
+"""Spare servings, or seats, an offer can have: the most guests one response can bring."""
 DEFAULT_CAPACITY = 3
 MAX_OPEN_OFFERS = 3
 """Offers one member may have on at once for one slot and day: plenty for a real meal, and it
@@ -50,47 +51,79 @@ class OfferPath(StrEnum):
     """No call to join or replace: the offer is its own event."""
     ATTACH = "attach"
     """The call is open (collecting or voting): the offer becomes a pick on it."""
+    NOMINATE = "nominate"
+    """An offer to go out, and the call is taking answers: it becomes a nomination on it (#57)."""
     REPLACE = "replace"
-    """A cooking offer, and the call is scheduled but not posted: the call is called off and
-    the offer takes its place."""
+    """An offer to cook or go out, and the call is scheduled but not posted: the call is called
+    off and the offer takes its place."""
+
+
+REPLACING_MODES = frozenset({Mode.COOK, Mode.DINE_IN})
+"""An offer to cook, or to go out to eat, settles the meal, so it can stand in for the call."""
+INSTEAD = {Mode.COOK: "is cooking instead.", Mode.DINE_IN: "is going out to eat instead."}
+"""Why a replaced call is off, after the offerer's name."""
+HOUSEHOLD_TIED = (
+    "The household is choosing whether to go out for {slot} that day, so you can't offer to go out on your own. Wait "
+    "for the choice."
+)
+HOUSEHOLD_HOME = (
+    "The household is deciding on {slot} at home that day, together, so you can't offer to go out. Vote on the call "
+    "instead."
+)
 
 
 def offer_path(call: Event | None, mode: Mode, at: datetime) -> OfferPath:
-    """FR-5. An offer for a slot whose call is open joins that call as a pick; a cooking offer
-    posted before the call (it's scheduled, not posted) replaces it, unless the offer's time
-    ``at`` comes before the call opens: a meal that's over by then isn't that call's (#331).
-    Once a call is decided or over, an offer stands on its own. With no call at all, a cooking
-    offer still stands in for it: the scheduler doesn't open a call for that slot and day while
-    it's live (``replaces_call``). An offer stands on its own, too, once the answers said the
-    household goes out or tied on it (#57)."""
+    """FR-5. An offer for a slot whose call is open joins that call as a pick; one to cook or go
+    out, posted before the call (it's scheduled, not posted), replaces it, unless the offer's
+    time ``at`` comes before the call opens: a meal that's over by then isn't that call's (#331).
+    Once a call is decided or over, an offer stands on its own. With no call at all, an offer
+    to cook or go out still stands in for it: the scheduler doesn't open a call for that slot and
+    day while it's live (``replaces_call``).
+
+    Going out (#57): an offer to go out becomes a nomination while the call takes answers, and a
+    pick while the household votes among places to eat out. While it votes on a meal at home, or
+    a tie waits for a choice, the offer is refused: the household is deciding together. An offer
+    to eat at home stands on its own once the answers said the household goes out, or tied."""
     if call is None:
         return OfferPath.NEW
-    if call.state is EventState.VOTING and call.going_out in {GoingOut.OUT, GoingOut.TIED}:
-        return OfferPath.NEW  # a home pick has no place in a vote among places to eat out (#57)
+    if mode is Mode.DINE_IN:
+        if call.state is EventState.COLLECTING:
+            return OfferPath.NOMINATE
+        if call.state is EventState.VOTING and call.going_out is not GoingOut.OUT:
+            why = HOUSEHOLD_TIED if call.choosing_going_out else HOUSEHOLD_HOME
+            raise EventRuleViolation(why.format(slot=call.slot.value), code="household_deciding")
+    elif call.state is EventState.VOTING and call.going_out in {GoingOut.OUT, GoingOut.TIED}:
+        return OfferPath.NEW  # a home pick has no place in a vote among places to eat out
     if call.state in {EventState.COLLECTING, EventState.VOTING}:
         return OfferPath.ATTACH
-    if call.state is EventState.SCHEDULED and mode is Mode.COOK and at > call.opens_at:
+    if call.state is EventState.SCHEDULED and mode in REPLACING_MODES and at > call.opens_at:
         return OfferPath.REPLACE
     return OfferPath.NEW
 
 
 def replaces_call(offer: Event, call_at: datetime) -> bool:
     """Whether ``offer`` keeps its slot's daily call, which opens at ``call_at``, from opening
-    that day: a cooking offer that's still on, for a time after the call opens. One that was
-    called off or ended frees the slot again, and one whose time comes first, such as a 1:30 PM
-    offer filed under dinner, never held it (#331)."""
+    that day: an offer to cook or go out that's still on, for a time after the call opens. One
+    that was called off or ended frees the slot again, and one whose time comes first, such as a
+    1:30 PM offer filed under dinner, never held it (#331)."""
     return (
         offer.is_offer
-        and offer.decided_mode is Mode.COOK
+        and offer.decided_mode in REPLACING_MODES
         and offer.state in {EventState.COLLECTING, EventState.DECIDED}
         and offer.meal_time is not None
         and offer.meal_time > call_at
     )
 
 
-def check_capacity(capacity: int) -> int:
+def spare_word(mode: Mode | None, count: int) -> str:
+    """What an offer has to spare: "serving" or "servings", or, going out (#57), "seat" or "seats"."""
+    word = "seat" if mode is Mode.DINE_IN else "serving"
+    return word if count == 1 else f"{word}s"
+
+
+def check_capacity(capacity: int, mode: Mode | None = None) -> int:
     if not 1 <= capacity <= MAX_CAPACITY:
-        raise InvalidResponse(f"Spare servings run from 1 to {MAX_CAPACITY}.")
+        raise InvalidResponse(f"Spare {spare_word(mode, capacity)} run from 1 to {MAX_CAPACITY}.")
     return capacity
 
 

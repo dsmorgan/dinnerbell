@@ -11,7 +11,7 @@
     {
       "block_id": "event-7",
       "text": {
-        "text": "*Dinner* · Who's in?\nYou're in, and you'd go out. You're bringing 1 guest. You offered to cook.\n*Coordinator:* Alex\n*Going out?* Nominated: Taco Place (Sam), Noodle Bar (Sam), Let Dinnerbell pick (Sam)\nSo far: 1 in at home, 2 going out. When answers close, the majority decides for everyone, and a tie goes to the coordinator.",
+        "text": "*Dinner* · Who's in?\nYou're in. You're bringing 1 guest. You offered to cook. You'd go out.\n*Coordinator:* Alex\n*Going out?* Nominated: Taco Place (Sam), Noodle Bar (Sam), Let Dinnerbell pick (Sam)\nSo far: 1 in at home, 2 going out. When answers close, the majority decides for everyone, and a tie goes to the coordinator.",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -20,21 +20,11 @@
       "block_id": "answer-7",
       "elements": [
         {
-          "action_id": "card_in_home",
-          "text": {
-            "emoji": true,
-            "text": "In, at home",
-            "type": "plain_text"
-          },
-          "type": "button",
-          "value": "7:1"
-        },
-        {
-          "action_id": "card_go_out",
+          "action_id": "card_in",
           "style": "primary",
           "text": {
             "emoji": true,
-            "text": "✓ Go out",
+            "text": "✓ In",
             "type": "plain_text"
           },
           "type": "button",
@@ -102,6 +92,17 @@
           "text": {
             "emoji": true,
             "text": "I'll order",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
+          "action_id": "card_withdraw_go_out",
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "✓ I'll go out",
             "type": "plain_text"
           },
           "type": "button",

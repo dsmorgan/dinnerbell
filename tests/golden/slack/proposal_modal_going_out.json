@@ -43,7 +43,7 @@
           {
             "label": {
               "emoji": true,
-              "text": "Restaurants",
+              "text": "Dine in",
               "type": "plain_text"
             },
             "options": [
@@ -54,6 +54,23 @@
                   "type": "plain_text"
                 },
                 "value": "14"
+              }
+            ]
+          },
+          {
+            "label": {
+              "emoji": true,
+              "text": "Other restaurants",
+              "type": "plain_text"
+            },
+            "options": [
+              {
+                "text": {
+                  "emoji": true,
+                  "text": "Noodle Bar",
+                  "type": "plain_text"
+                },
+                "value": "15"
               }
             ]
           }
@@ -119,7 +136,7 @@
       },
       "hint": {
         "emoji": true,
-        "text": "Needed for something new, so variety and vetoes still work.",
+        "text": "A restaurant that's in the catalog needs no cuisine.",
         "type": "plain_text"
       },
       "label": {

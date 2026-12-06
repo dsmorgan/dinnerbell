@@ -786,11 +786,11 @@ def test_a_refusal_from_the_service_shows_as_it_is_and_keeps_the_card(
     [
         (ProposalConfirmed(7, Proposal(3, 7, Mode.PICKUP, 1, ProposalSource.MEMBER)), "Your proposal is on the call."),
         (
-            OfferConfirmed(Posted(OfferPath.ATTACH, 7, Slot.DINNER, date(2026, 10, 22), "Siam Garden")),
+            OfferConfirmed(Posted(OfferPath.ATTACH, 7, Slot.DINNER, date(2026, 10, 22), "Siam Garden", Mode.PICKUP)),
             "Siam Garden is a pick on today's dinner call",
         ),
         (
-            OfferConfirmed(Posted(OfferPath.REPLACE, 7, Slot.DINNER, date(2026, 10, 23), "Siam Garden")),
+            OfferConfirmed(Posted(OfferPath.REPLACE, 7, Slot.DINNER, date(2026, 10, 23), "Siam Garden", Mode.COOK)),
             "replaces that day's scheduled dinner call",
         ),
         (ActionConfirmed(7, "Confirmed. You're in for today's dinner call."), "You're in for today's dinner call."),

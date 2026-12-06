@@ -944,7 +944,7 @@ async def test_a_call_is_refused_as_start_call_would_refuse_it_without_naming_a_
     )
     await act(house, offers.post_offer, house["Sam"], cook)
     held = await tool(house, "draft_call", call_args("dinner", (DAY + timedelta(days=2)).isoformat()), who="Kim")
-    assert held == ToolResult(call_drafts.COOKING_OFFER, is_error=True) and "Sam" not in held.content
+    assert held == ToolResult(call_drafts.OFFER_STANDS_IN, is_error=True) and "Sam" not in held.content
     past = await tool(house, "draft_call", call_args("lunch", "2026-10-21"))
     assert past == ToolResult("You can start a call for today or a later day.", is_error=True)
     far = await tool(house, "draft_call", call_args("lunch", "2026-11-22"))

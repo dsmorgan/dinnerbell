@@ -121,8 +121,8 @@ class Permissions:
     """Nominate a place to go out to (#57): ``going_out.nominate``. A member who's in, while
     answers are open and the call has room."""
     go_out: bool = False
-    """Answer **Go out** instead of **In, at home** (#57): ``calls.respond`` with ``going_out``,
-    once the call has a nomination."""
+    """Turn **I'll go out** on or off (#57): ``calls.offer_going_out``, while the call has a live
+    nomination."""
     choose_going_out: bool = False
     """Choose stay in or go out after a tie (#57): ``going_out.choose``."""
 
@@ -263,11 +263,12 @@ class EventView:
     """The button that ends it: **I'm back**, or **Clear** before it starts."""
     nominations: tuple[NominationView, ...] = ()
     """The places nominated to go out to that count now: their nominators are in (#57)."""
-    dine_in_items: tuple[CatalogItem, ...] = ()
-    """Active restaurants marked dine-in, for **Nominate a place** (#57)."""
+    places: going_out_rules.PlacesToEat = going_out_rules.NO_PLACES
+    """The catalog's restaurants, marked **Dine in** first, for **Nominate a place** and, while the
+    household goes out, **Add a place** (#57)."""
     going_out_count: going_out_rules.GoingOutCount | None = None
     """While answers are open on a call with a nomination, members in on time each way so far
-    (#57): In, at home against Go out. None otherwise."""
+    (#57): at home against going out. None otherwise."""
 
     @property
     def going_out(self) -> bool:
@@ -331,7 +332,7 @@ class TodayView:
     events: list[EventView]
     slots: tuple[Slot, ...]
     held: frozenset[Slot] = frozenset()
-    """Slots whose call today a live cooking offer stands in for (FR-5, ``replaces_call``)."""
+    """Slots whose call today a live offer to cook or go out stands in for (FR-5, ``replaces_call``)."""
 
     @property
     def current(self) -> list[EventView]:
@@ -445,15 +446,9 @@ def _member_permissions(
         and _allowed(lambda: rules.check_can_set_way(event, actor)),
         nominate=_allowed(lambda: _check_nominate(ctx, actor)),
         go_out=_allowed(lambda: rules.check_can_respond(event, actor, invited=ctx.invited(actor.id)))
-        and _allowed(lambda: going_out_rules.check_can_go_out(event, actor, _places_to_go(ctx, actor))),
+        and _allowed(lambda: going_out_rules.check_can_go_out(actor, ctx.live_nominations)),
         choose_going_out=_allowed(lambda: going_out_rules.check_can_choose(event, actor)),
     )
-
-
-def _places_to_go(ctx: CallContext, actor: Member) -> list[going_out_rules.Nomination]:
-    """The live nominations, and the viewer's own, which answering In brings back: the only
-    nominator, back from Maybe, still sees **Go out** (#57)."""
-    return [*ctx.live_nominations, *(n for n in ctx.nominations if n.member_id == actor.id)]
 
 
 def _check_nominate(ctx: CallContext, actor: Member) -> None:
@@ -607,7 +602,7 @@ def view(ctx: CallContext, actor: Member, today: date, now: datetime, *, any_tim
         roles=_roles_choice(ctx) if ctx.event.state is EventState.DECIDED else None,
         meal=ctx.meal,
         nominations=_nominations(ctx, actor) if not ctx.event.is_offer else (),
-        dine_in_items=tuple(i for i in active if Mode.DINE_IN in i.modes),
+        places=going_out_rules.places_to_eat(active),
         going_out_count=_going_out_count(ctx),
         # The viewer as the call read them, so a window they just set or ended shows (FR-63).
         **_away(ctx.members.get(actor.id, actor), today),

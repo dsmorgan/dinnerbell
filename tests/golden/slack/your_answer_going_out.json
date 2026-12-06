@@ -2,7 +2,7 @@
   "blocks": [
     {
       "text": {
-        "text": "*Dinner call · Thursday, Oct 22*\nYour answer: *Go out*\n*Going out?* Nominated: Taco Place (Sam), Let Dinnerbell pick (Kim)\nSo far: 1 in at home, 2 going out. When answers close, the majority decides for everyone, and a tie goes to the coordinator.",
+        "text": "*Dinner call · Thursday, Oct 22*\nYour answer: *In* · would go out\n*Going out?* Nominated: Taco Place (Sam), Let Dinnerbell pick (Kim)\nSo far: 1 in at home, 2 going out. When answers close, the majority decides for everyone, and a tie goes to the coordinator.",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -20,21 +20,11 @@
       "block_id": "participation",
       "elements": [
         {
-          "action_id": "card_in_home",
-          "text": {
-            "emoji": true,
-            "text": "In, at home",
-            "type": "plain_text"
-          },
-          "type": "button",
-          "value": "7:1"
-        },
-        {
-          "action_id": "card_go_out",
+          "action_id": "card_in",
           "style": "primary",
           "text": {
             "emoji": true,
-            "text": "✓ Go out",
+            "text": "✓ In",
             "type": "plain_text"
           },
           "type": "button",
@@ -107,6 +97,17 @@
           "value": "7:1"
         },
         {
+          "action_id": "card_withdraw_go_out",
+          "style": "primary",
+          "text": {
+            "emoji": true,
+            "text": "✓ I'll go out",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "7:1"
+        },
+        {
           "action_id": "card_coordinate",
           "text": {
             "emoji": true,
@@ -172,5 +173,5 @@
       "type": "actions"
     }
   ],
-  "text": "Dinner call · Thursday, Oct 22: your answer is Go out"
+  "text": "Dinner call · Thursday, Oct 22: your answer is In, would go out"
 }
