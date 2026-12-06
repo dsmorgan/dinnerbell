@@ -286,13 +286,12 @@ async def _prepare(
     built: list[_Ready] = []
 
     async def check_and_build() -> None:
-        reason = await _stale(db, queued, clock())
-        if reason is not None:
-            if await _close(db, queued, token, clock, reason):
+        notification = await _checked(db, queued, clock())
+        if isinstance(notification, str):
+            if await _close(db, queued, token, clock, notification):
                 result.closed += 1
-                log.info("push closed", extra=_about(queued, note=reason))
+                log.info("push closed", extra=_about(queued, note=notification))
             return
-        notification = await outbox.as_it_stands(db, from_payload(queued.kind, queued.payload))
         at = clock()
         coordinating = await _coordinating(db, queued, notification)
         body = push.message(notification, at, coordinating=coordinating).payload(base_url)
@@ -330,9 +329,9 @@ async def _post(sender: PushSender, item: _Ready, deadline: float) -> push.PushR
         return exc
 
 
-async def _stale(db: AsyncSession, queued: QueuedPush, now: datetime) -> str | None:
-    """Why ``queued`` closes unsent, or None to send it. Reads the device's owner again, just
-    before sending."""
+async def _checked(db: AsyncSession, queued: QueuedPush, now: datetime) -> Notification | str:
+    """The notification ``queued`` sends, as it's true now, or why it closes unsent. Reads the
+    device's owner again, just before sending."""
     if queued.attempts > MAX_ATTEMPTS:  # claims a crash or a hang ran out on
         return GAVE_UP
     if not await web_app_enabled(db, queued.household_id):
@@ -347,20 +346,23 @@ async def _stale(db: AsyncSession, queued: QueuedPush, now: datetime) -> str | N
         return NOT_WANTED
     notification = from_payload(queued.kind, queued.payload)
     if queued.kind in push.DIRECT_PUSHES:
-        reason = await outbox.overtaken_by(db, notification)
-        if reason is None and isinstance(notification, GoingOutNominated):  # one push about going out (#57)
-            reason = outbox.TOLD_AGAIN if await PushRepository(db).newer_exists(queued) else None
+        current = await outbox.as_it_stands(db, notification)
+        if isinstance(current, str):
+            return current
+        if isinstance(current, GoingOutNominated) and await PushRepository(db).newer_exists(queued):
+            return outbox.TOLD_AGAIN  # one push about going out (#57)
+        notification = current
     else:
         event_info = getattr(notification, "event", None)
         if event_info is None:  # pragma: no cover - every channel post that pushes has an event
-            return None
+            return notification
         event = await EventRepository(db).get(event_info.household_id, event_info.id)
         reason = push.channel_post_stale(
             queued.kind, event_info, event.state if event else None, event.run if event else None
         )
-    if reason is not None:
-        return reason
-    return EXPIRED if now - queued.created_at > MAX_AGE else None
+        if reason is not None:
+            return reason
+    return EXPIRED if now - queued.created_at > MAX_AGE else notification
 
 
 async def _lost(db: AsyncSession, queued: QueuedPush) -> None:

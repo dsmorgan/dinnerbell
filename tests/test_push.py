@@ -499,7 +499,7 @@ async def test_a_decision_to_go_out_tells_whoever_still_coordinates(house: House
 async def test_a_direct_message_the_call_moved_past_closes_unsent(
     house: House, change: dict[str, object], reason: str
 ) -> None:
-    """The outbox's own rules (``outbox.overtaken_by``): "Are you in?" never follows the vote."""
+    """The outbox's own rules (``outbox.as_it_stands``): "Are you in?" never follows the vote."""
     await switch(house, True)
     await device(house, "Kim")
     event = await a_call(house)

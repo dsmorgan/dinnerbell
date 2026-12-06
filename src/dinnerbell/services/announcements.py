@@ -135,7 +135,7 @@ async def take_back(db: AsyncSession, household_id: int, revoked: Sequence[Award
     """Drop ``revoked`` from the household's badge posts and monthly recaps that are queued and
     not sent yet, in the caller's transaction (#193), as revision 0028 does for unregistered
     guests. A member left with no badge leaves the post, and a badge post left naming nobody is
-    closed unsent when a drainer reaches it (``outbox.overtaken_by``); a recap still goes, without
+    closed unsent when a drainer reaches it (``outbox.as_it_stands``); a recap still goes, without
     them. A post in a drainer's hands right now may still go out as it was; if that try fails,
     the retry doesn't. Returns how many posts changed.
 
