@@ -856,3 +856,69 @@ async def test_a_meal_is_logged_only_with_an_active_item_and_a_delete_takes_no_c
     both = meal(logged.id, delete=True, slot="dinner")
     assert await tool(house, "draft_meal", both) == ToolResult(catalog_edits.DELETE_ALONE, is_error=True)
     assert await rows(house) == []
+
+
+# Dine in (#57) -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"notes": "Ask for the patio"},
+        {"new_name": "Siam Garden Two"},
+        {"meals": ["lunch"]},
+        {"add_tags": ["Vegetarian"]},
+        {"url": "https://new.example"},
+        {"order_url": "https://order.example"},
+        {"clear": ["url"]},
+    ],
+    ids=lambda change: next(iter(change)),
+)
+async def test_an_edit_that_leaves_the_ways_alone_keeps_dine_in(house: House, change: dict[str, Any]) -> None:
+    """A restaurant you can go out to stays one when Sam changes something else about it."""
+    everything = frozenset({Mode.PICKUP, Mode.DELIVERY, Mode.DINE_IN})
+    await as_web(house, "Alex", "Siam Garden", modes=everything)
+    result = await tool(house, "draft_catalog_edit", edit("Siam Garden", **change))
+    assert "Ways:" not in result.content
+    await confirm(house, "Sam", draft_id(result))
+    assert (await item(house, "Siam Garden")).modes == everything
+
+
+async def test_a_restaurant_that_is_only_dine_in_can_be_edited(house: House) -> None:
+    await as_web(house, "Alex", "Taqueria", modes=frozenset({Mode.DINE_IN}))
+    result = await tool(house, "draft_catalog_edit", edit("Taqueria", notes="Ask for the patio"))
+    await confirm(house, "Sam", draft_id(result))
+    after = await item(house, "Taqueria")
+    assert (after.modes, after.notes) == (frozenset({Mode.DINE_IN}), "Ask for the patio")
+
+
+async def test_an_edit_can_turn_dine_in_on_and_off(house: House) -> None:
+    on = await tool(house, "draft_catalog_edit", edit("Taqueria", modes=["pickup", "dine_in"]))
+    assert f"Ways: pickup and {Mode.DINE_IN.label.lower()} (was pickup)." in on.content
+    await confirm(house, "Sam", draft_id(on))
+    assert (await item(house, "Taqueria")).modes == {Mode.PICKUP, Mode.DINE_IN}
+    off = await tool(house, "draft_catalog_edit", edit("Taqueria", modes=["pickup"]))
+    await confirm(house, "Sam", draft_id(off))
+    assert (await item(house, "Taqueria")).modes == {Mode.PICKUP}
+
+
+@pytest.mark.parametrize("change", [{"notes": "Ask for the patio"}, {"catalog": "off"}], ids=["edit", "off"])
+async def test_a_draft_from_before_the_upgrade_never_strips_dine_in(house: House, change: dict[str, Any]) -> None:
+    """A draft stored before the fix left dine-in out of its snapshots. Confirming one now is refused
+    as an item that changed, rather than saving the ways without it."""
+    both = frozenset({Mode.PICKUP, Mode.DINE_IN})
+    await as_web(house, "Alex", "Taqueria", modes=both)
+    draft = draft_id(await tool(house, "draft_catalog_edit", edit("Taqueria", **change)))
+    old = json.loads(json.dumps((await row(house, draft)).payload))
+    for snapshot in ("before", "after"):
+        if snapshot in old:
+            old[snapshot]["modes"] = ["pickup"]
+    async with house.sessionmaker() as db:
+        stored = await db.get(AssistantDraftRow, draft)
+        assert stored is not None
+        stored.payload = old
+        await db.commit()
+    with pytest.raises(EventRuleViolation, match="changed since the draft"):
+        await confirm(house, "Sam", draft)
+    after = await item(house, "Taqueria")
+    assert (after.modes, after.active, after.notes) == (both, True, None)

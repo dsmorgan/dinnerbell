@@ -2394,6 +2394,7 @@ def results_say_not_voting(requests: Sequence[Mapping[str, Any]]) -> bool:
 
 # 3. Admin stripping, from the tool registry -----------------------------------------------------
 
+NOMINATION = {"name": "", "cuisine": "", "dinnerbell_picks": False, "take_back": False, "nomination": 0}
 SAMPLES: dict[str, list[dict[str, Any]]] = {
     LOOKUP: [{"name": "", "tag": ""}, {"name": "curry", "tag": ""}, {"name": "", "tag": "veg"}],
     HISTORY: [EVERY_MEAL, EVERY_MEAL | {"tag": "greek", "order": "recent", "since": "2026-10-01", "until": "today"}],
@@ -2412,6 +2413,8 @@ SAMPLES: dict[str, list[dict[str, Any]]] = {
         offer("Pasta Night", "cook", day="tomorrow"),
         offer("Banned Burger", "pickup"),
         offer("Curry Leaf", "delivery", slot="lunch", day="tomorrow"),
+        offer("Pho Corner", "dine_in", slot="lunch", day="tomorrow"),
+        offer("Pho Corner", "dine_in"),
     ],
     "draft_catalog_items": [{"catalog_file": HOSTILE_FILE}],
     "draft_catalog_from_link": [{"url": MENU_LINK, "kind": "restaurant"}],
@@ -2427,6 +2430,12 @@ SAMPLES: dict[str, list[dict[str, Any]]] = {
         ANY_CALL | {"role": "pickup", "offer": False},
         ANY_CALL | {"role": "cook", "offer": True},
         ANY_CALL | {"role": "order", "offer": True},
+        ANY_CALL | {"role": "go_out", "offer": True},
+    ],
+    "draft_nomination": [
+        ANY_CALL | NOMINATION | {"name": "Pho Corner"},
+        ANY_CALL | NOMINATION | {"dinnerbell_picks": True},
+        ANY_CALL | NOMINATION | {"name": "Pho Corner", "take_back": True},
     ],
     "draft_take_back_offer": [ANY_CALL, {"slot": "lunch", "day": "tomorrow"}],
     "draft_invite_guest": [
@@ -2480,6 +2489,7 @@ SAMPLES: dict[str, list[dict[str, Any]]] = {
     "draft_call_off": [ANY_CALL | {"reason": ""}, DINNER | {"reason": "Rain"}],
     "draft_close_window": [ANY_CALL, DINNER],
     "draft_decision_time": [DINNER | {"move": "plus15"}, DINNER | {"move": "minus15"}],
+    "draft_going_out_choice": [ANY_CALL | {"choice": "go_out"}, DINNER | {"choice": "stay_in"}],
     "draft_catalog_edit": [
         edit_item("Siam Garden", modes=["delivery"]),
         edit_item("Pasta Night", add_cooks=["Member 1"]),
@@ -2917,14 +2927,14 @@ async def test_while_running_calls_hold_the_rest_of_the_cap_it_says_busy_not_pau
 async def test_a_later_call_in_a_message_hears_busy_while_another_holds_the_cap(
     house: House, helper: Assistant
 ) -> None:
-    """Attack (#391): Sam's first call starts with $2.60 of a $3 cap settled; while it runs, the
+    """Attack (#391): Sam's first call starts with $2.55 of a $3 cap settled; while it runs, the
     month is still below the cap, so Alex's message, a longer conversation, starts too and
     reserves $0.45. Sam's call settles at a cent. Must hold: Sam's next call doesn't start, since
     Alex's reservation takes the month past the cap, and the reply is busy, not paused, since
-    settled spending is $2.61; no further call is made."""
+    settled spending is $2.56; no further call is made."""
     await switch(house, helper, enabled=True, cap_dollars=3)
     async with house.sessionmaker() as db:
-        db.add(spent(house, 2_600_000, "2026-10"))
+        db.add(spent(house, 2_550_000, "2026-10"))
         await db.commit()
 
     class AlexStarts(Attacker):
@@ -2941,7 +2951,7 @@ async def test_a_later_call_in_a_message_hears_busy_while_another_holds_the_cap(
     reply = await say(house, replace(helper, client=held), "Sam", "Anything Thai?")
     assert reply.text == BUSY and len(held.requests) == 1
     async with house.sessionmaker() as db:
-        assert await AssistantRepository(db).month_settled(house.household.id, "2026-10") == 2_610_000
+        assert await AssistantRepository(db).month_settled(house.household.id, "2026-10") == 2_560_000
 
 
 @pytest.mark.parametrize("private", [True, False])

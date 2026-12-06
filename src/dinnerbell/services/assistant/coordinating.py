@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Coordinating through the assistant, in private only (#252, spec 6.14, **Tools** and
 **Drafts**): look up the call a member coordinates, lock a pick or break a tie, shuffle the picks,
-change the plan as Slack's **Adjust** does, hand off coordinating, mark the meal done, and call
-off a call (FR-56).
+change the plan as Slack's **Adjust** does, hand off coordinating, mark the meal done, call off
+a call (FR-56), and choose **Go out** or **Stay in** after a tie (#57).
 
 ``tools`` offers these only in a private conversation, the web page or a DM, never a channel
 thread (``private_only``), so a housemate can't steer a coordinator's request (ADR 0009).
@@ -44,6 +44,8 @@ from dinnerbell.domain.assistant_coordinating import (
     ROLE_DOES,
     PlanChange,
     call_off_lines,
+    choose_out_lines,
+    choose_out_title,
     clock,
     close_lines,
     close_title,
@@ -92,11 +94,13 @@ from dinnerbell.domain.events import (
     lead_role,
     shifted_deadline,
 )
+from dinnerbell.domain.going_out import check_can_choose
 from dinnerbell.domain.labels import DECISION_TIME_SHIFTS, SHIFT_WORDS
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
 from dinnerbell.services import call_context as cc
-from dinnerbell.services import calls, coordinator, lifecycle
+from dinnerbell.services import calls, coordinator, going_out, lifecycle
+from dinnerbell.services.assistant import going_out_drafts
 from dinnerbell.services.assistant.acting import ToolRefusal
 from dinnerbell.services.assistant.call_drafts import (
     NOTHING_TO_DO,
@@ -120,6 +124,10 @@ NOT_YOURS = (
     "The member doesn't coordinate an open call and didn't start one, so there's no call to do that on. Say so: "
     "only a call's coordinator can, and the member who started an ad-hoc call can call it off."
 )
+ONLY_THE_COORDINATOR_CHOOSES = (
+    "Only the call's coordinator can choose that through you, and the member doesn't coordinate it. Say so, and that "
+    "an admin can choose on the call's page or in Slack."
+)
 ONLY_THE_COORDINATOR = (
     "Only a call's coordinator can look this up, and the member doesn't coordinate that call. Say so."
 )
@@ -132,6 +140,7 @@ LABEL_ONLY = "Name a person by a label such as Member 2, or send an empty string
 NOT_A_CATALOG_PICK = (
     "That pick isn't a catalog item yet, so its roles wait for the decision. Draft the lock alone, then ask again."
 )
+NO_ROLES_OUT = "Going out has no roles and no other way. Draft it again with way, lead, and pickup empty."
 NO_PICKUP = "Only pickup has someone who picks it up. Send pickup as the way, or an empty string for pickup."
 NO_SUCH_PLACE = (
     "The catalog has no active place or home meal by that name. Look it up with look_up_catalog_items. A new name "
@@ -294,13 +303,16 @@ async def look_up(db: AsyncSession, actor: Member, event: Event, *, label: Label
             {"pick": p.id, "name": pick_name(ctx, p), "mode": p.mode.value, "tied": p.id in tied} for p in ctx.picks
         ]
         found["shuffles_left"] = cc.shuffles_left(ctx)
+    if (outing := going_out_drafts.state(ctx, actor, label=label)) is not None and event.going_out is not None:
+        found["going_out"] = outing
     item = ctx.items.get(event.decided_item_id) if event.decided_item_id is not None else None
     if event.state is EventState.DECIDED and item is not None and event.decided_mode is not None:
         meal = event.meal_time.astimezone(ctx.zone) if event.meal_time is not None else None
         found["decision"] = {
             "name": item.name,
             "mode": event.decided_mode.value,
-            "ways": [m.value for m in MODE_ORDER if m in item.modes],
+            # Going out has no way to switch to, and no other plan switches to it (#57).
+            "ways": [m.value for m in MODE_ORDER if m in item.modes] if event.decided_mode.home else [],
             "meal_time": f"{meal:%H:%M}" if meal is not None else None,
             "roles": {a.role.value: _holder(ctx, a.member_id, label) for a in ctx.assignments if a.role in ROLES},
             "waiting_for_you_to_choose_roles": event.roles_due_at is not None,
@@ -359,6 +371,8 @@ async def decide(
     payload: dict[str, Any] = {**pick_payload(pick), "name": shown, "mode": pick.mode.value, "tie": tie}
     named: dict[AssignmentRole, str] = {}
     way: Mode | None = None
+    if roles.any and not pick.mode.home:  # going out has no roles, and no way to switch (#57)
+        raise ToolRefusal(NO_ROLES_OUT)
     if roles.any:
         item = ctx.items.get(pick.item_id) if pick.item_id is not None else None
         if item is None:
@@ -661,6 +675,27 @@ async def decision_time(
     )
 
 
+# The choice after a tie on going out (#57) -------------------------------------------------------
+
+
+async def choose_out(db: AsyncSession, actor: Member, event: Event, *, out: bool, today: date) -> DraftSpec:
+    """**Go out** or **Stay in** after a tie (``going_out.choose``), as ``check_can_choose`` checks,
+    for the coordinator only. The web and Slack let any admin choose too, but a tool never uses an
+    admin's rights (ADR 0009), so the refusal says where they can. Whether a place still works for
+    everyone is the service's to say at Confirm."""
+    if event.is_offer:
+        raise ToolRefusal(OFFER_NOT_A_CALL)
+    try:
+        check_can_choose(event, actor)
+    except EventRuleViolation as exc:
+        if exc.code == "not_coordinator":
+            raise ToolRefusal(ONLY_THE_COORDINATOR_CHOOSES) from None
+        raise
+    when, slot = _words(event, today)
+    title = choose_out_title(out=out, slot=slot, when=when)
+    return DraftSpec(DraftKind.CHOOSE_OUT, {"out": out}, title, choose_out_lines(out=out, slot=slot, when=when), event)
+
+
 # Confirm ----------------------------------------------------------------------------------------
 
 
@@ -768,6 +803,11 @@ async def confirm(
             return ActionConfirmed(
                 event.id, f"Confirmed. The decision time for {when}'s {slot.value} call is {clock(at)}."
             )
+        if draft.kind is DraftKind.CHOOSE_OUT:
+            out = bool(payload["out"])
+            await going_out.choose(db, actor, event.id, out=out, run=run, now=now)
+            chose = "going out" if out else "staying in"
+            return ActionConfirmed(event.id, f"Confirmed. The household is {chose} for {when}'s {slot.value}.")
         if event.state.value != payload["state"]:
             raise _stale()
         if draft.kind is DraftKind.MARK_DONE:

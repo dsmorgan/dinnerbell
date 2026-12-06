@@ -2,7 +2,7 @@
 """Acting directly, with **Undo** (#374, spec 6.14, **Acting at once**).
 
 In a private conversation, the web page or a DM, a draft that ``acts_directly`` allows runs at
-once instead of waiting for **Confirm**: an answer, a vote, a role, a suggestion, an answer for a
+once instead of waiting for **Confirm**: an answer, a vote, a role, **I'll go out**, a suggestion, an answer for a
 guest, and changes to the member's own data that tighten or tell nobody. ``act`` stores it as a
 draft row marked ``direct``, uses it at once through the same Confirm path a draft takes, with
 the same checks, then stores what it did and what **Undo** puts back. A refusal deletes the row,
@@ -43,6 +43,7 @@ from dinnerbell.domain.assistant_drafts import (
     day_words,
     done_text,
     expires_at,
+    nominations_change,
     undone_text,
 )
 from dinnerbell.domain.assistant_own import can_usually_flags, level_label
@@ -53,23 +54,19 @@ from dinnerbell.domain.events import (
     Response,
     RoleOffer,
     Status,
-    check_details,
     check_run,
     drops_coordinating,
-    with_details,
-    with_offer,
-    with_status,
-    with_usual_offers,
 )
 from dinnerbell.domain.feedback import FeedbackInput, PlaceIssue, Rating
+from dinnerbell.domain.labels import ILL_GO_OUT
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.preferences import Stance, TargetType
 from dinnerbell.services import call_context as cc
 from dinnerbell.services import calls
 from dinnerbell.services import preferences as preference_service
-from dinnerbell.services.assistant import call_drafts, draft_log, drafts, own_drafts
+from dinnerbell.services.assistant import draft_log, drafts, own_drafts
 from dinnerbell.services.assistant.acting import tool_actor
-from dinnerbell.services.assistant.call_drafts import ActionConfirmed, DraftSpec, check_same_pick
+from dinnerbell.services.assistant.call_drafts import ActionConfirmed, DraftSpec, check_same_pick, predicted_answer
 from dinnerbell.services.assistant.drafts import TURNED_OFF, DraftUnavailable, DraftView
 from dinnerbell.services.assistant.runtime import AssistantConfig, available
 from dinnerbell.services.call_context import NO_SUCH_CALL, CallContext, load
@@ -158,11 +155,13 @@ OVER_THE_LIMIT = "It's a draft, not done at once, because this message did {most
 
 class DraftInstead(Exception):
     """A direct action that would tell someone new, found under the call's lock: it stays a
-    draft, and ``reason`` tells the model why."""
+    draft, and ``reason`` tells the model why. ``nominations`` is ``nominations_change``'s, for the
+    draft's card to say (``call_drafts.saying_nominations``)."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, nominations: str = "") -> None:
         super().__init__(reason)
         self.reason = reason
+        self.nominations = nominations
 
 
 CLOSES_EARLY = (
@@ -172,6 +171,10 @@ CLOSES_EARLY = (
 ENDS_COORDINATING = (
     "It's a draft, not done at once: the member coordinates that call now, and an out ends that and tells "
     "the household."
+)
+NOMINATIONS_TELL = (
+    "It's a draft, not done at once: it changes whether any place is nominated to go out to, and Dinnerbell "
+    "messages members about that."
 )
 CLOSES_A_CALL = (
     "It's a draft, not done at once: it would let a call's answers close early, and Dinnerbell would tell the "
@@ -258,30 +261,6 @@ def _whose(kind: DraftKind, payload: Mapping[str, Any], actor: Member) -> int:
     return int(payload["guest_id"]) if kind is DraftKind.GUEST_ANSWER else actor.id
 
 
-def _predicted(ctx: CallContext, actor: Member, kind: DraftKind, payload: Mapping[str, Any], now: datetime) -> Any:
-    """The answer a call action leaves, by the rules its use case applies, under the same lock:
-    ``respond``, ``offer_role``, ``save_details``, or ``guests.answer_for``. None for a vote."""
-    whose = _whose(kind, payload, actor)
-    mine = ctx.response_of(whose)
-    if kind is DraftKind.ANSWER:
-        return with_usual_offers(with_status(mine, whose, Status(str(payload["status"])), now), actor)
-    if kind is DraftKind.ROLE:
-        return with_offer(mine, whose, RoleOffer(str(payload["role"])), bool(payload["offered"]), now) or mine
-    if kind is DraftKind.SUGGESTION:
-        active = [i.id for i in ctx.items.values() if i.active]
-        details = check_details(
-            call_drafts.details_with(ctx, mine, whose, int(payload["item_id"])), active_item_ids=active
-        )
-        new = with_details(mine, whose, details, now)
-        return new if mine is not None else with_usual_offers(new, actor)
-    if kind is DraftKind.GUEST_ANSWER:
-        if payload.get("status"):
-            return with_status(mine, whose, Status(str(payload["status"])), now)
-        role = RoleOffer(str(payload["role"]))
-        return with_offer(mine, whose, role, bool(payload["offered"]), now) or mine
-    return None
-
-
 @dataclass
 class _Checked:
     """What ``act``'s check found under the call's lock, for the record."""
@@ -306,10 +285,15 @@ async def _check(
         else:
             whose = _whose(kind, payload, actor)
             before = ctx.response_of(whose)
-            after = _predicted(ctx, actor, kind, payload, now)
+            after = predicted_answer(ctx, actor, kind, payload, now)
+            if after is None:  # pragma: no cover - every other direct call action changes an answer
+                raise NotFound(NO_SUCH_CALL)
             if kind is DraftKind.ANSWER and drops_coordinating(event, after):
                 raise DraftInstead(ENDS_COORDINATING)
-            if after is not None and await cc.closes_early_with(db, event, after, now):
+            change = nominations_change(event, ctx.nominations, ctx.responses, after)
+            if change:
+                raise DraftInstead(NOMINATIONS_TELL, nominations=change)
+            if await cc.closes_early_with(db, event, after, now):
                 raise DraftInstead(CLOSES_EARLY)
             if kind is DraftKind.ANSWER and after.status is Status.MAYBE and event.coordinator_id == actor.id:
                 found.extra = (MAYBE_COORDINATING,)
@@ -331,14 +315,14 @@ async def _check(
         if target_type is TargetType.ITEM:  # the action's own edit time, for Undo to tell it's still the last
             undo["edited_by_action"] = now.isoformat()
     elif kind is DraftKind.AWAY:
-        after = None if payload.get("clear") else [payload["first"], payload["last"]]
+        window = None if payload.get("clear") else [payload["first"], payload["last"]]
         # Changed since the draft first, in Confirm's own words, so a stale draft never reads as one
         # that would close a call.
         if await _own_state(db, actor, kind, today) != payload.get("before"):
             raise own_drafts.stale(own_drafts.AWAY_CHANGED)
-        if await _closes_a_call(db, actor, window=after, now=now):
+        if await _closes_a_call(db, actor, window=window, now=now):
             raise DraftInstead(CLOSES_A_CALL)
-        undo = {"window": payload.get("before"), "after": after}
+        undo = {"window": payload.get("before"), "after": window}
     elif kind is DraftKind.NEEDS:
         undo = {"needs": payload["before"], "after": sorted(int(n) for n in payload["needs"])}
     elif kind is DraftKind.CAN_USUALLY:
@@ -400,10 +384,11 @@ def _no_undo_line(kind: DraftKind, payload: Mapping[str, Any]) -> str:
 async def act(db: AsyncSession, member: Member, key: str, spec: DraftSpec, *, now: datetime) -> Draft:
     """Do ``spec`` at once for ``member`` (#374), which ``acts_directly`` allows, as
     ``tool_actor(member)``, through the Confirm path its draft would take, and return its record.
-    Under that path's lock, a call action that would complete the call's answers, or end the
-    member's coordinating, and a level on an item their ratings move, raise ``DraftInstead``.
-    The record, with what **Undo** puts back, commits with the action. A refusal deletes the
-    record and comes through unchanged, for the model to read."""
+    Under that path's lock, a call action that would complete the call's answers, end the member's
+    coordinating, or change whether any place is nominated to go out to (#57), and a level on an
+    item their ratings move, raise ``DraftInstead``. The record, with what **Undo** puts back,
+    commits with the action. A refusal deletes the record and comes through unchanged, for the
+    model to read."""
     actor = tool_actor(member)
     repo = AssistantRepository(db)
     today, _ = await drafts.household_day(db, actor.household_id, now)
@@ -678,6 +663,12 @@ async def _inverse_call(
         )
     if kind is DraftKind.SUGGESTION:
         return ActionConfirmed(event.id, f"Undone. {payload['name']} is no longer one of your suggestions.")
+    if kind is DraftKind.GO_OUT:
+        # As it is now: with no place nominated any more, it can't come back on (#57).
+        restored = (await load(db, event)).response_of(actor.id)
+        state = "on" if restored is not None and restored.going_out else "off"
+        text = f"Undone. You're {STATUS_WORDS[earlier.status]} {when}'s {slot} call, with {ILL_GO_OUT} {state}."
+        return ActionConfirmed(event.id, text)
     return ActionConfirmed(
         event.id, _restored_text(kind, payload, earlier.status, earlier.offers, when=when, slot=slot)
     )

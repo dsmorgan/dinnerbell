@@ -23,11 +23,13 @@ or taking one off the catalog or putting it back; look up the meals the member l
 logging a meal, or editing or deleting one they logged. #400 adds, in any conversation, taking on
 coordinating, posting a scheduled call early, and, for a guest the member invited, taking them off
 the call or changing their dietary needs; and, in private, for the coordinator, closing a window
-now and moving the decision time. A draft changes nothing until its member confirms it
-(``drafts.confirm_draft``).
+now and moving the decision time. Going out (#57) adds nominating a place or taking one back
+(``going_out_drafts``), **I'll go out** beside the roles, dine_in as an offer's or a pick's mode,
+what a call says about it, and, in private, for the coordinator, the choice after a tie. A draft
+changes nothing until its member confirms it (``drafts.confirm_draft``).
 
 In a private conversation, a draft that ``acts_directly`` allows acts at once instead (#374,
-``direct``): an answer, a vote, a role, a suggestion, an answer for a guest, and the member's own
+``direct``): an answer, a vote, a role, **I'll go out**, a suggestion, an answer for a guest, and the member's own
 data that tightens or tells nobody. The tool returns that it's done, and the member gets a record
 with **Undo**. A message acts at once ``MAX_DIRECT_ACTIONS`` times at most; after that, drafts.
 """
@@ -49,6 +51,8 @@ from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain.assistant import Pseudonyms, web_key
 from dinnerbell.domain.assistant_drafts import MAX_DIRECT_ACTIONS, NAMES_PEOPLE, Draft, Narrowing, acts_directly
 from dinnerbell.domain.catalog import (
+    ALLOWED_MODES,
+    ITEM_MODE_ORDER,
     MODE_ORDER,
     CatalogRuleViolation,
     InvalidCatalogInput,
@@ -71,6 +75,7 @@ from dinnerbell.services.assistant import (
     coordinating,
     direct,
     drafts,
+    going_out_drafts,
     housemates,
     own_drafts,
 )
@@ -97,6 +102,9 @@ MAX_CANDIDATES = 25
 MAX_CATALOG_CHARS = 40_000
 """The most catalog file text one draft takes: far more than one answer's output can hold."""
 CALL_SLOTS = ["", *(slot.value for slot in Slot)]
+PICK_MODES = [m.value for m in ITEM_MODE_ORDER]
+"""Every mode a pick or an offer can have: the ways to eat at home, and dine_in, going out (#57).
+Changing the way of a decided home meal takes only the home ones (``WAYS``)."""
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TIME = re.compile(r"\d{1,2}:\d{2}")
 
@@ -199,7 +207,7 @@ async def look_up_catalog_items(ctx: ToolContext, raw: Mapping[str, Any]) -> str
                 "name": item.name,
                 "kind": item.kind.value,
                 "tags": names,
-                "modes": [mode.value for mode in MODE_ORDER if mode in item.modes],
+                "modes": [mode.value for mode in ITEM_MODE_ORDER if mode in item.modes],
                 "meals": [meal.value for meal in Meal if meal in item.meals],
             }
         )
@@ -212,8 +220,8 @@ LOOK_UP_CATALOG_ITEMS = Tool(
         "Look up the household's catalog of places and home meals. Call this whenever the member "
         "asks what's in the catalog, whether a place or dish is there, or what has a tag such as a "
         "cuisine or a dietary tag. Returns active items in name order, at most 25, with each item's "
-        "name, kind (home or restaurant), tags, modes (cook, pickup, delivery), and meals "
-        "(breakfast, lunch, dinner); more is true when more items matched."
+        "name, kind (home or restaurant), tags, modes (cook, pickup, delivery, and dine_in for a place "
+        "marked to go out to), and meals (breakfast, lunch, dinner); more is true when more items matched."
     ),
     input_schema={
         "type": "object",
@@ -403,7 +411,7 @@ async def find_candidates_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     _fields(raw, "slot", "day", "not_eaten_in_days", "cuisine", "mode")
     today = await _today(ctx)
     event = await _call(ctx, raw, today)
-    mode = _enum(raw, "mode", ["", *(m.value for m in MODE_ORDER)])
+    mode = _enum(raw, "mode", ["", *PICK_MODES])
     narrowing = Narrowing(
         not_eaten_in_days=_whole(raw, "not_eaten_in_days", 0, 3650),
         cuisine=_text(raw, "cuisine"),
@@ -441,8 +449,9 @@ FIND_CANDIDATES = Tool(
         "before draft_proposal, and whenever the member asks what fits, what's new, or what they haven't "
         "had in a while. Before voting opens it returns an error: tell the member to ask again once voting "
         "opens. Narrow with not_eaten_in_days (0 for any), cuisine (text a cuisine contains, or an empty "
-        "string), and mode (cook, pickup, delivery, or an empty string). It never says why something is "
-        "missing, and you mustn't guess."
+        "string), and mode (cook, pickup, delivery, dine_in, or an empty string). Once the household is going "
+        "out, the candidates are places to go out to, in dine_in. It never says why something is missing, and you "
+        "mustn't guess."
     ),
     input_schema={
         "type": "object",
@@ -458,7 +467,7 @@ FIND_CANDIDATES = Tool(
             },
             "mode": {
                 "type": "string",
-                "enum": ["", *(m.value for m in MODE_ORDER)],
+                "enum": ["", *PICK_MODES],
                 "description": "Only this way of getting it. An empty string for any.",
             },
         },
@@ -481,7 +490,7 @@ async def draft_proposal_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     _fields(raw, "slot", "day", "name", "mode")
     today = await _today(ctx)
     event = await _call(ctx, raw, today)
-    mode = Mode(_enum(raw, "mode", [m.value for m in MODE_ORDER]))
+    mode = Mode(_enum(raw, "mode", PICK_MODES))
     name = _text(raw, "name", empty=False)
     draft = await drafts.draft_proposal(
         ctx.db, ctx.actor, ctx.session.key, event, name, mode, label=ctx.session.label, now=ctx.now
@@ -495,14 +504,15 @@ DRAFT_PROPOSAL = Tool(
         "Draft a proposal for the member: one of a voting call's candidates, by the name and in a mode "
         "find_candidates returned. Dinnerbell shows the member the draft with Confirm and Cancel, and nothing "
         "changes until they confirm. The draft says what Confirm does, such as joining late or taking the role "
-        "the mode needs. Returns the draft's ID and what Confirm will do."
+        "the mode needs. In a vote among places to go out to, it adds a place, in dine_in. Returns the draft's ID "
+        "and what Confirm will do."
     ),
     input_schema={
         "type": "object",
         "properties": {
             **CALL_PROPERTIES,
             "name": {"type": "string", "description": "The candidate's name, exactly as find_candidates returned it."},
-            "mode": {"type": "string", "enum": [m.value for m in MODE_ORDER], "description": "One of its modes."},
+            "mode": {"type": "string", "enum": PICK_MODES, "description": "One of its modes."},
         },
         "required": ["slot", "day", "name", "mode"],
         "additionalProperties": False,
@@ -526,7 +536,7 @@ async def draft_offer_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     spare = _whole(raw, "spare_servings", 0, 20)
     request = OfferRequest(
         name=_text(raw, "name", empty=False),
-        mode=Mode(_enum(raw, "mode", [m.value for m in MODE_ORDER])),
+        mode=Mode(_enum(raw, "mode", PICK_MODES)),
         slot=Slot(_enum(raw, "slot", [s.value for s in Slot])),
         day=_day(raw, "day", today, required=True) or today,
         at=at,
@@ -538,17 +548,19 @@ async def draft_offer_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
 DRAFT_OFFER = Tool(
     name="draft_offer",
     description=(
-        "Draft an offer for the member: they cook, pick up, or order something already in the catalog, for a "
-        "meal on a day, with servings to spare. Use an item's name exactly as look_up_catalog_items returned it; "
+        "Draft an offer for the member: they cook, pick up, or order something already in the catalog, or go out "
+        "to eat at a catalog restaurant (dine_in, any restaurant), for a meal on a day, with servings or seats to "
+        "spare. Use an item's name exactly as look_up_catalog_items returned it; "
         "something new needs draft_catalog_items first. Dinnerbell shows the member the draft with Confirm and "
         "Cancel, and nothing changes until they confirm. The draft says what Confirm does: join an open call as "
-        "a pick, replace a scheduled call, keep the day's call from opening, or stand on its own."
+        "a pick, or, to go out while it takes answers, as a nomination; replace a scheduled call; keep the day's "
+        "call from opening; or stand on its own."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "The catalog item's name."},
-            "mode": {"type": "string", "enum": [m.value for m in MODE_ORDER], "description": "How it comes."},
+            "mode": {"type": "string", "enum": PICK_MODES, "description": "How it comes, or dine_in to go out."},
             "slot": {"type": "string", "enum": [s.value for s in Slot], "description": "The meal."},
             "day": {"type": "string", "description": "today, tomorrow, or YYYY-MM-DD."},
             "time": {
@@ -557,7 +569,7 @@ DRAFT_OFFER = Tool(
             },
             "spare_servings": {
                 "type": "integer",
-                "description": "How many others it feeds, guests included, 1 to 20. 0 for the usual 3.",
+                "description": "How many others it feeds, or seats, guests included, 1 to 20. 0 for the usual 3.",
             },
         },
         "required": ["name", "mode", "slot", "day", "time", "spare_servings"],
@@ -582,7 +594,8 @@ DRAFT_CATALOG_ITEMS = Tool(
     description=(
         "Draft new catalog items for the member, as a Dinnerbell catalog file: YAML starting with version: 1, "
         "then restaurants and home_meals lists. A restaurant has name, cuisine (a list), and optionally tags, "
-        "modes (pickup, delivery), meals (breakfast, lunch, dinner), url, order_url, and notes; a home meal has "
+        "modes (pickup, delivery, dine_in for a place to go out to), meals (breakfast, lunch, dinner), url, "
+        "order_url, and notes; a home meal has "
         "name, cuisine, and optionally tags, meals, servings, url, and notes. Leave out cooks and active. "
         "Items the catalog has already are dropped and listed. Dinnerbell shows the member the draft with "
         "Confirm, which opens the import preview; nothing changes until they import it there."
@@ -666,12 +679,16 @@ def _flag(raw: Mapping[str, Any], name: str) -> bool:
 
 
 ANSWER_WORDS = {"in": Status.IN, "out": Status.OUT, "maybe": Status.MAYBE}
+GO_OUT_ROLE = "go_out"
+"""**I'll go out** (#57), which sits beside the role offers: not a role, and never a guest's."""
 ROLE_NAMES = {"cook": RoleOffer.COOK, "pickup": RoleOffer.PICKUP, "order": RoleOffer.ORDER}
 
 
 async def look_up_call_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     """A call's basics, the member's own answer, and, once voting opens, its picks with whether
-    the member votes for each. Nobody else's answer, vote, or name, and no tallies."""
+    the member votes for each. Nobody else's answer or vote, and no tally of votes. A call with
+    places nominated to go out to (#57) says what its page shows everyone: who nominated what, by
+    label, the count each way so far, and after a tie, who chooses (``going_out_drafts.state``)."""
     _fields(raw, "slot", "day")
     today = await _today(ctx)
     loaded = await load(ctx.db, await _call(ctx, raw, today))
@@ -685,9 +702,13 @@ async def look_up_call_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
         "answer": mine.status.value if mine is not None else "none",
         "late": bool(mine and mine.late),
         "roles": [name for name, role in ROLE_NAMES.items() if mine is not None and role in mine.offers],
+        "go_out": bool(mine and mine.going_out),
         "suggestions": suggested,
     }
     found: dict[str, Any] = {"call": call_basics(loaded, today), "you": you}
+    outing = going_out_drafts.state(loaded, ctx.actor, label=ctx.session.label)
+    if outing is not None:
+        found["going_out"] = outing
     if loaded.event.state not in {EventState.SCHEDULED, EventState.COLLECTING}:
         found["picks"] = [
             {
@@ -705,10 +726,14 @@ LOOK_UP_CALL = Tool(
     name="look_up_call",
     description=(
         "Look up a call: its meal, day, state, meal time, and the roles someone offered; the member's own answer "
-        "(in, out, maybe, or none), whether they joined late, the roles they offered, and their suggestions; and, "
-        "once voting opens, its picks, each with a number for draft_vote, a name (a pick a member typed reads as "
+        "(in, out, maybe, or none), whether they joined late, the roles they offered, go_out (their I'll go out), "
+        "and their suggestions; going_out, when places are nominated to go out to: each place, who nominated it, "
+        "whether it counts, and how many would go out or eat at home so far, then a tie with who chooses and by when, "
+        "or why the household goes out or stays in; and, once voting opens, its picks, each with a "
+        "number for draft_vote, a name (a place a member typed reads as "
         "a member's own idea), a mode, and whether the member votes for each. Call this before "
-        "draft_vote, and whenever the member asks where they stand. It never says how anyone else answered or voted."
+        "draft_vote, and whenever the member asks where they stand. It never says how anyone else voted, or answered "
+        "beyond that."
     ),
     input_schema={
         "type": "object",
@@ -731,6 +756,8 @@ async def _keep_action(ctx: ToolContext, spec: DraftSpec) -> str:
                 record = await direct.act(ctx.db, ctx.actor, ctx.session.key, spec, now=ctx.now)
             except direct.DraftInstead as instead:  # it would tell someone new, found under the lock
                 why = instead.reason
+                if instead.nominations:
+                    spec = call_drafts.saying_nominations(spec, instead.nominations)
             else:
                 ctx.session.records.append(record)
                 ctx.session.drafts.append(direct.view(record, ctx.now))
@@ -764,7 +791,10 @@ DRAFT_ANSWER = Tool(
     description=(
         "Answer a call for the member: in, out, or maybe, while answers are open. While the call is voting, in "
         "means joining late; out and maybe aren't possible then."
-        + at_once("joining late, an out that ends their coordinating, or an answer that completes the call's answers")
+        + at_once(
+            "joining late, an out that ends their coordinating, an answer that completes the call's answers, or one "
+            "that leaves no place nominated to go out to or brings the only one back"
+        )
     ),
     input_schema={
         "type": "object",
@@ -783,7 +813,7 @@ async def draft_vote_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     _fields(raw, "slot", "day", "pick", "name", "mode", "vote")
     today = await _today(ctx)
     event = await _call(ctx, raw, today)
-    mode = _enum(raw, "mode", ["", *(m.value for m in MODE_ORDER)])
+    mode = _enum(raw, "mode", ["", *PICK_MODES])
     handle = _whole(raw, "pick", 0, 2**62)
     spec = await call_drafts.vote(
         ctx.db,
@@ -814,7 +844,7 @@ DRAFT_VOTE = Tool(
             "name": {"type": "string", "description": "With pick 0, the pick's name. An empty string otherwise."},
             "mode": {
                 "type": "string",
-                "enum": ["", *(m.value for m in MODE_ORDER)],
+                "enum": ["", *PICK_MODES],
                 "description": "The pick's mode, or an empty string when only one pick has that name.",
             },
             "vote": {"type": "boolean", "description": "true to vote for it, false to take the vote back."},
@@ -857,10 +887,11 @@ async def draft_role_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     _fields(raw, "slot", "day", "role", "offer")
     today = await _today(ctx)
     event = await _call(ctx, raw, today)
-    chosen = ROLE_NAMES[_enum(raw, "role", list(ROLE_NAMES))]
-    spec = await call_drafts.role(
-        ctx.db, ctx.actor, event, chosen, offered=_flag(raw, "offer"), today=today, now=ctx.now
-    )
+    name, on = _enum(raw, "role", [*ROLE_NAMES, GO_OUT_ROLE]), _flag(raw, "offer")
+    if name == GO_OUT_ROLE:
+        spec = await call_drafts.go_out(ctx.db, ctx.actor, event, on=on, today=today, now=ctx.now)
+    else:
+        spec = await call_drafts.role(ctx.db, ctx.actor, event, ROLE_NAMES[name], offered=on, today=today, now=ctx.now)
     return await _keep_action(ctx, spec)
 
 
@@ -868,15 +899,17 @@ DRAFT_ROLE = Tool(
     name="draft_role",
     description=(
         'Put the member down for a role on a call, such as "put me down for pickup", or take them off one: cook, '
-        "pickup, or order. Taking one counts them in. While the call is voting, someone who isn't in joins late "
-        "first, as a draft." + at_once("joining late first, or completing the call's answers")
+        "pickup, or order. go_out turns their I'll go out on or off instead: it needs a place nominated and answers "
+        "open, and counts them for going out when answers close. Taking one counts them in. While the call is voting, "
+        "someone who isn't in joins late first, as a draft."
+        + at_once("joining late first, completing the call's answers, or bringing back the only place nominated")
     ),
     input_schema={
         "type": "object",
         "properties": {
             **CALL_PROPERTIES,
-            "role": {"type": "string", "enum": list(ROLE_NAMES), "description": "The role."},
-            "offer": {"type": "boolean", "description": "true to take the role, false to give it up."},
+            "role": {"type": "string", "enum": [*ROLE_NAMES, GO_OUT_ROLE], "description": "The role, or go_out."},
+            "offer": {"type": "boolean", "description": "true to take it or turn it on, false to give it up."},
         },
         "required": ["slot", "day", "role", "offer"],
         "additionalProperties": False,
@@ -1069,7 +1102,7 @@ async def draft_coordinate_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str
     _fields(raw, "slot", "day")
     today = await _today(ctx)
     event = await _call(ctx, raw, today)
-    return await _keep_action(ctx, await call_drafts.coordinate(ctx.db, ctx.actor, event, today=today))
+    return await _keep_action(ctx, await call_drafts.coordinate(ctx.db, ctx.actor, event, today=today, now=ctx.now))
 
 
 DRAFT_COORDINATE = Tool(
@@ -1085,6 +1118,59 @@ DRAFT_COORDINATE = Tool(
         "additionalProperties": False,
     },
     run=draft_coordinate_tool,
+)
+
+
+async def draft_nomination_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _fields(raw, *NOMINATION_FIELDS)
+    today = await _today(ctx)
+    event = await _call(ctx, raw, today)
+    picks, taking_back = _flag(raw, "dinnerbell_picks"), _flag(raw, "take_back")
+    name, cuisine = _text(raw, "name", empty=picks or taking_back), _text(raw, "cuisine")
+    number = _whole(raw, "nomination", 0, 2**62)
+    if taking_back:
+        if cuisine:
+            raise ToolInputError(going_out_drafts.NO_CUISINE_TO_TAKE_BACK)
+        spec = await going_out_drafts.take_back(
+            ctx.db, ctx.actor, event, number=number, name=name, dinnerbell_picks=picks, today=today
+        )
+    elif number:
+        raise ToolInputError("nomination is only for taking one back; send 0 to nominate a place.")
+    else:
+        spec = await going_out_drafts.nominate(
+            ctx.db, ctx.actor, event, name=name, cuisine=cuisine, dinnerbell_picks=picks, today=today
+        )
+    return await _keep_action(ctx, spec)
+
+
+NOMINATION_FIELDS = ("slot", "day", "name", "cuisine", "dinnerbell_picks", "take_back", "nomination")
+DRAFT_NOMINATION = Tool(
+    name="draft_nomination",
+    description=(
+        "Draft nominating a place to go out to for a call, while its answers are open and the member is in: a "
+        "restaurant by name, any in the catalog, or a new one with its cuisine; or, with dinnerbell_picks, Let "
+        "Dinnerbell pick. Or, with take_back, draft taking back the member's own nomination." + DRAFTS
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            **CALL_PROPERTIES,
+            "name": {"type": "string", "description": "The place's name, or an empty string."},
+            "cuisine": {
+                "type": "string",
+                "description": "The cuisine of a place the catalog doesn't have, or an empty string.",
+            },
+            "dinnerbell_picks": {"type": "boolean", "description": "true for Let Dinnerbell pick, with no name."},
+            "take_back": {"type": "boolean", "description": "true to take one back, false to nominate."},
+            "nomination": {
+                "type": "integer",
+                "description": "To take one back, its number from look_up_call, or 0 to use name. Otherwise 0.",
+            },
+        },
+        "required": list(NOMINATION_FIELDS),
+        "additionalProperties": False,
+    },
+    run=draft_nomination_tool,
 )
 
 
@@ -1524,6 +1610,7 @@ LOOK_UP_HOUSEMATES_PREFERENCES = Tool(
 
 COORDINATOR = "The call's coordinator's only; the service refuses anyone else. "
 WAYS = ["", *(m.value for m in MODE_ORDER)]
+"""The ways to switch a home meal to: going out has no way to change, and nothing changes to it (#57)."""
 WHO = "A label such as Member 2, from look_up_coordinating or the conversation, or an empty string."
 MAX_REASON = 280
 """Twice a call-off reason's 140 characters: ``clean_cancel_note`` cuts it to those."""
@@ -1539,8 +1626,8 @@ def _who(raw: Mapping[str, Any], name: str) -> str:
     return _text(raw, name)
 
 
-def _way(raw: Mapping[str, Any], name: str = "way") -> Mode | None:
-    way = _enum(raw, name, WAYS)
+def _way(raw: Mapping[str, Any]) -> Mode | None:
+    way = _enum(raw, "way", WAYS)
     return Mode(way) if way else None
 
 
@@ -1559,7 +1646,8 @@ LOOK_UP_COORDINATING = Tool(
         COORDINATOR + "Look up a call the member coordinates: who's in, as labels, with the roles each offered; "
         "guests_in; while voting, each pick's number, name, mode, and whether it's tied, and shuffles_left; once "
         "decided, the decision: name, mode, ways the place allows, meal_time, who has each role, and whether you "
-        "wait on the coordinator to choose roles. Never anyone's vote or a tally. Call it before the other "
+        "wait on the coordinator to choose roles; and going_out, whether the household goes out, or a tie to choose. "
+        "Never anyone's vote or a tally. Call it before the other "
         "coordinating drafts."
     ),
     input_schema={
@@ -1578,7 +1666,7 @@ async def draft_decide_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     _fields(raw, "slot", "day", "pick", "name", "mode", "break_tie", "way", "lead", "pickup")
     today = await _today(ctx)
     event = await _coordinated(ctx, raw, today)
-    mode = _way(raw, "mode")
+    mode = _enum(raw, "mode", ["", *PICK_MODES])
     roles = coordinating.Roles(way=_way(raw), lead=_who(raw, "lead"), pickup=_who(raw, "pickup"))
     handle = _whole(raw, "pick", 0, 2**62)
     spec = await coordinating.decide(
@@ -1587,7 +1675,7 @@ async def draft_decide_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
         event,
         handle=handle,
         name=_text(raw, "name", empty=bool(handle)),
-        mode=mode,
+        mode=Mode(mode) if mode else None,
         tie=_flag(raw, "break_tie"),
         roles=roles,
         labels=ctx.session.pseudonyms,
@@ -1603,7 +1691,8 @@ DRAFT_DECIDE = Tool(
         COORDINATOR + 'Draft deciding a voting call on one pick now, such as "lock the taco place": a lock, or with '
         "break_tie, breaking a tie between tied picks. Send the pick's number from look_up_coordinating, or 0 with "
         "a name and mode. Optionally assign its roles too: way, lead (who cooks or orders), and pickup (who picks "
-        "up), each by label; empty for the first volunteer." + CONFIRMS
+        "up), each by label; empty for the first volunteer, and for a place to go out to, which has no roles."
+        + CONFIRMS
     ),
     input_schema={
         "type": "object",
@@ -1611,7 +1700,7 @@ DRAFT_DECIDE = Tool(
             **CALL_PROPERTIES,
             "pick": {"type": "integer", "description": "The pick's number, or 0 to use name."},
             "name": {"type": "string", "description": "With pick 0, the pick's name. Otherwise empty."},
-            "mode": {"type": "string", "enum": WAYS, "description": "The pick's mode, or empty."},
+            "mode": {"type": "string", "enum": ["", *PICK_MODES], "description": "The pick's mode, or empty."},
             "break_tie": {"type": "boolean", "description": "true to break a tie, false to lock."},
             "way": {"type": "string", "enum": WAYS, "description": "Switch the way, or empty to keep it."},
             "lead": {"type": "string", "description": WHO},
@@ -1844,6 +1933,37 @@ DRAFT_DECISION_TIME = Tool(
 )
 
 
+async def draft_going_out_choice_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _private(ctx)
+    _fields(raw, "slot", "day", "choice")
+    today = await _today(ctx)
+    event = await _coordinated(ctx, raw, today)
+    out = OUT_CHOICES[_enum(raw, "choice", list(OUT_CHOICES))]
+    return await _keep_action(ctx, await coordinating.choose_out(ctx.db, ctx.actor, event, out=out, today=today))
+
+
+OUT_CHOICES = {"go_out": True, "stay_in": False}
+DRAFT_GOING_OUT_CHOICE = Tool(
+    name="draft_going_out_choice",
+    description=(
+        COORDINATOR + "When a call's answers tied on going out, draft the choice for the whole household: go out or "
+        "stay in. An admin who isn't the coordinator chooses on the call's page or in Slack, not through you."
+        + CONFIRMS
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            **CALL_PROPERTIES,
+            "choice": {"type": "string", "enum": list(OUT_CHOICES), "description": "go_out or stay_in."},
+        },
+        "required": ["slot", "day", "choice"],
+        "additionalProperties": False,
+    },
+    run=draft_going_out_choice_tool,
+    private_only=True,
+)
+
+
 # Catalog edits and the meal log, in any conversation (#254) ---------------------------------------
 
 ITEM_KINDS = ["", ItemKind.RESTAURANT.value, ItemKind.HOME.value]
@@ -1904,6 +2024,7 @@ def _list_of(description: str = "", enum: list[str] | None = None) -> dict[str, 
     return {"type": "array", "items": items, **({"description": description} if description else {})}
 
 
+RESTAURANT_MODES = [m.value for m in ITEM_MODE_ORDER if m in ALLOWED_MODES[ItemKind.RESTAURANT]]
 EDIT_FIELDS = (
     *ITEM_FIELDS,
     "catalog",
@@ -1926,7 +2047,7 @@ async def draft_catalog_edit_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> s
     _fields(raw, *EDIT_FIELDS)
     change = catalog_edits.ItemEdit(
         name=_text(raw, "new_name"),
-        modes=frozenset(Mode(m) for m in _choices(raw, "modes", [Mode.PICKUP.value, Mode.DELIVERY.value])),
+        modes=frozenset(Mode(m) for m in _choices(raw, "modes", RESTAURANT_MODES)),
         meals=frozenset(Meal(m) for m in _choices(raw, "meals", MEAL_NAMES)),
         add_tags=_strings(raw, "add_tags"),
         remove_tags=_strings(raw, "remove_tags"),
@@ -1965,7 +2086,9 @@ DRAFT_CATALOG_EDIT = Tool(
                 "description": "off hides it and keeps its history; back undoes that. Then send no other change.",
             },
             "new_name": {"type": "string"},
-            "modes": _list_of("A restaurant's ways, replacing them.", [Mode.PICKUP.value, Mode.DELIVERY.value]),
+            "modes": _list_of(
+                "A restaurant's ways, replacing them. dine_in marks a place to go out to.", RESTAURANT_MODES
+            ),
             "meals": _list_of("Replacing them.", MEAL_NAMES),
             "add_tags": _list_of(),
             "remove_tags": _list_of(),
@@ -2096,6 +2219,7 @@ TOOLS: tuple[Tool, ...] = (
     DRAFT_VOTE,
     DRAFT_SUGGESTION,
     DRAFT_ROLE,
+    DRAFT_NOMINATION,
     DRAFT_TAKE_BACK_OFFER,
     DRAFT_INVITE_GUEST,
     DRAFT_GUEST_ANSWER,
@@ -2121,6 +2245,7 @@ TOOLS: tuple[Tool, ...] = (
     DRAFT_CALL_OFF,
     DRAFT_CLOSE_WINDOW,
     DRAFT_DECISION_TIME,
+    DRAFT_GOING_OUT_CHOICE,
     DRAFT_CATALOG_EDIT,
     LOOK_UP_MY_MEALS,
     DRAFT_MEAL,

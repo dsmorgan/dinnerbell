@@ -3323,3 +3323,32 @@ def test_0049_downgrade_refuses_while_a_catalog_item_can_be_had_dine_in(settings
     _execute(settings, "UPDATE catalog_item SET modes = '[\"pickup\"]' WHERE id = 1")
     _downgrade_to(settings, BEFORE_GOING_OUT)
     assert _count(settings, "SELECT count(*) FROM sqlite_master WHERE name = 'nomination'") == 0
+
+
+def test_0051_lets_drafts_hold_going_out_keeps_every_row_and_never_reuses_an_id(settings: Settings) -> None:
+    """Up widens ``assistant_draft.kind`` to going out (#57), keeping every draft and the
+    AUTOINCREMENT high-water mark. Down deletes the new kinds' drafts, which the old check can't
+    store, and keeps the rest."""
+    _upgrade_to(settings, "0050_assistant_gaps")
+    _populate_calls(settings)
+    _execute(settings, DRAFT_INSERT.replace(":kind", "'role'"), DRAFT_INSERT.replace(":kind", "'close'"))
+    sql, before = _drafts(settings)
+    assert before and "'nominate'" not in sql
+    with pytest.raises(IntegrityError):
+        _execute(settings, DRAFT_INSERT.replace(":kind", "'nominate'"))
+    newest = max(int(str(row[0])) for row in before)
+    _execute(settings, f"DELETE FROM assistant_draft WHERE id = {newest}")  # noqa: S608 - an integer
+
+    _upgrade_to(settings, "0051_assistant_going_out")
+    sql, after = _drafts(settings)
+    assert "AUTOINCREMENT" in sql and after == before[:-1]
+    for kind in ("nominate", "nomination_off", "go_out", "choose_out"):
+        _execute(settings, DRAFT_INSERT.replace(":kind", f"'{kind}'"))
+    _, added = _drafts(settings)
+    assert min(int(str(row[0])) for row in added[len(after) :]) == newest + 1
+    with pytest.raises(IntegrityError):
+        _execute(settings, DRAFT_INSERT.replace(":kind", "'stay_in'"))
+
+    _downgrade_to(settings, "0050_assistant_gaps")
+    sql, down = _drafts(settings)
+    assert "AUTOINCREMENT" in sql and "'nominate'" not in sql and down == after

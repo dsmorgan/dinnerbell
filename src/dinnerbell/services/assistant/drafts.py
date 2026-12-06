@@ -35,7 +35,7 @@ from dinnerbell.db.events import EventRepository
 from dinnerbell.db.meals import household_settings
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain.assistant_catalog import NOT_SHOWN, held_value
-from dinnerbell.domain.assistant_coordinating import plain, with_held, with_people
+from dinnerbell.domain.assistant_coordinating import pick_words, plain, with_held, with_people
 from dinnerbell.domain.assistant_drafts import (
     CALL_ACTIONS,
     CATALOG_AND_MEALS,
@@ -43,6 +43,7 @@ from dinnerbell.domain.assistant_drafts import (
     DRAFT_MINUTES,
     MAX_OPEN_DRAFTS,
     NAMES_PEOPLE,
+    NOMINATIONS_LINES,
     OWN_DATA,
     PROPOSAL_CONFIRMED,
     CleanCatalog,
@@ -55,6 +56,7 @@ from dinnerbell.domain.assistant_drafts import (
     clean_catalog,
     day_words,
     expires_at,
+    nominations_change,
     offer_confirmed_text,
     offer_lines,
     offer_outcome,
@@ -70,19 +72,31 @@ from dinnerbell.domain.events import (
     EventState,
     Proposal,
     ProposalSource,
+    Status,
     can_do,
     check_can_join_late,
+    check_can_respond,
     check_cook_list,
     check_proposal_room,
     with_late_join,
+    with_status,
 )
+from dinnerbell.domain.going_out import ALREADY_NOMINATED, check_eat_out, check_nomination_room
+from dinnerbell.domain.going_out import live as nominations_live
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.offers import OfferPath, check_capacity, offer_time
 from dinnerbell.domain.schedule import slot_schedule
 from dinnerbell.services import calls, lifecycle, offers, picks
 from dinnerbell.services import catalog as catalog_service
-from dinnerbell.services.assistant import call_drafts, catalog_edits, coordinating, draft_log, own_drafts
+from dinnerbell.services.assistant import (
+    call_drafts,
+    catalog_edits,
+    coordinating,
+    draft_log,
+    going_out_drafts,
+    own_drafts,
+)
 from dinnerbell.services.assistant.acting import ToolRefusal, tool_actor
 from dinnerbell.services.assistant.call_drafts import ActionConfirmed, DraftSpec
 from dinnerbell.services.assistant.candidates import Labeler, as_proposer, find_candidates
@@ -257,7 +271,9 @@ async def draft_proposal(
         seen = with_late_join(mine, actor.id, now)
     check_proposal_room(ctx.proposals, actor)
     item = ctx.items[match.item.id]
-    volunteers = can_do(item, mode, actor.id) and (seen is None or MODE_OFFER[mode] not in seen.offers)
+    # A place to go out to needs nobody to do anything (#57).
+    does = mode.home and can_do(item, mode, actor.id)
+    volunteers = does and (seen is None or MODE_OFFER[mode] not in seen.offers)
     today, _ = await _today(db, actor.household_id, now)
     lines = proposal_lines(
         slot=ctx.event.slot,
@@ -267,7 +283,7 @@ async def draft_proposal(
         mode=mode,
     )
     payload = {"item_id": item.id, "mode": mode.value, "join_late": join_late}
-    title = f"Propose {item.name} ({mode.label.lower()})"
+    title = f"Propose {pick_words(item.name, mode)}"
     return await _store(db, actor, key, DraftKind.PROPOSAL, payload, title, lines, event=ctx.event, now=now)
 
 
@@ -307,6 +323,10 @@ async def _offer_plan(
     call_at = call.opens_at if call is not None else schedule.opens_at(request.day, zone)
     at = datetime.combine(request.day, request.at or schedule.meal_time, tzinfo=zone).astimezone(UTC)
     outcome = offer_outcome(call, request.mode, at, call_at)
+    if call is not None and outcome is OfferOutcome.NOMINATE:
+        if drafting:
+            await _check_nomination(db, actor, call, item, now)
+        return OfferPlan(outcome, call.id, call.run, call.state)
     if call is None or outcome is not OfferOutcome.JOIN:
         deadline = schedule.opens_at(request.day, zone) + schedule.response_window
         scheduled = schedule.enabled and (request.day > today or now < deadline)
@@ -331,6 +351,22 @@ async def _offer_plan(
     return OfferPlan(outcome, call.id, call.run, call.state, takes_over=existing.mode if existing else None)
 
 
+async def _check_nomination(db: AsyncSession, actor: Member, call: Event, item: CatalogItem, now: datetime) -> None:
+    """What ``going_out.add_nomination`` refuses for an offer to go out on a call taking answers
+    (#57), besides a place that doesn't fit, which waits for Confirm: someone else's nomination of
+    the same place, or too many. The offer answers its offerer In, which brings their own back,
+    and takes the place of their own nomination of it."""
+    ctx = await load(db, call)
+    check_can_respond(ctx.event, actor)
+    answer = with_status(ctx.response_of(actor.id), actor.id, Status.IN, now)
+    live = nominations_live(ctx.nominations, [r for r in ctx.responses if r.member_id != actor.id] + [answer])
+    before = ctx.live_nominations
+    same = [n for n in live if n.item_id == item.id or name_key(n.free_text or "") == item.key]
+    if any(n in before for n in same):
+        raise EventRuleViolation(ALREADY_NOMINATED.format(place=item.name), code="already_nominated")
+    check_nomination_room([n for n in live if n not in same], actor)
+
+
 async def draft_offer(db: AsyncSession, actor: Member, key: str, request: OfferRequest, *, now: datetime) -> Draft:
     """An offer of an existing catalog item, never free text, checked now as ``post_offer``
     would check it, with what it will do to the slot's call that day (FR-5)."""
@@ -341,18 +377,25 @@ async def draft_offer(db: AsyncSession, actor: Member, key: str, request: OfferR
             "The catalog has no such item for that mode. Look it up with look_up_catalog_items; "
             "a new item needs a catalog draft first."
         )
-    if request.mode not in item.modes:
+    if request.mode is Mode.DINE_IN:  # any restaurant, marked or not (#57)
+        check_eat_out(item)
+    elif request.mode not in item.modes:
         raise EventRuleViolation(f"{item.name} isn't available by {request.mode.label.lower()}.", code="unavailable")
     check_cook_list(item, request.mode, actor, ask="Ask a cook to offer it")
     at = request.at
     if at is None:
         at = slot_schedule(await household_settings(db, actor.household_id), request.slot).meal_time
     moment = offer_time(request.day, at, zone=zone, today=today, now=now)
-    capacity = check_capacity(request.capacity)
+    capacity = check_capacity(request.capacity, request.mode)
     call = await EventRepository(db).call_for(actor.household_id, request.slot, request.day)
     plan = await _offer_plan(db, actor, call, item, request, today=today, zone=zone, now=now, drafting=True)
     when = day_words(request.day, today)
-    lines = offer_lines(plan, slot=request.slot, when=when, mode=request.mode, item=item.name)
+    lines = offer_lines(plan, slot=request.slot, when=when, mode=request.mode, item=item.name, capacity=capacity)
+    if call is not None and plan.outcome is OfferOutcome.JOIN:  # its In can bring back their nomination (#57)
+        ctx = await load(db, call)
+        answer = with_status(ctx.response_of(actor.id), actor.id, Status.IN, now)
+        change = nominations_change(ctx.event, ctx.nominations, ctx.responses, answer)
+        lines = (*lines, NOMINATIONS_LINES[change]) if change else lines
     local = moment.astimezone(zone)
     payload = {
         "item_id": item.id,
@@ -363,11 +406,12 @@ async def draft_offer(db: AsyncSession, actor: Member, key: str, request: OfferR
         "capacity": capacity,
         "plan": plan.to_json(),
     }
-    if plan.outcome is OfferOutcome.JOIN:  # a pick on the call: its time and servings are the call's
-        title = f"Offer to {request.mode.verb} {item.name} for {when}'s {request.slot.value} call"
+    doing = request.mode.verb if request.mode.home else "go out to"
+    if plan.outcome in (OfferOutcome.JOIN, OfferOutcome.NOMINATE):  # its time and servings are the call's
+        title = f"Offer to {doing} {item.name} for {when}'s {request.slot.value} call"
     else:
         clock = f"{local:%I:%M %p}".lstrip("0")
-        title = f"Offer to {request.mode.verb} {item.name}, {request.slot.value} {when} at {clock}"
+        title = f"Offer to {doing} {item.name}, {request.slot.value} {when} at {clock}"
     return await _store(db, actor, key, DraftKind.OFFER, payload, title, lines, event=call, now=now)
 
 
@@ -557,7 +601,8 @@ async def _told(db: AsyncSession, member: Member, result: Confirmed, now: dateti
         posted = result.posted
         today, _ = await _today(db, member.household_id, now)
         when = day_words(posted.day, today)
-        return offer_confirmed_text(posted.path, item=plain(posted.item_name), slot=posted.slot, when=when)
+        item = plain(posted.item_name)
+        return offer_confirmed_text(posted.path, item=item, slot=posted.slot, when=when, mode=posted.mode)
     if isinstance(result, ActionConfirmed):
         return result.told if result.told is not None else plain(result.text)
     return CATALOG_CONFIRMED
@@ -617,7 +662,9 @@ async def _confirm_action(
         if check is not None:
             await check()
         # The use case locks the call in this transaction, then commits the draft's use with its
-        # change, or rolls both back (``call_drafts.confirm``).
+        # change, or rolls both back (``call_drafts.confirm``, ``going_out_drafts.confirm``).
+        if draft.kind in going_out_drafts.KINDS:
+            return await going_out_drafts.confirm(db, actor, draft, today=today, now=now)
         return await call_drafts.confirm(db, actor, draft, today=today, now=now)
 
 
@@ -661,11 +708,12 @@ async def _confirm_offer(db: AsyncSession, actor: Member, draft: Draft, now: dat
         same state, taking over the same pick. Then use the draft."""
         today, zone = await _today(db, actor.household_id, now)
         item = await CatalogRepository(db).item(actor.household_id, int(payload["item_id"]))
-        if item is None:  # pragma: no cover - post_offer refused it already
+        if item is None:  # pragma: no cover - an item is taken off the catalog, never deleted
             raise NotFound(NO_SUCH_DRAFT)
         plan = await _offer_plan(db, actor, call, item, request, today=today, zone=zone, now=now, drafting=False)
         if not promised.same(plan):
-            line = offer_lines(plan, slot=data.slot, when=day_words(data.day, today), mode=mode, item=item.name)[0]
+            when = day_words(data.day, today)
+            line = offer_lines(plan, slot=data.slot, when=when, mode=mode, item=item.name, capacity=data.capacity)[0]
             raise EventRuleViolation(
                 f"That changed since the draft. Now: {line} Ask the assistant for a new draft.", code="stale_draft"
             )

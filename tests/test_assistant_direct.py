@@ -20,7 +20,7 @@ from dinnerbell.db.meals import household_settings
 from dinnerbell.db.models import AssistantDraftRow
 from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain.assistant import AssistantSettings, web_key
-from dinnerbell.domain.assistant_drafts import DIRECT_KINDS, DraftKind, acts_directly
+from dinnerbell.domain.assistant_drafts import DIRECT_KINDS, GONE, NOMINATIONS_LINES, DraftKind, acts_directly
 from dinnerbell.domain.catalog import Mode, TagKind
 from dinnerbell.domain.events import Details, EventRuleViolation, EventState, RoleOffer, Status
 from dinnerbell.domain.feedback import FeedbackInput, Rating
@@ -156,6 +156,13 @@ async def _in(house: House) -> dict[str, Any]:
     return {"event": await collecting(house, "Sam")}
 
 
+async def _nominated(house: House) -> dict[str, Any]:
+    """Sam and Kim are in, and Kim nominated the Taqueria to go out to (#57)."""
+    event_id = await collecting(house, "Sam", "Kim")
+    await act(house, going_out_service.nominate, house["Kim"], event_id, item_id=house.items["Taqueria"].id)
+    return {"event": event_id}
+
+
 async def _guest(house: House) -> dict[str, Any]:
     found = await _in(house)
     return found | {"guest": await bea(house, found["event"])}
@@ -223,6 +230,14 @@ CASES = [
         lambda c: DINNER | {"role": "pickup", "offer": True},
         _in,
         lambda h, c: answer_of(h, c["event"], h["Sam"].id),
+        lambda h, c: act(h, calls.offer_role, h["Sam"], c["event"], RoleOffer.ORDER, True),
+    ),
+    Case(
+        DraftKind.GO_OUT,
+        "draft_role",
+        lambda c: DINNER | {"role": "go_out", "offer": True},
+        _nominated,
+        lambda h, c: whole_answer(h, c["event"], h["Sam"].id),
         lambda h, c: act(h, calls.offer_role, h["Sam"], c["event"], RoleOffer.ORDER, True),
     ),
     Case(
@@ -897,22 +912,60 @@ async def test_an_undo_from_before_going_out_keeps_the_members_go_out(house: Hou
     assert await whole_answer(house, event_id, kim) == before
 
 
-async def test_the_only_nominator_out_through_the_assistant_and_back(house: House) -> None:
-    """Sam, the only nominator, answers Out through the assistant: nothing is live, so Kim is in
-    at home again and told. Sam's Undo makes him Go out again, with his nomination; Kim stays
-    in at home, where the reset left her, and can answer Go out again."""
+async def test_the_only_nominator_out_through_the_assistant_drafts(house: House) -> None:
+    """Sam, the only nominator, says he's out: that would end Kim's I'll go out and message her, so
+    it's a draft that says so, and nobody hears until Confirm."""
     event_id = await going_out(house)
     sam, kim = house["Sam"].id, house["Kim"].id
-    before = await whole_answer(house, event_id, sam)
-    await tool(house, "draft_answer", DINNER | {"answer": "out"})
-    [record] = [r for r in await rows(house) if r.kind == DraftKind.ANSWER.value]
+    result = await tool(house, "draft_answer", DINNER | {"answer": "out"})
+    assert result.content.startswith("Draft "), result.content
+    [draft] = await rows(house)
+    assert not draft.direct and draft.payload["nominations"] == GONE and draft.lines[-1] == NOMINATIONS_LINES[GONE]
+    assert (await whole_answer(house, event_id, sam)).is_in and (await whole_answer(house, event_id, kim)).going_out
+    assert "going_out_at_home" not in await house.kinds()
+    async with house.sessionmaker() as db:
+        await drafts.confirm_draft(db, house.clock, CONFIGURED, house["Sam"], draft.id)
     assert not (await whole_answer(house, event_id, kim)).going_out
     assert [e.kind for e in await house.outbox()].count("going_out_at_home") == 1  # Kim's, not Sam's
+
+
+async def test_undo_brings_back_a_nomination_that_became_the_only_one(house: House) -> None:
+    """Two places are nominated, so Sam's Out leaves one and is done at once. Kim then takes hers
+    back, which leaves nothing live. Sam's Undo is his own tap: he's Go out again, with his
+    nomination, and Kim stays in at home, where the reset left her."""
+    event_id = await going_out(house)
+    sam, kim = house["Sam"].id, house["Kim"].id
+    hers = await act(house, going_out_service.nominate, house["Kim"], event_id, item_id=house.items["Siam Garden"].id)
+    before = await whole_answer(house, event_id, sam)
+    assert (await tool(house, "draft_answer", DINNER | {"answer": "out"})).content.startswith("Done at once")
+    [record] = [r for r in await rows(house) if r.kind == DraftKind.ANSWER.value]
+    await act(house, going_out_service.withdraw, house["Kim"], event_id, hers.id)
     await undo(house, "Sam", record.id)
     assert await whole_answer(house, event_id, sam) == before
     async with house.sessionmaker() as db:
         ctx = await load(db, await house.event(event_id))
     assert ctx.live_nominations and not ctx.response_of(kim).going_out  # type: ignore[union-attr]
+
+
+async def test_a_nomination_that_became_the_only_one_is_caught_under_the_lock(house: House) -> None:
+    """Sam's Out was worked out while Kim's place was nominated too. She takes it back before it
+    runs: the check under the call's lock finds his is the last, so it drafts, and the tool puts
+    who hears on the card."""
+    event_id = await going_out(house)
+    hers = await act(house, going_out_service.nominate, house["Kim"], event_id, item_id=house.items["Siam Garden"].id)
+    async with house.sessionmaker() as db:
+        spec = await call_drafts.answer(
+            db, house["Sam"], await house.event(event_id), Status.OUT, today=house.clock().date(), now=house.clock()
+        )
+    assert spec.payload["nominations"] == ""
+    await act(house, going_out_service.withdraw, house["Kim"], event_id, hers.id)
+    async with house.sessionmaker() as db:
+        with pytest.raises(direct.DraftInstead) as instead:
+            await direct.act(db, house["Sam"], web_key(house["Sam"].id), spec, now=house.clock())
+    assert (instead.value.reason, instead.value.nominations) == (direct.NOMINATIONS_TELL, GONE)
+    said = call_drafts.saying_nominations(spec, instead.value.nominations)
+    assert said.payload["nominations"] == GONE and said.lines[-1] == NOMINATIONS_LINES[GONE]
+    assert await rows(house) == []
 
 
 async def test_undo_back_to_maybe_ends_the_last_nomination(house: House) -> None:

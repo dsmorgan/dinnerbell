@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from dinnerbell.domain.assistant_coordinating import held, person, plain
-from dinnerbell.domain.catalog import MODE_ORDER, CatalogItem, CleanItem, Meal, meal_words, name_key
+from dinnerbell.domain.catalog import ITEM_MODE_ORDER, CatalogItem, CleanItem, Meal, meal_words, name_key
 from dinnerbell.domain.meals import Slot
 
 EDIT_FIELDS = {
@@ -48,7 +48,7 @@ def item_snapshot(item: CatalogItem) -> dict[str, Any]:
     return {
         "kind": item.kind.value,
         "name": item.name,
-        "modes": [m.value for m in MODE_ORDER if m in item.modes],
+        "modes": [m.value for m in ITEM_MODE_ORDER if m in item.modes],
         "meals": [m.value for m in Meal if m in item.meals],
         "tag_ids": sorted(item.tag_ids),
         "cook_ids": sorted(item.cook_ids),
@@ -64,7 +64,7 @@ def clean_snapshot(clean: CleanItem) -> dict[str, Any]:
     """What ``update_item`` saves from ``clean``, keyed as ``item_snapshot`` is."""
     return {
         "name": clean.name,
-        "modes": [m.value for m in MODE_ORDER if m in clean.modes],
+        "modes": [m.value for m in ITEM_MODE_ORDER if m in clean.modes],
         "meals": [m.value for m in Meal if m in clean.meals],
         "tag_ids": sorted(clean.tag_ids),
         "cook_ids": sorted(clean.cook_ids),
@@ -106,7 +106,7 @@ def _quoted(value: object, most: int | None = None) -> str:
 
 def _modes(values: Iterable[str]) -> str:
     chosen = set(values)
-    return _list(m.value for m in MODE_ORDER if m.value in chosen) or "none"
+    return _list(m.label.lower() for m in ITEM_MODE_ORDER if m.value in chosen) or "none"
 
 
 def _changes(added: list[str], removed: list[str]) -> str:
