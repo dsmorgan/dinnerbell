@@ -72,7 +72,7 @@ from dinnerbell.domain.events import (
     tied_leaders,
     veto_participants,
 )
-from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL, STAYING_IN_NOTE, Nomination
+from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL, STAYING_IN_NOTE, GoingOutCount, Nomination
 from dinnerbell.domain.going_out import count as count_going_out
 from dinnerbell.domain.going_out import live as live_nominations
 from dinnerbell.domain.household import Household
@@ -626,13 +626,27 @@ def nomination_place(ctx: CallContext, nomination: Nomination) -> str:
 def going_out(ctx: CallContext) -> dict[str, Any]:
     """The call message's going-out fields (#57): while answers are open on a call with a
     nomination, the nominations and the count each way so far. Nothing otherwise."""
-    if ctx.event.state is not EventState.COLLECTING or ctx.event.is_offer:
+    tally = going_out_so_far(ctx)
+    if tally is None:
         return {}
-    live = nominations(ctx)
-    if not live:
-        return {}
+    return {"nominations": nominations(ctx), "at_home": tally.home, "going_out": tally.out}
+
+
+def going_out_so_far(ctx: CallContext) -> GoingOutCount | None:
+    """The count each way while answers are open on a call with a nomination (#57), as the call
+    message and every member's card show it. None otherwise."""
+    if ctx.event.state is not EventState.COLLECTING or ctx.event.is_offer or not ctx.live_nominations:
+        return None
+    return count_going_out(ctx.responses, ctx.members)
+
+
+def going_out_tie(ctx: CallContext) -> GoingOutCount | None:
+    """The count that tied, while someone chooses (#57). None otherwise, and once it no longer
+    reads as a tie because someone who counted was deactivated since: the tie stands."""
+    if ctx.event.state is not EventState.VOTING or not ctx.event.choosing_going_out:
+        return None
     tally = count_going_out(ctx.responses, ctx.members)
-    return {"nominations": live, "at_home": tally.home, "going_out": tally.out}
+    return tally if tally.outcome is GoingOut.TIED else None
 
 
 def proposals(ctx: CallContext) -> tuple[note.ProposalInfo, ...]:

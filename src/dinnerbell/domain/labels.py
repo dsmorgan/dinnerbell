@@ -13,8 +13,8 @@ from datetime import date
 from dinnerbell.domain.away import Away
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.catalog import Status as ItemStatus
-from dinnerbell.domain.events import AssignmentRole, RoleOffer, Status, Window
-from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL
+from dinnerbell.domain.events import AssignmentRole, EventState, RoleOffer, Status, Window
+from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL, GoingOutCount
 
 ANSWER_ORDER = (Status.IN, Status.MAYBE, Status.OUT)
 """In, Maybe, Out: the one order answers are shown in, everywhere."""
@@ -45,10 +45,9 @@ USUAL_WAYS_HINT = (
 )
 """Under **Usual ways to get it** on the Schedule page: going out is never one of them (#57)."""
 GOING_OUT_HINT = "Rather go out? Nominate a place, or let Dinnerbell pick one."
-GOING_OUT_COUNT = (
-    "When answers close, members who are in count: with I'll go out on, for going out; without it, for home. The "
-    "majority decides for the whole household. A tie goes to the coordinator."
-)
+HOME_OR_OUT = "Home or out?"
+"""The web card's badge, instead of **Voting**, while the coordinator or an admin chooses after a
+tie (#57): there's nothing to vote on yet."""
 EATING_OUT = "The household is going out to eat."
 
 OFFER_LABELS = {RoleOffer.COOK: "I can cook", RoleOffer.PICKUP: "I can pick up", RoleOffer.ORDER: "I'll order"}
@@ -143,6 +142,28 @@ ROLES_TO_CHOOSE = {
     Mode.DELIVERY: "who orders",
     Mode.DINE_IN: "nothing: going out has no roles",
 }
+
+
+def each_way(count: GoingOutCount) -> str:
+    """The going-out count (#57) in words: "2 would go out, and 1 would eat at home"."""
+    return f"{count.out} would go out, and {count.home} would eat at home"
+
+
+def going_out_rule(breaker: str) -> str:
+    """What the count decides (#57). ``breaker`` ends the sentence: "you break a tie", "Kim breaks
+    a tie", or, with nobody coordinating yet, ``ANYONE_BREAKS``."""
+    return f"The majority decides for everyone when answers close, and {breaker}. Maybes and guests don't count."
+
+
+YOU_BREAK = "you break a tie"
+ANYONE_BREAKS = "whoever coordinates breaks a tie"
+
+
+def you_coordinate(state: EventState) -> str:
+    """Beside the time on the coordinator's own card, where others read "Coordinator: Kim."."""
+    if state.is_open:
+        return "You're coordinating."
+    return "You coordinated." if state is EventState.DONE else "You were coordinating."
 
 
 def roles_to_choose(mode: Mode, *, way_open: bool) -> str:
