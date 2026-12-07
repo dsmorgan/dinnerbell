@@ -11,6 +11,7 @@ household's channel and workspace (``SlackPerson``).
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -65,12 +66,14 @@ from dinnerbell.domain.members import (
     normalize_email,
     normalize_slack_user_id,
 )
+from dinnerbell.domain.ranking import join_names
 from dinnerbell.services import activity, contributions
 from dinnerbell.services import call_context as cc
 from dinnerbell.services.call_context import load, locked_event, publish
 from dinnerbell.services.common import audit, require_admin
 from dinnerbell.services.errors import Forbidden, NotFound
 from dinnerbell.services.preferences import member_for_admin
+from dinnerbell.services.taps import Tap, TapResult
 
 log = logging.getLogger(__name__)
 
@@ -381,39 +384,57 @@ async def set_member_needs(
 
 
 async def change_my_need(
-    db: AsyncSession, actor: Member, tag_id: int, on: bool, *, now: datetime
-) -> tuple[Member, bool]:
+    db: AsyncSession, actor: Member, tag_id: int, on: bool, *, tap: Tap | None = None, now: datetime
+) -> tuple[Member, TapResult]:
     """Add one dietary need to the actor's own, or take it off, as a tap on Preferences or a
     guest's page does. Their other needs stay as they're stored, whatever the page they tapped on
     showed. Checked and audited as ``set_my_needs`` is, but a need that's already so writes nothing.
-    Returns them as stored, and whether this changed anything."""
+    With ``tap``, an older tap from the same page never undoes a later one, and a tap that comes
+    twice counts once (``services.taps``). Returns them as stored, and how it went."""
     async with write_transaction(db):
         me = await MemberRepository(db).get(actor.household_id, actor.id)
         if me is None or not me.active:
             raise Forbidden("Sign in again.")
-        return await _change_need(db, actor, me, tag_id, on, "guest.needs_updated", now=now)
+        return await _change_need(db, actor, me, tag_id, on, "guest.needs_updated", tap=tap, now=now)
 
 
 async def change_member_need(
-    db: AsyncSession, actor: Member, member_id: int, tag_id: int, on: bool, *, now: datetime
-) -> tuple[Member, bool]:
+    db: AsyncSession, actor: Member, member_id: int, tag_id: int, on: bool, *, tap: Tap | None = None, now: datetime
+) -> tuple[Member, TapResult]:
     """``change_my_need`` of another member, for an admin (#181), audited as ``set_member_needs`` is."""
     async with write_transaction(db):
         member = await member_for_admin(db, actor, member_id)
-        return await _change_need(db, actor, member, tag_id, on, "member.needs_updated", now=now)
+        return await _change_need(db, actor, member, tag_id, on, "member.needs_updated", tap=tap, now=now)
 
 
 async def _change_need(
-    db: AsyncSession, actor: Member, member: Member, tag_id: int, on: bool, action: str, *, now: datetime
-) -> tuple[Member, bool]:
+    db: AsyncSession,
+    actor: Member,
+    member: Member,
+    tag_id: int,
+    on: bool,
+    action: str,
+    *,
+    tap: Tap | None,
+    now: datetime,
+) -> tuple[Member, TapResult]:
     """In the caller's write transaction, with ``member`` read inside it. A stored ID that's no
     longer a dietary tag shows nowhere and would fail the check, so a change drops it, as saving
     the whole form does."""
     live = member.dietary_needs & frozenset(await _dietary_tag_ids(db, member.household_id))
     needs = live | {tag_id} if on else live - {tag_id}
-    if needs == live:
-        return member, False
-    return await _set_needs(db, actor, member, needs, action, now=now), True
+    last = tap.arrive(member.id, tag_id, now) if tap is not None else None
+    if tap is not None and last is not None:
+        if tap.number < last.number:
+            return member, TapResult.OVERTAKEN
+        if last.result is not None:  # the same tap again
+            return member, last.result if needs == live else TapResult.CHANGED_SINCE
+    result = TapResult.ALREADY
+    if needs != live:
+        member, result = await _set_needs(db, actor, member, needs, action, now=now), TapResult.CHANGED
+    if last is not None:
+        last.result = result  # only once it's stored: a refusal or an error leaves it to try again
+    return member, result
 
 
 async def set_invited_guest_needs(
@@ -474,21 +495,33 @@ async def check_my_needs(db: AsyncSession, actor: Member, needs: frozenset[int])
     await _check_needs(db, actor, actor, needs)
 
 
-def needs_wait_for_vote(actor: Member, member: Member, *, adding: int) -> str:
-    """Why ``actor`` can't change ``member``'s needs while a call ``member`` is in votes. The
-    proposals fit the needs stored when they were drawn, so they might not fit one of the
-    ``adding`` needs this would add. It says "might" whatever the proposals are: the words come
-    only from who's asking and how many needs they add (FR-29)."""
-    who, their = ("you're", "your") if actor.id == member.id else (f"{member.display_name} is", "their")
+class NeedsWaitForVote(EventRuleViolation):
+    """Dietary needs can't change while a call the person is in votes."""
+
+    code = "voting_needs"
+    logged = "Needs can't change during a vote."
+    """What the log says instead of the message, which names what someone needs."""
+
+
+def needs_wait_for_vote(actor: Member, member: Member, *, adding: Sequence[str], removing: Sequence[str]) -> str:
+    """Why ``actor`` can't add or take off these needs of ``member``, by name, while a call
+    ``member`` is in votes. The proposals might not fit a need that's still off. It says "might"
+    whatever they are, and the words come only from what was asked, so they tell nothing about the
+    proposals, the call, or anyone else's needs (FR-29)."""
+    who = "you're" if actor.id == member.id else f"{member.display_name} is"
+    still = [
+        f"{join_names(sorted(names))} {'is' if len(names) == 1 else 'are'} still {state}"
+        for names, state in ((list(adding), "off"), (list(removing), "on"))
+        if names
+    ]
+    text = f"Needs can't change while a call {who} in is voting"
+    text += f", so {' and '.join(still)}." if still else "."
     if not adding:
-        return (
-            f"A call {who} in is voting now, and its proposals already fit {their} needs as they were. "
-            "Change them once it's decided."
-        )
-    off, them = ("This need is", "it") if adding == 1 else ("These needs are", "them")
+        return f"{text} Try again once it's decided."
+    them = join_names(sorted(adding)) if removing else "it" if len(adding) == 1 else "them"
     return (
-        f"A call {who} in is voting now, so {their} needs can't change yet. {off} still off, and the proposals "
-        f"might not fit {them}. Tell the coordinator, and try again once it's decided."
+        f"{text} The proposals might not fit {them}, so tell whoever's deciding the meal, "
+        "and try again once it's decided."
     )
 
 
@@ -506,8 +539,10 @@ async def _check_needs(db: AsyncSession, actor: Member, member: Member, needs: f
             answer = next((r for r in responses if r.member_id == member.id), None)
             if answer is None or answer.status is Status.OUT:
                 continue
-            adding = len(needs - member.dietary_needs)
-            raise EventRuleViolation(needs_wait_for_vote(actor, member, adding=adding), code="voting_needs")
+            names = {t.id: t.name for t in await CatalogRepository(db).tags(member.household_id)}
+            adding = [names[i] for i in needs - member.dietary_needs if i in names]
+            removing = [names[i] for i in member.dietary_needs - needs if i in names]
+            raise NeedsWaitForVote(needs_wait_for_vote(actor, member, adding=adding, removing=removing))
 
 
 async def _set_needs(

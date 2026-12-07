@@ -6,13 +6,16 @@ Each request the script makes waits here until the test lets it through to the a
 answers it (``answer``), or loses it (``drop``), so a test can lose an answer the server already
 acted on. Time moves only when the test says so (``wait``).
 
-A test that uses this needs ``needs_node``: without Node, it's skipped."""
+A test that uses this needs ``needs_node``: without Node, it's skipped on your machine, and fails in
+CI, where a skip would go unnoticed."""
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import threading
 from html.parser import HTMLParser
 from pathlib import Path
 from types import TracebackType
@@ -24,7 +27,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(NODE is None, reason="runs app.js, so it needs Node")
+needs_node = pytest.mark.skipif(NODE is None and not os.environ.get("CI"), reason="runs app.js, so it needs Node")
+ANSWER_SECONDS = 30
+"""How long Node may take over one command, which takes it a few milliseconds."""
 VOID = frozenset(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"])
 
 
@@ -67,7 +72,7 @@ class Browser:
     """One page, open at ``path`` as whoever ``client`` is signed in as."""
 
     def __init__(self, client: TestClient, path: str) -> None:
-        assert NODE is not None
+        assert NODE is not None, "These tests run app.js, so they need Node on the path."
         self.client = client
         page = client.get(path)
         assert page.status_code == 200, path
@@ -93,7 +98,14 @@ class Browser:
         assert self.node.stdin is not None and self.node.stdout is not None
         self.node.stdin.write(json.dumps({"do": command} | values) + "\n")
         self.node.stdin.flush()
-        self.state = json.loads(self.node.stdout.readline())
+        stuck = threading.Timer(ANSWER_SECONDS, self.node.kill)  # ends the read below
+        stuck.start()
+        try:
+            reply = self.node.stdout.readline()
+        finally:
+            stuck.cancel()
+        assert reply, f"Node stopped, or took over {ANSWER_SECONDS} seconds, on {command!r}."
+        self.state = json.loads(reply)
         assert "error" not in self.state, self.state["error"]
 
     # What the person does
@@ -126,6 +138,11 @@ class Browser:
     def notes(self) -> list[str]:
         """What the lines beside the settings say, with `` | Undo`` after what can be undone."""
         return list(self.state["notes"])
+
+    @property
+    def alerts(self) -> list[str]:
+        """What the lines beside the settings interrupt a screen reader to say."""
+        return list(self.state["alerts"])
 
     @property
     def banner(self) -> str:

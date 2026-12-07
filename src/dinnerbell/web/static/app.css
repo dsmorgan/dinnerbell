@@ -683,6 +683,7 @@ ins { color: var(--ok); text-decoration: none; }
 .save-rule { font-weight: 600; }
 .save-note { display: flex; flex-wrap: wrap; align-items: center; min-height: 1.5rem; margin: 0; font-size: 0.9rem; }
 .save-part { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; min-width: 0; }
+.save-part + .save-part { margin-top: 0.35rem; }
 .segments + .save-note { margin-top: 0.35rem; }
 .field:has(> .save-note) { margin-bottom: 0; }
 .save-note .saved { margin-left: 0; }

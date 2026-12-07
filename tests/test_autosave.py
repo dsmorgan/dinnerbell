@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from dinnerbell.config import Settings
 from dinnerbell.db.models import AuditRow, EventRow, MemberRow, OutboxRow, TagRow
 from dinnerbell.domain.members import SLACK_LESS_CHOICE
+from dinnerbell.services.taps import REMEMBERED, Tap, TapOrder
 from dinnerbell.web import autosave
 from tests.conftest import ADMIN_EMAIL, BASE_URL, csrf_from, invite, page, sign_in
 from tests.support.clock import FakeClock
@@ -177,10 +178,129 @@ def test_a_need_is_refused_while_a_call_votes(
     response = tap_need(admin, "/me", veg, True)
     assert response.status_code == 409 and response.json()["checked"] == []
     assert response.json()["text"] == (
-        "Not saved. A call you're in is voting now, so your needs can't change yet. This need is still off, and the "
-        "proposals might not fit it. Tell the coordinator, and try again once it's decided."
+        "Not saved. Needs can't change while a call you're in is voting, so vegetarian is still off. The proposals "
+        "might not fit it, so tell whoever's deciding the meal, and try again once it's decided."
     )
     assert member(migrated, ADMIN_EMAIL).dietary_needs == []
+
+
+def test_the_log_never_says_what_someone_needs(
+    admin: TestClient,  # noqa: F811
+    clock: FakeClock,
+    migrated: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The refusal names the need, on each way to change one. The log has a fixed sentence, and no
+    page ID."""
+    (veg,) = needs(admin, migrated, "vegetarian")
+    to_voting(admin, clock, start(admin))
+    caplog.clear()
+    with caplog.at_level("DEBUG"):
+        assert "vegetarian" in numbered(admin, "/me", veg, True, 1).json()["text"]
+        assert "vegetarian is still off" in page(submit(admin, "/me", {"needs": [str(veg)]}))
+    refused = [vars(r) for r in caplog.records if r.getMessage() == "refused"]
+    assert [(r["reason"], r["refusal"]) for r in refused] == [("voting_needs", "Needs can't change during a vote.")] * 2
+    logged = " ".join(str(vars(r)) for r in caplog.records)
+    assert "vegetarian" not in logged and PAGE not in logged
+
+
+# The order of taps ---------------------------------------------------------------------------
+
+
+PAGE = "0123456789abcdef" * 2
+
+
+def numbered(
+    client: TestClient, path: str, tag: int, on: bool, number: int | str, page_id: str = PAGE
+) -> httpx.Response:
+    """A tap on a need as app.js numbers it."""
+    data = {"changed": str(tag), "page": page_id, "tap": str(number)}
+    return htmx(client, path, data | ({"needs": str(tag)} if on else {}))
+
+
+def test_an_older_tap_from_the_same_page_is_left_out(
+    client: TestClient, provider: FakeProvider, migrated: Settings, sam: int
+) -> None:
+    """On your own page and an admin's, which take turns here on the same need of two people."""
+    nuts, veg = needs(client, migrated, "nut-free", "vegetarian")
+    theirs = f"/admin/members/{sam}/preferences/needs"
+    for path, email in (("/me", ADMIN_EMAIL), (theirs, "sam@example.com")):
+        assert numbered(client, path, nuts, True, 2).json()["undo"]
+        rows_before = len(rows(migrated, AuditRow))
+        late = numbered(client, path, nuts, False, 1)
+        assert late.status_code == 200
+        assert late.json() == {"text": "Saved", "undo": False, "checked": [f"needs={nuts}"]}  # as stored
+        assert member(migrated, email).dietary_needs == [nuts] and len(rows(migrated, AuditRow)) == rows_before
+        # Only the same page's taps on the same need are in order with each other.
+        assert numbered(client, path, veg, True, 1).json()["undo"]
+        assert numbered(client, path, nuts, False, 1, "f" * 32).json()["undo"]
+        assert numbered(client, path, nuts, False, 1).json()["text"] == "Saved"  # each page is remembered
+        assert numbered(client, path, nuts, True, 3).json()["undo"]
+        assert member(migrated, email).dietary_needs == sorted((nuts, veg))
+
+
+def test_the_same_tap_twice_counts_once(client: TestClient, provider: FakeProvider, migrated: Settings) -> None:
+    sign_in(client, provider)
+    (nuts,) = needs(client, migrated, "nut-free")
+    first = numbered(client, "/me", nuts, True, 1)
+    assert numbered(client, "/me", nuts, True, 1).json() == first.json()  # with its Undo
+    tap_need(client, "/me", nuts, False)  # on another page
+    again = numbered(client, "/me", nuts, True, 1).json()
+    assert again == {"text": "Saved, but changed on another page since.", "undo": False, "checked": []}
+    assert member(migrated, ADMIN_EMAIL).dietary_needs == []
+    assert len(actions(migrated, "guest.needs_updated")) == 2
+
+
+def test_a_refused_tap_can_come_again_and_still_beats_an_older_one(
+    client: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    sign_in(client, provider)
+    *five, sixth = needs(client, migrated, "a-free", "b-free", "c-free", "d-free", "e-free", "f-free")
+    for tag in five:
+        tap_need(client, "/me", tag, True)
+    assert numbered(client, "/me", sixth, True, 2).status_code == 409
+    tap_need(client, "/me", five[0], False)
+    assert numbered(client, "/me", sixth, True, 1).json()["text"] == "Saved"  # left out
+    assert sixth not in member(migrated, ADMIN_EMAIL).dietary_needs
+    assert numbered(client, "/me", sixth, True, 2).json()["undo"]
+
+
+def test_a_page_id_and_number_are_checked(client: TestClient, provider: FakeProvider, migrated: Settings) -> None:
+    sign_in(client, provider)
+    (nuts,) = needs(client, migrated, "nut-free")
+    for page_id, number in (
+        ("", 1),  # one without the other
+        (PAGE, 0),
+        (PAGE, ""),
+        (PAGE, -1),
+        (PAGE, "soon"),
+        (PAGE, 10**9),
+        (PAGE[1:], 1),
+        (PAGE + "0", 1),
+        (PAGE.upper(), 1),
+        ("<" * 32, 1),
+    ):
+        assert numbered(client, "/me", nuts, True, number, page_id).status_code == 400, (page_id, number)
+    assert member(migrated, ADMIN_EMAIL).dietary_needs == []
+    assert tap_need(client, "/me", nuts, True).json()["undo"]  # neither, as from a page before this
+
+
+def test_remembered_taps_are_bounded_in_number_and_age() -> None:
+    order, now = TapOrder(most=3), datetime(2026, 10, 22, 17, tzinfo=UTC)
+
+    def arrive(page_id: str, number: int) -> int:
+        """The latest number seen, which is another's if this one was overtaken."""
+        return Tap(order, page_id, number).arrive(1, 1, now).number
+
+    assert [arrive(p, 5) for p in "abc"] == [5, 5, 5]
+    assert arrive("a", 4) == 5  # so "a" is the latest, and "b" goes first
+    arrive("d", 1)
+    assert len(order) == 3 and arrive("a", 3) == 5
+    assert arrive("b", 4) == 4  # forgotten
+    now += REMEMBERED - timedelta(seconds=1)
+    assert arrive("a", 3) == 5
+    now += timedelta(seconds=1)
+    assert arrive("e", 1) == 1 and len(order) == 2  # "a", which came a second ago, and "e"
 
 
 # Reach me in, fun mode, and light or dark ------------------------------------------------------

@@ -69,7 +69,7 @@ An admin can see and change any member's preferences. On **Admin** > **Members**
 - A change is saved as the member's, as if they had made it. The member isn't messaged, and their sign-in, sessions, and Slack link don't change.
 - Each change writes an audit row with you as the actor. A member's own changes aren't audited, except dietary needs and away days.
 - Setting away days answers the member Out on calls still taking answers on those days, unless they answered already.
-- Dietary needs can't change while a call the member is in is voting. Change them once it's decided. If you were adding one, tell the coordinator, because the proposals might not fit it.
+- Dietary needs can't change while a call the member is in is voting. Change them once it's decided. If you were adding one, tell whoever's deciding the meal, because the proposals might not fit it.
 - Guests have no **Preferences** page. To change a guest's dietary needs, edit their row under **Guests**. Whoever invited a guest without Slack to a call can also change them on the call's page while answers are open. Guests set their own fun mode and light, dark, or auto on their **Your dietary needs** page.
 
 ## Controls on Members

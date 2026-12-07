@@ -118,7 +118,9 @@ class Element extends Target {
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] || null;
   }
-  focus() {}
+  focus() {
+    document.activeElement = this;
+  }
 }
 
 class HTMLFormElement extends Element {
@@ -223,6 +225,7 @@ function open({ page, script, path }) {
     },
     AbortController,
     URLSearchParams,
+    crypto: globalThis.crypto,
     Element,
     HTMLFormElement,
     HTMLInputElement,
@@ -299,6 +302,11 @@ function state() {
       .querySelectorAll("[data-save-note]")
       .flatMap((line) => line.children)
       .map((part) => part.children.map((child) => child.textContent).join(" | ")),
+    alerts: document
+      .querySelectorAll("[data-save-note]")
+      .flatMap((line) => line.querySelectorAll("[role=alert]"))
+      .map((words) => words.textContent),
+    focused: document.activeElement ? named([document.activeElement])[0] : null,
     banner: banner.hidden ? "" : banner.textContent,
     theme: document.documentElement.getAttribute("data-theme"),
     went_to: window.wentTo || null,

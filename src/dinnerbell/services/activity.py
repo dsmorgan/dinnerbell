@@ -109,7 +109,9 @@ def about(
 def refused(exc: BaseException, shown: str, actor: Member | None, **extra: Any) -> None:
     """Log a refusal once, where it's turned into a reply: the ``reason`` code, the message
     the member saw (``refusal``), and what the action was about (``about``). Refusals are
-    normal, so it's ``info``."""
+    normal, so it's ``info``. An ``exc`` whose message tells something private, such as what
+    someone needs, has ``logged``, and the log gets that instead."""
+    shown = getattr(exc, "logged", shown)
     fields = (subject_var.get() or {}) | _who(actor) | {"reason": reason(exc), "refusal": shown} | extra
     log.info("refused", extra=_checked(_present(fields)))
 

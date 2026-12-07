@@ -558,7 +558,7 @@ async def test_the_inviter_is_refused_while_a_call_the_guest_is_in_is_voting(hou
     await act(house, guests.invite, house["Kim"], lunch, guest_id=jo)
     await act(house, calls.close_window, house["Kim"], dinner)
     assert (await house.event(dinner)).state is EventState.VOTING
-    with pytest.raises(EventRuleViolation, match="is voting now"):
+    with pytest.raises(EventRuleViolation, match="while a call Jo is in is voting, so Vegetarian is still off"):
         await act(house, guests.set_invited_guest_needs, house["Kim"], lunch, jo, frozenset({veg.id}))
     assert (await house.context(lunch)).members[jo].dietary_needs == frozenset()
 

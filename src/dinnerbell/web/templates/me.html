@@ -7,7 +7,7 @@
 <p class="save-rule small">Each change saves as you make it.</p>
 {% if saved %}<p class="alert ok" role="status">Saved.</p>{% endif %}
 {% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}
-<form method="post" action="/me" class="card stack" data-autosave autocomplete="off">
+<form method="post" action="/me" class="card stack" data-autosave data-in-order autocomplete="off">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% if tags %}
   <fieldset class="field"><legend>I need</legend>
