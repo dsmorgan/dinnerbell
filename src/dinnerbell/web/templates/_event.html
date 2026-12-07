@@ -1,5 +1,6 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
-{#- One event's card. Expects v (an EventView), from_page ("today" or "event"), and optionally
+{#- One event's card. Expects v (an EventView), from_page ("today" or "event"), on Today
+    card_feedback (a done call's MealFeedback by meal ID, pages.today_feedback), and optionally
     error, or announce: what a screen reader hears once a successful action swaps it in (#336).
     Every action is a small form that HTMX posts, swapping this card in place. The card's
     hx-sync lets a second tap replace one still in flight, so the last tap is the one shown and
@@ -14,6 +15,7 @@
     button (``cls`` with admin, #317) starts with the key. -#}
 {% from "_buttons.html" import key_icon %}
 {% from "_places.html" import place_options %}
+{% from "_meal_feedback.html" import feedback_button %}
 {% macro act(eid, path, label, cls="button small", fields={}, confirm=None, pressed=None, current=False, way=None) -%}
 {%- set key = [path.split("/")[3:]|join("-")|replace("unvote", "vote")] -%}
 {%- set key = key + [fields.get("status"), fields.get("role"), fields.get("switch"), fields.get("window"), fields.get("shift"), way or fields.get("mode")] -%}
@@ -97,6 +99,8 @@
 {% set as_guest = principal.member.is_guest %}
 {#- The card says "you" to whoever coordinates, and their name to everyone else. -#}
 {% set yours = e.coordinator_id is not none and principal.member.id == e.coordinator_id %}
+{#- How was it? on a done call, on Today only: the call's own page has a section for it. -#}
+{% set fb = card_feedback[v.meal.id] if from_page == "today" and card_feedback and v.meal else None %}
 {% set swap = 'hx-target="#event-' ~ e.id ~ '" hx-swap="outerHTML"' %}
 {#- A member starts a called-off call again with Start {slot} again, so admins don't also get Re-run for it. -#}
 {% set rerun = v.can.rerun and not v.can.restart %}
@@ -147,6 +151,7 @@
   {% if v.can.leave %}<div class="button-row">{{ act(e.id, base ~ "/leave", labels.CANT_MAKE_IT, "button small", {"run": e.run}) }}</div>{% endif %}
   {% if o.dietary_notes %}<p class="small">Dietary needs: {{ o.dietary_notes|join(", ") }}.</p>{% endif %}
   {% if v.can.mark_done %}<div class="button-row">{{ act(e.id, base ~ "/done", labels.MARK_DONE, "button small", confirm=labels.web_confirm(labels.mark_done_title(e.slot.value), labels.MARK_DONE_EFFECT)) }}</div>{% endif %}
+  {% if fb and fb.can_give %}<div class="button-row">{{ feedback_button(v.meal, fb, "today") }}</div>{% endif %}
   {% else %}
   <p class="event-when small">
     {%- if e.state.value == "scheduled" %}Posts {{ e.day|day }} at <strong>{{ e.opens_at|clock(tz) }}</strong>.
@@ -433,6 +438,7 @@
     {% endif %}
     {% if d.roles_due_at %}<p class="small">{% if yours %}<strong>Choose {{ labels.roles_to_choose(d.proposal.mode, way_open=d.proposal.way_open) }} by {{ d.roles_due_at|clock(tz) }}.</strong> If you don't, {{ labels.roles_fallback(d.proposal.mode, way_open=d.proposal.way_open) }}.{% elif v.info.coordinator %}{{ v.info.coordinator.name }} is choosing {{ labels.roles_to_choose(d.proposal.mode, way_open=d.proposal.way_open) }} until {{ d.roles_due_at|clock(tz) }}. If they don't, {{ labels.roles_fallback(d.proposal.mode, way_open=d.proposal.way_open) }}.{% else %}An admin can choose {{ labels.roles_to_choose(d.proposal.mode, way_open=d.proposal.way_open) }} until {{ d.roles_due_at|clock(tz) }}. If nobody does, {{ labels.roles_fallback(d.proposal.mode, way_open=d.proposal.way_open) }}.{% endif %}</p>{% endif %}
     {% if v.can.mark_done %}<div class="button-row">{{ act(e.id, base ~ "/done", labels.MARK_DONE, "button small", confirm=labels.web_confirm(labels.mark_done_title(e.slot.value), labels.MARK_DONE_EFFECT)) }}</div>{% endif %}
+    {% if fb and fb.can_give %}<div class="button-row">{{ feedback_button(v.meal, fb, "today") }}</div>{% endif %}
     {% if v.can.choose_roles and v.roles %}
     {% set r = v.roles %}
     <details class="details-form"{% if d.assign_roles %} open{% endif %}>

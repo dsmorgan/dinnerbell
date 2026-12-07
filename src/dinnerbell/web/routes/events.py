@@ -83,7 +83,7 @@ from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import BadFormValue, RowId, choice, iso_date, optional_int, parse_id
 from dinnerbell.web.redirects import local_redirect
 from dinnerbell.web.render import is_htmx, render
-from dinnerbell.web.routes.pages import today_page
+from dinnerbell.web.routes.pages import today_feedback, today_page
 
 router = APIRouter()
 
@@ -221,6 +221,8 @@ async def _card(
     if is_htmx(request):
         words = announce(view) if callable(announce) else announce
         page |= {"announce": words} | await _den_update(request, principal, context, db, came_from, event_id)
+        if came_from == "today":
+            page |= await today_feedback(db, principal, [view], context.clock())
         return await render(request, "_event.html", page, status_code=status)
     page |= {"from_page": "event"} | await _event_den(principal, context, db, event_id)
     return await render(request, "event.html", page, status_code=status)
@@ -334,6 +336,8 @@ async def event_card(
     )
     page: dict[str, object] = {"v": view, "from_page": "today" if came_from == "today" else "event"}
     page |= await _den_update(request, principal, context, db, came_from, event_id)
+    if came_from == "today":
+        page |= await today_feedback(db, principal, [view], context.clock())
     return await render(request, "_event.html", page)
 
 

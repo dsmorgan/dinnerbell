@@ -526,6 +526,28 @@ def test_a_guest_never_sees_votes_or_admin_controls(
     assert proposal.state == "voting"
     assert submit(guest, f"/events/{event_id}/proposals/1/vote", {}).status_code == 403
     assert rows(migrated, VoteRow) == []
+    assert "Vote for every one" not in html and "dietary tags" not in html and "Will you coordinate?" not in html
+
+
+def test_a_guest_who_ate_isnt_asked_how_it_was_on_today(
+    admin: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    event_id = start(admin)
+    pat = add_guest(admin, "Pat", slack="U07PAT")
+    submit(admin, f"/events/{event_id}/guests", {"guest_id": str(pat), "run": "1"})
+    submit(as_guest(admin, provider), f"/events/{event_id}/respond", {"status": "in"})
+    as_admin(admin, provider)
+    submit(admin, f"/events/{event_id}/respond", {"status": "in"})
+    submit(admin, f"/events/{event_id}/offer", {"role": "pickup", "offered": "1"})
+    submit(admin, f"/events/{event_id}/close", {"window": "respond", "run": "1"})
+    submit(admin, f"/events/{event_id}/proposals/1/lock", {"run": "1"})
+    assert submit(admin, f"/events/{event_id}/done", {"run": "1"}).status_code == 303
+    assert rows(migrated, EventRow)[0].state == "done"
+    assert "/feedback?from=today" in page(admin.get("/"))
+    guest = as_guest(admin, provider)
+    for path in ("/", f"/events/{event_id}/card?from=today"):
+        html = page(guest.get(path))
+        assert "state-done" in html and "Pat" in html and "/feedback" not in html
 
 
 def test_the_admin_links_a_guest_to_a_member_on_the_web(admin: TestClient, migrated: Settings) -> None:
