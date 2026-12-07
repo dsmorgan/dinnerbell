@@ -79,7 +79,7 @@ Otherwise, no page, tab, or reply mentions the assistant, and Dinnerbell sends A
 
 ### Use it on the web
 
-While the assistant is on, each active member's menu has an **Assistant** link to their own private conversation; guests get none. See [The Assistant page](members.md#the-assistant-page).
+While the assistant is on, each active member has an **Assistant** link in the top bar to their own private conversation; guests get none. See [The Assistant page](members.md#the-assistant-page).
 
 ### Talk to it in Slack
 

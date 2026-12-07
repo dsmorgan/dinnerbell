@@ -294,6 +294,37 @@
     }
   });
 
+  // The top bar's Menu is a <details>, which opens and closes on its own. Close it too on Escape,
+  // with focus back on Menu; on a tap anywhere else (pointerup, since iOS sends no click for a tap
+  // on plain text, and a scroll ends in pointercancel instead); when focus moves past it, so it
+  // never covers what has focus; and when Back or Forward shows this page again as it was left.
+  function openMenu() {
+    return document.querySelector(".menu[open]");
+  }
+
+  function closeMenuOutside(event) {
+    var menu = openMenu();
+    if (menu && !(event.target instanceof Node && menu.contains(event.target))) {
+      menu.open = false;
+    }
+  }
+
+  document.addEventListener("pointerup", closeMenuOutside);
+  document.addEventListener("focusin", closeMenuOutside);
+  document.addEventListener("keydown", function (event) {
+    var menu = event.key === "Escape" ? openMenu() : null;
+    if (menu) {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  });
+  window.addEventListener("pageshow", function (event) {
+    var menu = event.persisted ? openMenu() : null;
+    if (menu) {
+      menu.open = false;
+    }
+  });
+
   // A form marked data-reset-on-success, such as the Assistant page's message box, empties its
   // text once HTMX has its answer (a 2xx), and keeps it when the request failed, so nothing typed
   // is lost. The box stays editable while the reply is on its way, which can take a while, so it

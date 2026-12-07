@@ -181,7 +181,7 @@ def test_a_guest_sees_only_their_invitations(admin: TestClient, provider: FakePr
     guest = as_guest(admin, provider)
     today = page(guest.get("/"))
     assert "No invitations right now" in today and f"/events/{event_id}" not in today
-    assert "Catalog" not in today and "Your dietary needs" in today
+    assert "Catalog" not in today and ">Dietary needs</a>" in today
     assert guest.get(f"/events/{event_id}").status_code == 404
     assert guest.get(f"/events/{event_id}/card").status_code == 404
     assert submit(guest, f"/events/{event_id}/respond", {"status": "in"}).status_code == 404
@@ -796,7 +796,7 @@ def test_a_guest_sees_only_their_own_badges(admin: TestClient, provider: FakePro
         db.commit()
     engine.dispose()
     html = page(admin.get("/stats"))
-    assert "<h1>Your badges</h1>" in html and 'aria-current="page">Your badges' in html
+    assert "<h1>Your badges</h1>" in html and 'aria-current="page">Badges</a>' in html
     assert html.count("badge-row") == 4 and "Road Runner<span" in html and "Newly earned" in html
     for hidden in ("Full Table", "Food Critic", "Meals shared", "The household", 'id="lately-title"', "Stats</a>"):
         assert hidden not in html

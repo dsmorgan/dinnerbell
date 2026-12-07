@@ -145,6 +145,8 @@ h1 { font-size: 1.6rem; line-height: 1.2; margin: 0.5rem 0 1rem; }
 h2 { font-size: 1.15rem; margin: 0 0 0.5rem; }
 p { margin: 0 0 0.75rem; }
 
+/* The top bar (spec 11): one row, 57px with its border. It wraps only when enlarged text leaves no
+   room. Menu hangs from the bar's lower edge, so the bar is always positioned. */
 .topbar {
   position: sticky;
   top: 0;
@@ -152,17 +154,19 @@ p { margin: 0 0 0.75rem; }
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 1rem;
-  padding: calc(env(safe-area-inset-top) + 10px) var(--gutter) 10px;
+  gap: 6px 0.35rem;
+  padding: calc(env(safe-area-inset-top) + 6px) var(--gutter) 6px;
   background: var(--bg);
   border-bottom: 1px solid var(--hair);
 }
+/* While Menu is open, it covers the save-error banner too. */
+.topbar:has(.menu[open]) { z-index: 3; }
 
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  min-width: 44px;
   min-height: 44px;
   color: var(--text);
   font-weight: 700;
@@ -171,23 +175,106 @@ p { margin: 0 0 0.75rem; }
 
 .brand .logo { display: block; flex: none; width: 36px; height: 36px; }
 
-.nav { display: flex; align-items: center; gap: 0.25rem; }
+.nav { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: 0 0.1rem; }
 
-.nav a, .nav .link {
+.nav a, .nav .link, .nav .menu > summary {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   padding: 0 0.6rem;
   border-radius: var(--radius-input);
-  color: var(--muted);
   font: inherit;
   font-size: 0.95rem;
   text-decoration: none;
+  white-space: nowrap;
 }
+.nav a, .nav .link { color: var(--muted); }
 
 /* The page you are on is where you are, not a choice you made, so it takes the soft tint, never
    the selected fill. Tabs match. */
 .nav a[aria-current="page"] { color: var(--accent-soft-text); background: var(--accent-soft); font-weight: 600; }
+
+.signout { margin: 0; }
+.nav > .signout, .menu { margin-left: auto; }
+
+/* Its icon or its name says it opens, so it has no + or − marker. */
+.nav .menu > summary { gap: 0.4rem; margin: 0; font-weight: 600; }
+.nav .menu > summary::after { content: none; }
+.nav .menu > summary[aria-current], .nav .menu[open] > summary { color: var(--accent-soft-text); background: var(--accent-soft); }
+
+/* Two columns, or one where enlarged text needs it. The percentage is the bar's own height, so a
+   panel taller than the rest of the screen scrolls. */
+.menu-panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  max-height: calc(100vh - 100%);
+  max-height: calc(100dvh - 100% - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.5rem var(--gutter) 0.75rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 12px 24px rgb(0 0 0 / 0.14);
+}
+.menu-panel a, .menu-panel .signout { flex: 0 1 calc(50% - 0.25rem); }
+.menu-panel a, .menu-panel .link { min-height: 48px; font-size: 1rem; }
+.menu-panel a { color: var(--text); }
+.menu-panel .link { justify-content: flex-start; width: 100%; }
+.menu-end {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  margin-top: 0.25rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--hair);
+}
+.nav .menu-admin { gap: 0.4rem; color: var(--admin); font-weight: 600; }
+.menu-admin svg { flex: none; }
+
+/* On phones the logo stands for the name, which screen readers still hear. A signed-out page has
+   no links, so it has room for both. */
+@media (max-width: 35.99rem) {
+  .topbar:has(.nav) .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (min-width: 36rem) { .brand { margin-right: 0.5rem; } }
+/* A narrower phone gets smaller gaps, then smaller text, so the row still fits while the device
+   font stands in for Figtree. A guest's four links are the widest. */
+@media (max-width: 26rem) {
+  .nav:has(> .signout) { gap: 0; }
+  .nav:has(> .signout) > a, .nav > .signout .link { padding: 0 0.4rem; }
+}
+@media (max-width: 24.3rem) {
+  .menu > summary svg { display: none; }
+  .nav > a, .nav .menu > summary { padding: 0 0.5rem; }
+  .nav:has(> .signout) > a, .nav > .signout .link { padding: 0 0.3rem; font-size: 0.86rem; }
+}
+@media (max-width: 22rem) {
+  .topbar:has(.nav) { column-gap: 0; }
+  .nav > a, .nav .menu > summary { padding: 0 0.4rem; font-size: 0.88rem; }
+  .nav:has(> .signout) { justify-content: space-between; }
+  .nav:has(> .signout) > a, .nav > .signout .link { padding: 0 0.2rem; font-size: 0.8rem; }
+  .nav > .signout { margin-left: 0; }
+}
+/* Where an admin's eight links and Sign out fit beside the brand, the bar shows them all and no
+   Menu: the same links, laid out in the bar whether or not the <details> is open. They need 866px,
+   and up to 92px more between the safe areas of a phone held sideways. A browser without
+   ::details-content can't show a closed one's links, so it keeps Menu. */
+@media (min-width: 60rem) {
+  .nav { justify-content: flex-end; }
+  .nav > .signout { margin-left: 0; }
+  @supports selector(::details-content) {
+    .menu, .menu::details-content, .menu-panel, .menu-end { display: contents; content-visibility: visible; }
+    .nav .menu > summary { display: none; }
+    .menu-panel a, .menu-panel .signout { flex: none; }
+    .menu-panel a, .menu-panel .link { min-height: 44px; color: var(--muted); font-size: 0.95rem; }
+  }
+}
 
 .page {
   max-width: 40rem;
@@ -450,82 +537,19 @@ form.htmx-request .segment span { animation: pending-cursor 0s 150ms forwards; }
   white-space: nowrap;
 }
 
-/* Brand and sign-out share the first row on phones and tablets; the page links take a full-width
-   second row, and wrap rather than scroll. */
-.topbar .signout { margin-left: auto; }
-.signout .link { min-height: 44px; color: var(--muted); font-size: 0.95rem; }
-.topbar .nav {
-  order: 3;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 0.25rem;
-  min-width: 0;
-}
-.nav a { white-space: nowrap; }
-@media (max-width: 26rem) {
-  .topbar .nav a { padding: 0 0.3rem; font-size: 0.875rem; }
-}
-@media (max-width: 23rem) {
-  .topbar .nav { gap: 0; }
-  .topbar .nav a { padding: 0 0.22rem; font-size: 0.84rem; }
-}
-/* Six or seven links don't fit one phone row. Rather than a ragged second row with the last link
-   pushed to the far edge, they take two even rows in columns (#153): three and three for a member,
-   four and three for an admin. */
-@media (max-width: 35.99rem) {
-  .topbar .nav:has(> a:nth-child(6)) { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; }
-  .topbar .nav:has(> a:nth-child(7)) { grid-template-columns: repeat(4, auto); }
-  .topbar .nav:has(> a:nth-child(6)) a { justify-self: start; }
-}
-/* The Assistant link (ADR 0009) makes seven links for a member, which fit one row from about
-   36.5rem, and eight for an admin, which fit from 42rem. Until then they keep two even rows of
-   four, so the last link is never left alone on a row of its own. */
-@media (min-width: 36rem) and (max-width: 37.49rem) {
-  .topbar .nav:has(> a:nth-child(7)) { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; }
-  .topbar .nav:has(> a:nth-child(7)) a { justify-self: start; }
-}
-@media (min-width: 37.5rem) and (max-width: 41.99rem) {
-  .topbar .nav:has(> a:nth-child(8)) { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; }
-  .topbar .nav:has(> a:nth-child(8)) a { justify-self: start; }
-}
-/* Brand, links, and Sign out share one row only where all seven links fit beside the brand;
-   narrower, Sign out wrapped onto a row of its own (#153). */
-@media (min-width: 54rem) {
-  .topbar .nav { order: 1; flex: 0 1 auto; justify-content: flex-end; margin-left: auto; }
-  .topbar .signout { order: 2; margin-left: 0; }
-}
-/* An admin with the Assistant link (ADR 0009) has eight links, which fit beside the brand and Sign
-   out only from 60rem; until then the links keep their own row. */
-@media (min-width: 54rem) and (max-width: 59.99rem) {
-  .topbar:has(.nav > a:nth-child(8)) .nav { order: 3; flex: 1 0 100%; justify-content: space-between; margin-left: 0; }
-  .topbar:has(.nav > a:nth-child(8)) .signout { order: 0; margin-left: auto; }
-}
-/* A page that scrolls to an anchor, such as #meal-12 after a save, stops below the sticky top bar
-   (#153): its three rows on phones, two from 36rem, one from 54rem, plus the test instance's
-   banner. Seven links keep three rows until 37.5rem, eight until 42rem, and eight keep two until
-   60rem. */
-:root { --topbar-height: calc(env(safe-area-inset-top) + 11rem); }
-@media (min-width: 36rem) { :root { --topbar-height: calc(env(safe-area-inset-top) + 8rem); } }
-@media (min-width: 54rem) { :root { --topbar-height: calc(env(safe-area-inset-top) + 5rem); } }
-@media (min-width: 36rem) and (max-width: 37.49rem) {
-  :root:has(.topbar .nav > a:nth-child(7)) { --topbar-height: calc(env(safe-area-inset-top) + 11rem); }
-}
-@media (min-width: 37.5rem) and (max-width: 41.99rem) {
-  :root:has(.topbar .nav > a:nth-child(8)) { --topbar-height: calc(env(safe-area-inset-top) + 11rem); }
-}
-@media (min-width: 54rem) and (max-width: 59.99rem) {
-  :root:has(.topbar .nav > a:nth-child(8)) { --topbar-height: calc(env(safe-area-inset-top) + 8rem); }
-}
-:root:has(.instance-banner) { --banner-height: 1.75rem; }
-html { scroll-padding-top: calc(var(--topbar-height) + var(--banner-height, 0px)); }
-/* On a short screen, the top bar scrolls away with the page (#336): its three rows on a phone
-   would take more than half of a landscape screen. 30rem is 480px: shorter than any phone's
-   portrait screen, an iPhone SE's included, and taller than any phone's landscape one, up to
-   430px. An anchor then stops at the top of the screen, and the test instance's banner scrolls
-   away with the bar. */
+/* The top bar's height: 6px above and below a 44px row, and the border. The test instance's banner
+   adds its line. A page that scrolls to an anchor, such as #meal-12 after a save, stops just below
+   the bar (#153), and the save-error banner sticks to its lower edge. */
+:root { --topbar-height: calc(env(safe-area-inset-top) + 57px); }
+:root:has(.instance-banner) { --topbar-height: calc(env(safe-area-inset-top) + 57px + 1.875rem); }
+html { scroll-padding-top: calc(var(--topbar-height) + 0.75rem); }
+/* On a short screen, the top bar scrolls away with the page (#336), and so does its open menu, so
+   every item is in reach. 30rem is 480px: shorter than any phone's portrait screen, an iPhone SE's
+   included, and taller than any phone's landscape one, up to 430px. An anchor then stops at the top
+   of the screen, and the test instance's banner scrolls away with the bar. */
 @media (max-height: 30rem) {
-  .topbar { position: static; }
+  .topbar { position: relative; }
+  .menu-panel { max-height: none; }
   html { scroll-padding-top: 0; }
 }
 
@@ -725,8 +749,9 @@ ins { color: var(--ok); text-decoration: none; }
 
 /* Save failures */
 .save-error { color: var(--danger); margin: 0 0 0.35rem; }
-.save-banner { position: sticky; top: 0; z-index: 2; margin: 0; border-radius: 0; text-align: center; }
+.save-banner { position: sticky; top: var(--topbar-height); z-index: 2; margin: 0; border-radius: 0; text-align: center; }
 .save-banner[hidden] { display: none; }
+@media (max-height: 30rem) { .save-banner { top: 0; } }
 .chip.veto { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 .pref:target { background: var(--accent-soft); border-radius: var(--radius-input); }
 
@@ -867,7 +892,7 @@ fieldset.card > .button.block { margin-bottom: 0; }
 .instance-banner {
   flex: 1 0 100%;
   order: -1;
-  margin: calc(-10px - env(safe-area-inset-top)) calc(-1 * var(--gutter)) 0;
+  margin: calc(-6px - env(safe-area-inset-top)) calc(-1 * var(--gutter)) 0;
   padding: calc(env(safe-area-inset-top) + 0.3rem) var(--gutter) 0.3rem;
   background: var(--accent);
   color: var(--accent-text);
