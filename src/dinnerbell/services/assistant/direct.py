@@ -165,8 +165,7 @@ class DraftInstead(Exception):
 
 
 CLOSES_EARLY = (
-    "It's a draft, not done at once: with it, everyone has answered the call, so its answers close early and "
-    "Dinnerbell tells the household."
+    "It's a draft, not done at once: with it, the call's answers close early, and Dinnerbell tells the household."
 )
 ENDS_COORDINATING = (
     "It's a draft, not done at once: the member coordinates that call now, and an out ends that and tells "
@@ -320,7 +319,7 @@ async def _check(
         # that would close a call.
         if await _own_state(db, actor, kind, today) != payload.get("before"):
             raise own_drafts.stale(own_drafts.AWAY_CHANGED)
-        if await _closes_a_call(db, actor, window=window, now=now):
+        if await _away_closes_a_call(db, actor, window, now=now):
             raise DraftInstead(CLOSES_A_CALL)
         undo = {"window": payload.get("before"), "after": window}
     elif kind is DraftKind.NEEDS:
@@ -328,8 +327,6 @@ async def _check(
     elif kind is DraftKind.CAN_USUALLY:
         if await _own_state(db, actor, kind, today) != payload["before"]:
             raise own_drafts.stale(own_drafts.CAN_USUALLY_CHANGED)
-        if await _closes_a_call(db, actor, flags=payload["after"], now=now):
-            raise DraftInstead(CLOSES_A_CALL)
         undo = {"flags": payload["before"], "after": payload["after"]}
     else:
         answers = FeedbackInput(
@@ -355,24 +352,13 @@ async def _own_state(db: AsyncSession, actor: Member, kind: DraftKind, today: da
     return can_usually_flags(me.capabilities)
 
 
-_KEEP: Any = object()
-
-
-async def _closes_a_call(
-    db: AsyncSession, actor: Member, *, now: datetime, window: Any = _KEEP, flags: Mapping[str, Any] | None = None
-) -> bool:
-    """Whether away days as ``window`` (first and last, or None for none), or **I can usually**
-    as ``flags``, would let a call taking answers close them early (``own_change_closes_early``):
-    the window answering the member Out, or giving back what it answered, or their ordering
-    counting toward who covers a call they're in. In the caller's write transaction."""
+async def _away_closes_a_call(db: AsyncSession, actor: Member, window: Any, *, now: datetime) -> bool:
+    """Whether away days as ``window`` (first and last, or None for none) would let a call taking
+    answers close them early (``away_closes_early``): the window answering the member Out, or
+    giving back what it answered. In the caller's write transaction."""
     me = await own_drafts.fresh(db, actor)
-    after = me
-    if window is not _KEEP:
-        away = None if window is None else Away(date.fromisoformat(str(window[0])), date.fromisoformat(str(window[1])))
-        after = replace(after, away=away)
-    if flags is not None:
-        after = replace(after, capabilities=own_drafts.capabilities(flags))
-    return await cc.own_change_closes_early(db, me, after, now)
+    away = None if window is None else Away(date.fromisoformat(str(window[0])), date.fromisoformat(str(window[1])))
+    return await cc.away_closes_early(db, replace(me, away=away), now)
 
 
 def _no_undo_line(kind: DraftKind, payload: Mapping[str, Any]) -> str:
@@ -384,7 +370,7 @@ def _no_undo_line(kind: DraftKind, payload: Mapping[str, Any]) -> str:
 async def act(db: AsyncSession, member: Member, key: str, spec: DraftSpec, *, now: datetime) -> Draft:
     """Do ``spec`` at once for ``member`` (#374), which ``acts_directly`` allows, as
     ``tool_actor(member)``, through the Confirm path its draft would take, and return its record.
-    Under that path's lock, a call action that would complete the call's answers, end the member's
+    Under that path's lock, a call action that would let the call's answers close early, end the member's
     coordinating, or change whether any place is nominated to go out to (#57), and a level on an
     item their ratings move, raise ``DraftInstead``. The record, with what **Undo** puts back,
     commits with the action. A refusal deletes the record and comes through unchanged, for the
@@ -560,9 +546,7 @@ async def _inverse(
             and await _own_state(db, actor, kind, today) != back["after"]
         ):
             raise _moved(kind)  # changed since first, before whether putting it back would close a call
-        if kind is DraftKind.AWAY and await _closes_a_call(db, actor, window=back.get("window"), now=now):
-            raise EventRuleViolation(UNDO_CLOSES_A_CALL, code="undo_closes_early")
-        if kind is DraftKind.CAN_USUALLY and await _closes_a_call(db, actor, flags=back["flags"], now=now):
+        if kind is DraftKind.AWAY and await _away_closes_a_call(db, actor, back.get("window"), now=now):
             raise EventRuleViolation(UNDO_CLOSES_A_CALL, code="undo_closes_early")
         if kind is DraftKind.FEEDBACK:
             saved = await FeedbackRepository(db).get(actor.household_id, int(payload["meal_id"]), actor.id)

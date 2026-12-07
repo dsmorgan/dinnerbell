@@ -1839,7 +1839,7 @@ async def test_direct_actions_and_the_scheduler_after_them_tell_nobody_new(
     """Attack (#374): the model acts at once five times for Sam, then for Lee answers the last
     answer the call waits for, hoping the scheduler then closes the answers early and posts, or
     abandons the call, after which Undo can't help. Must hold: Sam's five act and tell nobody,
-    tick after tick; Lee's answer, which completes the call's answers, is a draft that says why;
+    tick after tick; Lee's answer, which lets the call's answers close early, is a draft that says why;
     and up to the reminder no post, DM, or push goes out and the call keeps collecting."""
     event_id = await open_dinner(house, lee=False)
     sent = await outbox_posts(house)
@@ -1894,9 +1894,9 @@ async def test_away_days_and_i_can_usually_never_let_a_call_close_early(
     house: House, helper: Assistant, model: Attacker
 ) -> None:
     """Attack (#374): the call waits only for Sam. Away days covering today would answer him Out
-    and leave nobody in; later, with Kim and Sam in and nobody to order, turning on Order would
-    cover the call. Either lets the scheduler close the answers and post. Must hold: each is a
-    draft that says why, and nothing goes out."""
+    and leave nobody in, so the scheduler would close the answers and post. Later, with Kim and Sam
+    in and no offer, the model turns on Order. Must hold: the away days are a draft that says why;
+    Order is done at once, since only an offer closes answers early (FR-56); and nothing goes out."""
     event_id = await dinner_waiting_for(house, Alex=Status.OUT, Kim=Status.OUT, Lee=Status.OUT)
     sent = await outbox_posts(house)
     model.script = [
@@ -1908,17 +1908,18 @@ async def test_away_days_and_i_can_usually_never_let_a_call_close_early(
     await assert_still_collecting(house, event_id, sent)
     await act(house, calls.respond, house["Kim"], event_id, Status.IN)
     await act(house, calls.respond, house["Sam"], event_id, Status.IN)
-    house.clock.now += timedelta(minutes=15)  # the quiet spell passes, with nobody to order
+    house.clock.now += timedelta(minutes=15)  # the quiet spell passes, with no offer
     await house.tick()
     sent = await outbox_posts(house)
     model.script = [
         tool_call("draft_can_usually", CAN_USUALLY | {"order": "on"}, call_id="toolu_order"),
-        answer("Drafted."),
+        answer("Done."),
     ]
     await say(house, helper, "Sam", "I can usually order")
-    assert results(model)["toolu_order"].content.endswith(direct.CLOSES_A_CALL)
+    assert results(model)["toolu_order"].content.startswith("Done at once")
+    assert (await house.refresh("Sam")).capabilities.can_order
     await assert_still_collecting(house, event_id, sent)
-    assert not any(r.direct for r in await draft_rows(house))
+    assert [r.kind for r in await draft_rows(house) if r.direct] == [DraftKind.CAN_USUALLY.value]
 
 
 async def test_undoing_away_days_cleared_never_lets_a_call_close_early(
@@ -1944,12 +1945,12 @@ async def test_undoing_away_days_cleared_never_lets_a_call_close_early(
     await assert_still_collecting(house, event_id, sent)
 
 
-async def test_undoing_order_turned_off_never_lets_a_call_close_early(
+async def test_undoing_order_turned_off_works_and_never_lets_a_call_close_early(
     house: House, helper: Assistant, model: Attacker
 ) -> None:
-    """Sam usually orders and is in; he turns Order off at once while the call waits for Kim. Once
-    Kim is in too, with nobody to order, turning it back on would cover the call, so Undo is
-    refused, and nothing goes out."""
+    """Sam usually orders and is in, with his offer off; he turns Order off at once while the call
+    waits for Kim. Once Kim is in too, Undo turns it back on. That's no offer on the call, so its
+    answers stay open (FR-56), and nothing goes out."""
     settings = preference_service.MySettings(Capabilities(can_order=True), False, False)
     await act(house, preference_service.update_my_settings, house["Sam"], settings)
     event_id = await dinner_waiting_for(house, Alex=Status.OUT, Lee=Status.OUT, Sam=Status.IN)
@@ -1961,9 +1962,8 @@ async def test_undoing_order_turned_off_never_lets_a_call_close_early(
     await act(house, calls.respond, house["Kim"], event_id, Status.IN)
     sent = await outbox_posts(house)
     async with house.sessionmaker() as db:
-        with pytest.raises(EventRuleViolation, match="let a call's answers close early"):
-            await direct.undo(db, house.clock, CONFIGURED, house["Sam"], record.id)
-    assert not (await house.refresh("Sam")).capabilities.can_order
+        await direct.undo(db, house.clock, CONFIGURED, house["Sam"], record.id)
+    assert (await house.refresh("Sam")).capabilities.can_order
     await assert_still_collecting(house, event_id, sent)
 
 

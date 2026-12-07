@@ -174,6 +174,40 @@ async def test_everyone_answering_in_out_or_maybe_votes_until_the_decision_time(
 
 
 @EARLY_OR_NOT
+async def test_a_usual_orderer_closes_answers_only_with_their_offer_on(house: House, early: bool) -> None:
+    """Lee usually orders, so answering In turns on his offer (FR-8), and he turns it off. Usually
+    ordering still covers a delivery (FR-17), but only an offer closes answers early (FR-56): they
+    stay open until he turns it on again and 10 minutes pass."""
+    event_id = await open_lunch(house, early=early)
+    await answer(house, event_id, ("Alex", Status.OUT), ("Sam", Status.OUT), ("Kim", Status.IN), ("Lee", Status.IN))
+    await act(house, calls.offer_role, house["Lee"], event_id, RoleOffer.ORDER, False)
+    for _ in range(2):
+        house.clock.now += EARLY_CLOSE_QUIET
+        assert Step.CLOSE_RESPONSES not in await house.tick()
+    covered = (await house.context(event_id)).coverage
+    assert (covered.orderers, covered.order_offers) == ((house["Lee"].id,), ())
+    await act(house, calls.offer_role, house["Lee"], event_id, RoleOffer.ORDER, True)
+    house.clock.now += EARLY_CLOSE_QUIET - timedelta(seconds=1)
+    assert Step.CLOSE_RESPONSES not in await house.tick()
+    house.clock.now += timedelta(seconds=1)
+    assert await house.tick() == [Step.CLOSE_RESPONSES]
+    assert (await house.event(event_id)).state is EventState.VOTING
+
+
+async def test_with_no_offer_answers_wait_for_the_deadline(house: House) -> None:
+    """Everyone has answered and only Lee's usual Order could get the food, so the call waits for
+    its deadline (FR-56). Delivery is covered then, as before, so the vote opens."""
+    event_id = await open_lunch(house, early=False)
+    await answer(house, event_id, ("Alex", Status.OUT), ("Sam", Status.OUT), ("Kim", Status.IN), ("Lee", Status.IN))
+    await act(house, calls.offer_role, house["Lee"], event_id, RoleOffer.ORDER, False)
+    house.clock.now = LUNCH_BY - timedelta(seconds=1)
+    assert Step.CLOSE_RESPONSES not in await house.tick()
+    house.clock.now = LUNCH_BY
+    assert await house.tick() == [Step.CLOSE_RESPONSES]
+    assert (await house.event(event_id)).state is EventState.VOTING
+
+
+@EARLY_OR_NOT
 async def test_everyone_out_ends_the_call_at_once(house: House, early: bool) -> None:
     """Too few to eat together has no timing to keep, so the call ends on-your-own without a vote
     at once, even the day before (FR-56)."""

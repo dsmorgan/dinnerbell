@@ -882,25 +882,20 @@ def due(
     return ev.due_step(event(), at, stale_after=FAR, responses=responses, active_member_ids=active, coverage=coverage)
 
 
-def test_a_usual_orderers_change_restarts_the_quiet_spell() -> None:
-    """Preferences saves each tap, so when only I can usually > Order covers the call, a change to
-    that member's settings counts as a change to the call. An offer, or someone who could order
-    all along, leaves the quiet spell as it was."""
+def test_only_an_offer_to_order_closes_early_not_usually_ordering() -> None:
+    """FR-56: someone in who usually orders, with their offer off, doesn't close answers early,
+    though they still cover a delivery (FR-17). Their offer does, from the last change."""
     both_in = answered((1, Status.IN), (2, Status.IN))
-    changed = QUIET + timedelta(minutes=5)
+    people = {1: member(1, can_order=True), 2: member(2)}
 
-    def people(*updated: datetime | None) -> dict[int, Member]:
-        can = Capabilities(can_order=True)
-        return {i: replace(member(i), capabilities=can, updated_at=at) for i, at in enumerate(updated, start=1)}
+    def closes(responses: list[Response]) -> datetime | None:
+        return ev.early_close_at(event(), responses, [1, 2], ev.coverage(responses, people))
 
-    def closes(covered: Coverage) -> datetime | None:
-        return ev.early_close_at(event(), both_in, [1, 2], covered)
-
-    assert closes(ev.coverage(both_in, people(changed))) == changed + ev.EARLY_CLOSE_QUIET
-    assert closes(ev.coverage(both_in, people(changed, NOW))) == QUIET
-    assert closes(ev.coverage(both_in, people(changed, None))) == QUIET
-    offered = [replace(both_in[0], offers=frozenset({RoleOffer.PICKUP})), both_in[1]]
-    assert closes(ev.coverage(offered, people(changed))) == QUIET
+    assert ev.coverage(both_in, people).covers(Mode.DELIVERY, frozenset())
+    assert closes(both_in) is None
+    later = NOW + timedelta(minutes=30)
+    offered = [replace(both_in[0], offers=frozenset({RoleOffer.ORDER}), updated_at=later), both_in[1]]
+    assert closes(offered) == later + ev.EARLY_CLOSE_QUIET
 
 
 def test_everyone_out_closes_as_soon_as_everyone_answered() -> None:
@@ -936,7 +931,7 @@ def test_a_lone_in_gets_the_quiet_spell_to_add_a_guest() -> None:
     assert due(lone, NOW + timedelta(minutes=2)) is None
     assert due(lone, QUIET, Coverage()) is Step.CLOSE_RESPONSES  # too few either way: no coverage needed
     with_a_guest = [replace(lone[0], guests=1), *lone[1:]]
-    assert due(with_a_guest, QUIET, Coverage()) is None  # two eating: needs someone to cook, fetch, or order
+    assert due(with_a_guest, QUIET, Coverage()) is None  # two eating: needs an offer
     assert due(with_a_guest, QUIET) is Step.CLOSE_RESPONSES
 
 
@@ -945,8 +940,9 @@ def test_two_or_more_eating_close_early_only_after_a_quiet_spell_with_coverage()
     two_in = answered((1, Status.IN), (2, Status.IN), (3, Status.OUT))
     assert due(two_in, QUIET - timedelta(seconds=1)) is None
     assert due(two_in, QUIET) is Step.CLOSE_RESPONSES
-    assert due(two_in, QUIET, Coverage()) is None  # nobody can cook, pick up, or order yet
-    for coverage in (Coverage(cooks=(2,)), Coverage(orderers=(1,))):
+    for nobody_offered in (Coverage(), Coverage(orderers=(1,))):  # usually ordering isn't an offer
+        assert due(two_in, QUIET, nobody_offered) is None
+    for coverage in (Coverage(cooks=(2,)), Coverage(orderers=(1,), order_offers=(1,))):
         assert due(two_in, QUIET, coverage) is Step.CLOSE_RESPONSES
     # The latest change counts: one late edit restarts the quiet spell.
     edited = [*two_in[:2], replace(two_in[2], updated_at=QUIET - timedelta(minutes=1))]

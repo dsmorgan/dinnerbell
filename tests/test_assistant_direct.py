@@ -791,28 +791,28 @@ async def test_away_days_that_would_close_a_call_draft(house: House) -> None:
     assert (await tool(house, "draft_away", later | {"clear": False})).content.startswith("Done at once")
 
 
-async def test_ordering_that_would_cover_a_call_drafts(house: House) -> None:
-    """Sam and Kim are in with nobody to order, and the quiet spell has passed: turning on Order
-    would cover the call, so voting would open and be posted. Cooking counts nowhere, so it acts."""
+async def test_order_under_i_can_usually_acts_and_an_offer_to_order_that_closes_a_call_drafts(house: House) -> None:
+    """Sam and Kim are in, nobody has offered, and the quiet spell has passed. Only an offer closes
+    answers early (FR-56), so turning on Order acts at once and the call goes on collecting. An
+    offer to order on the call would let voting open and be posted, so it's a draft."""
     event_id = await collecting(house, "Sam", "Kim")
     for name in ("Alex", "Lee"):
         await act(house, calls.respond, house[name], event_id, Status.OUT)
     house.clock.advance(timedelta(minutes=15))
     await house.tick()
     kinds = await house.kinds()
-    result = await tool(house, "draft_can_usually", {"cook": "", "pick_up": "", "order": "on"})
-    assert result.content.startswith("Draft ") and result.content.endswith(direct.CLOSES_A_CALL)
+    usually = await tool(house, "draft_can_usually", {"cook": "", "pick_up": "", "order": "on"})
+    assert usually.content.startswith("Done at once"), usually.content
+    house.clock.advance(timedelta(minutes=15))
     await house.tick()
     assert (await house.event(event_id)).state is EventState.COLLECTING and await house.kinds() == kinds
-    assert (await tool(house, "draft_can_usually", {"cook": "on", "pick_up": "", "order": ""})).content.startswith(
-        "Done at once"
-    )
+    offer = await tool(house, "draft_role", DINNER | {"role": "order", "offer": True})
+    assert offer.content.startswith("Draft ") and offer.content.endswith(direct.CLOSES_EARLY)
 
 
-async def test_i_can_usually_acts_when_it_changes_no_calls_close(house: House) -> None:
+async def test_i_can_usually_acts_while_a_call_is_about_to_close(house: House) -> None:
     """Kim and Lee are in, Kim to pick up, and Alex and Sam out: the call closes after its quiet
-    spell whatever Sam usually does, and Cook counts only as an offer, so Cook on acts at once;
-    so does Order on, which counts only on calls Sam is in."""
+    spell whatever Sam usually does, so Cook on and Order on act at once."""
     event_id = await collecting(house, "Kim", "Lee")
     await act(house, calls.offer_role, house["Kim"], event_id, RoleOffer.PICKUP, True)
     for name in ("Alex", "Sam"):
