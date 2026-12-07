@@ -882,6 +882,27 @@ def due(
     return ev.due_step(event(), at, stale_after=FAR, responses=responses, active_member_ids=active, coverage=coverage)
 
 
+def test_a_usual_orderers_change_restarts_the_quiet_spell() -> None:
+    """Preferences saves each tap, so when only I can usually > Order covers the call, a change to
+    that member's settings counts as a change to the call. An offer, or someone who could order
+    all along, leaves the quiet spell as it was."""
+    both_in = answered((1, Status.IN), (2, Status.IN))
+    changed = QUIET + timedelta(minutes=5)
+
+    def people(*updated: datetime | None) -> dict[int, Member]:
+        can = Capabilities(can_order=True)
+        return {i: replace(member(i), capabilities=can, updated_at=at) for i, at in enumerate(updated, start=1)}
+
+    def closes(covered: Coverage) -> datetime | None:
+        return ev.early_close_at(event(), both_in, [1, 2], covered)
+
+    assert closes(ev.coverage(both_in, people(changed))) == changed + ev.EARLY_CLOSE_QUIET
+    assert closes(ev.coverage(both_in, people(changed, NOW))) == QUIET
+    assert closes(ev.coverage(both_in, people(changed, None))) == QUIET
+    offered = [replace(both_in[0], offers=frozenset({RoleOffer.PICKUP})), both_in[1]]
+    assert closes(ev.coverage(offered, people(changed))) == QUIET
+
+
 def test_everyone_out_closes_as_soon_as_everyone_answered() -> None:
     """Nothing can come of waiting, and the call ends on-your-own."""
     soon = NOW + timedelta(minutes=2)

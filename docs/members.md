@@ -65,7 +65,8 @@ A link you set or clear by hand stays as you left it. To hand a member back to a
 
 An admin can see and change any member's preferences. On **Admin** > **Members**, select **Preferences** on the member's row. You get the member's own **Preferences** page, with a banner that says whose it is, and every control on it.
 
-- Each change is saved as the member's, as if they had made it. The member isn't messaged, and their sign-in, sessions, and Slack link don't change.
+- Each change saves as you make it, as on your own page. Only away days have a button.
+- A change is saved as the member's, as if they had made it. The member isn't messaged, and their sign-in, sessions, and Slack link don't change.
 - Each change writes an audit row with you as the actor. A member's own changes aren't audited, except dietary needs and away days.
 - Setting away days answers the member Out on calls still taking answers on those days, unless they answered already.
 - Dietary needs can't change while a call the member is in is voting. Change them once it's decided.

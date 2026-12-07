@@ -380,6 +380,39 @@ async def set_member_needs(
     return await _set_needs(db, actor, member, needs, "member.needs_updated", now=now)
 
 
+async def change_my_need(db: AsyncSession, actor: Member, tag_id: int, on: bool, *, now: datetime) -> Member:
+    """Add one dietary need to the actor's own, or take it off, as a tap on Preferences or a
+    guest's page does. Their other needs stay as they're stored, whatever the page they tapped on
+    showed. Checked and audited as ``set_my_needs`` is, but a need that's already so writes nothing."""
+    async with write_transaction(db):
+        me = await MemberRepository(db).get(actor.household_id, actor.id)
+        if me is None or not me.active:
+            raise Forbidden("Sign in again.")
+        return await _change_need(db, actor, me, tag_id, on, "guest.needs_updated", now=now)
+
+
+async def change_member_need(
+    db: AsyncSession, actor: Member, member_id: int, tag_id: int, on: bool, *, now: datetime
+) -> Member:
+    """``change_my_need`` of another member, for an admin (#181), audited as ``set_member_needs`` is."""
+    async with write_transaction(db):
+        member = await member_for_admin(db, actor, member_id)
+        return await _change_need(db, actor, member, tag_id, on, "member.needs_updated", now=now)
+
+
+async def _change_need(
+    db: AsyncSession, actor: Member, member: Member, tag_id: int, on: bool, action: str, *, now: datetime
+) -> Member:
+    """In the caller's write transaction, with ``member`` read inside it. A stored ID that's no
+    longer a dietary tag shows nowhere and would fail the check, so a change drops it, as saving
+    the whole form does."""
+    live = member.dietary_needs & frozenset(await _dietary_tag_ids(db, member.household_id))
+    needs = live | {tag_id} if on else live - {tag_id}
+    if needs == live:
+        return member
+    return await _set_needs(db, actor, member, needs, action, now=now)
+
+
 async def set_invited_guest_needs(
     db: AsyncSession,
     actor: Member,

@@ -8,7 +8,7 @@
   <h2 id="notify-via-heading">Notifications</h2>
   {% if notify_saved %}<p class="alert ok" role="status">Saved.</p>{% endif %}
   {% if notify_choices|length > 1 %}
-  <form method="post" action="{{ notify_action }}" class="stack">
+  <form method="post" action="{{ notify_action }}" class="stack" data-autosave autocomplete="off">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <fieldset class="field compact" aria-describedby="notify-via-about">
       <legend>Reach me in</legend>
@@ -18,8 +18,9 @@
         <label class="segment"><input type="radio" name="via" value="{{ value }}"{% if notify_now == value %} checked{% endif %}><span>{{ label }}</span></label>
         {% endfor %}
       </div>
+      <p class="save-note" data-save-note></p>
     </fieldset>
-    {{ save_button("Save", admin=editing) }}
+    <noscript>{{ save_button("Save", admin=editing) }}</noscript>
   </form>
   {% else %}
   <p class="small">Web app. Without a linked Slack account, Dinnerbell can reach {{ "them" if editing else "you" }} only in the web app.</p>

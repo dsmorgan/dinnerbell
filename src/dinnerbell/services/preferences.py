@@ -26,17 +26,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from enum import StrEnum
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dinnerbell.db.catalog import CatalogRepository
+from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.feedback import FeedbackRepository
 from dinnerbell.db.meals import household_settings
 from dinnerbell.db.preferences import PreferenceRepository
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.catalog import CatalogItem, Tag
-from dinnerbell.domain.members import Capabilities, Member
+from dinnerbell.domain.members import Capabilities, Member, MemberRuleViolation
 from dinnerbell.domain.preferences import NEUTRAL, Stance, TargetType
 from dinnerbell.domain.ranking import GroupPreferences
 from dinnerbell.domain.ratings import Opinion, adjustment, combined_scores, effective, has_ratings, ratings_note
@@ -45,6 +47,7 @@ from dinnerbell.services.common import audit, is_unique_violation, require_admin
 from dinnerbell.services.errors import NotFound
 
 EDIT_OTHERS = "Only admins can change another member's preferences."
+HOW_WAS_IT_NEEDS_REMINDERS = 'Turn on "Send me reminders" first.'
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +75,27 @@ class MySettings:
     capabilities: Capabilities
     mute_dm_reminders: bool
     feedback_reminder: bool
+
+
+class Setting(StrEnum):
+    """One checkbox of Preferences' **You** card, by its name in the form."""
+
+    COOK = "can_cook"
+    PICK_UP = "can_pickup"
+    ORDER = "can_order"
+    SEND_REMINDERS = "send_reminders"
+    """Stored the other way round, as ``mute_dm_reminders`` (#322)."""
+    HOW_WAS_IT = "feedback_reminder"
+
+    def stored(self, on: bool) -> tuple[str, bool]:
+        """The member's field this is, and its value when the box is ``on``."""
+        return ("mute_dm_reminders", not on) if self is Setting.SEND_REMINDERS else (self.value, on)
+
+
+def settings_on(member: Member) -> tuple[Setting, ...]:
+    """The settings whose box is checked for ``member``."""
+    now = _describe_settings(member)
+    return tuple(s for s in Setting if now[s.stored(True)[0]] is s.stored(True)[1])
 
 
 async def member_for_admin(db: AsyncSession, actor: Member, member_id: int) -> Member:
@@ -299,6 +323,44 @@ async def update_member_settings(
     changes = {key: value for key, value in _describe_settings(updated).items() if before[key] != value}
     if changes:
         await audit(db, actor.household_id, actor, "member.settings_updated", f"member:{member.id}", changes, now)
+    await db.commit()
+    return updated
+
+
+async def change_my_setting(db: AsyncSession, actor: Member, setting: Setting, on: bool, *, now: datetime) -> Member:
+    """Turn one of the actor's settings on or off, as a tap on Preferences does, and leave the
+    others as they're stored, whatever the page they tapped on showed."""
+    async with write_transaction(db):
+        me = await MemberRepository(db).get(actor.household_id, actor.id)
+        if me is None:
+            raise NotFound("No such member.")
+        require_member(me)
+        return await _change_setting(db, actor, me, setting, on, now=now)
+
+
+async def change_member_setting(
+    db: AsyncSession, actor: Member, member_id: int, setting: Setting, on: bool, *, now: datetime
+) -> Member:
+    """``change_my_setting`` of another member, for an admin (#181). Audited as
+    ``member.settings_updated``, as ``update_member_settings`` is, unless it was that already."""
+    async with write_transaction(db):
+        member = await member_for_admin(db, actor, member_id)
+        return await _change_setting(db, actor, member, setting, on, now=now)
+
+
+async def _change_setting(
+    db: AsyncSession, actor: Member, member: Member, setting: Setting, on: bool, *, now: datetime
+) -> Member:
+    """In the caller's write transaction, with ``member`` read inside it."""
+    if (setting in settings_on(member)) == on:
+        return member
+    if setting is Setting.HOW_WAS_IT and member.mute_dm_reminders:
+        raise MemberRuleViolation(HOW_WAS_IT_NEEDS_REMINDERS)  # it keeps its value meanwhile (#322)
+    column, value = setting.stored(on)
+    updated = await MemberRepository(db).update(member.household_id, member.id, now, **{column: value})
+    if actor.id != member.id:
+        target = f"member:{member.id}"
+        await audit(db, actor.household_id, actor, "member.settings_updated", target, {column: value}, now)
     await db.commit()
     return updated
 

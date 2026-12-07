@@ -259,6 +259,12 @@
     if (!(form instanceof HTMLFormElement)) {
       return;
     }
+    if (form.matches(AUTOSAVE)) {
+      // Enter on a box would post the whole form, with every setting as this page shows it. Each
+      // change already saved by itself.
+      event.preventDefault();
+      return;
+    }
     var inputs = form.querySelectorAll("input[type=file][data-max-bytes]");
     for (var i = 0; i < inputs.length; i += 1) {
       if (!fileFits(inputs[i])) {
@@ -995,6 +1001,261 @@
 
   pollStarted = Date.now();
   nextRound();
+
+  // Settings that save as you change them: the boxes and radios of a form marked data-autosave, on
+  // Preferences and a guest's page. Each change posts by itself, never the whole form, so it can't
+  // save back an old value of another setting. `changed` names it in a form with several: a box's
+  // data-changed, or its name. The server answers with everything in the form that's on as stored
+  // (web/autosave.py), and the page shows that. Nothing is swapped, so focus and scroll stay put.
+  //
+  // A form's changes go one at a time, in order, so the last one tapped is the one stored. A second
+  // tap on a control whose first is still waiting replaces it. A control with a change on its way
+  // keeps what was tapped until that change is answered. One whose change fails goes back to what
+  // was last stored, with "Not saved." beside it and the banner, which stays until it saves.
+  var AUTOSAVE = "form[data-autosave]";
+  var AUTOSAVE_MS = 15000; // as HTMX's timeout in base.html
+  var BAR_COLORS = { light: "#faf6f0", dark: "#1c1714" }; // as base.html's theme-color
+  var savers = new WeakMap();
+
+  function choices(form) {
+    return Array.prototype.slice.call(form.querySelectorAll("input[type=checkbox], input[type=radio]"));
+  }
+
+  function valueOf(input) {
+    return input.name + "=" + input.value;
+  }
+
+  // A box is a control of its own; radios with one name are one control.
+  function controlOf(input) {
+    return input.type === "radio" ? input.name : valueOf(input);
+  }
+
+  function saverOf(form) {
+    var saver = savers.get(form);
+    if (!saver) {
+      var stored = choices(form).filter(function (input) {
+        return input.defaultChecked; // as the server drew it
+      });
+      saver = { stored: stored.map(valueOf), sending: [], waiting: [] };
+      savers.set(form, saver);
+    }
+    return saver;
+  }
+
+  function isPending(saver, control) {
+    return saver.sending.concat(saver.waiting).some(function (change) {
+      return change.control === control;
+    });
+  }
+
+  // Light or dark, on the page it's chosen on: what base.html draws for the choice.
+  function showMode(form) {
+    var chosen = form.hasAttribute("data-page-mode") && form.querySelector("input[name=mode]:checked");
+    if (!chosen) {
+      return;
+    }
+    var auto = chosen.value === "auto";
+    if (auto) {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", chosen.value);
+    }
+    document.querySelector("meta[name=color-scheme]").content = auto ? "light dark" : chosen.value;
+    document.querySelectorAll("meta[name=theme-color]").forEach(function (meta) {
+      meta.remove();
+    });
+    (auto ? ["light", "dark"] : [chosen.value]).forEach(function (mode) {
+      var meta = document.createElement("meta");
+      meta.name = "theme-color";
+      meta.content = BAR_COLORS[mode];
+      if (auto) {
+        meta.media = "(prefers-color-scheme: " + mode + ")";
+      }
+      document.head.appendChild(meta);
+    });
+  }
+
+  function showStored(form) {
+    var saver = saverOf(form);
+    choices(form).forEach(function (input) {
+      if (!isPending(saver, controlOf(input))) {
+        input.checked = saver.stored.indexOf(valueOf(input)) >= 0;
+      }
+    });
+    showMode(form);
+    // This device says why it gets nothing while Reach me in is Slack (_push_controls.html).
+    var slackOnly = document.getElementById("push-slack");
+    if (slackOnly && form.querySelector("input[name=via]")) {
+      slackOnly.hidden = saver.stored.indexOf("via=slack") < 0;
+    }
+  }
+
+  // The line beside a setting. "Saved" fades, as a rating's does; anything longer stays until the
+  // next change there.
+  function sayBeside(input, text, kind) {
+    var line = (input.closest("fieldset") || input.form).querySelector("[data-save-note]");
+    line.textContent = "";
+    if (!text) {
+      return line;
+    }
+    var words = document.createElement("span");
+    words.textContent = text;
+    words.className = kind || (text === "Saved" ? "saved" : "saved-stays");
+    line.appendChild(words);
+    return line;
+  }
+
+  function offerUndo(change, line) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "link";
+    button.textContent = "Undo";
+    button.addEventListener("click", function () {
+      change.input.checked = !change.on;
+      change.input.focus({ preventScroll: true }); // the button goes
+      autosave(change.input, true);
+    });
+    line.appendChild(button);
+  }
+
+  function saveAnswered(change, status, answer) {
+    var saver = saverOf(change.form);
+    saver.stored = answer.checked;
+    showStored(change.form);
+    delete unsaved[change.id];
+    if (Object.keys(unsaved).length === 0) {
+      setBanner("");
+    }
+    if (isPending(saver, change.control)) {
+      return; // a newer tap on it will say how it went
+    }
+    if (status === 409) {
+      sayBeside(change.input, answer.text, "save-error").firstChild.setAttribute("role", "alert");
+      return;
+    }
+    var text = change.undo ? "Undone." : answer.text;
+    var line = sayBeside(change.input, text);
+    if (answer.undo && !change.undo) {
+      offerUndo(change, line);
+    }
+    announce(text);
+  }
+
+  function notSaved(change, text) {
+    showStored(change.form);
+    if (isPending(saverOf(change.form), change.control)) {
+      return;
+    }
+    unsaved[change.id] = true;
+    sayBeside(change.input, text === SLOW ? "This might not have saved." : "Not saved.", "save-error");
+    setBanner(text);
+  }
+
+  function sendChange(change) {
+    var saver = saverOf(change.form);
+    var controller = new AbortController();
+    var timedOut = false;
+    var timer = window.setTimeout(function () {
+      timedOut = true;
+      controller.abort();
+    }, AUTOSAVE_MS);
+    saver.sending.push(change);
+    change.form.classList.add("saving");
+
+    function end() {
+      window.clearTimeout(timer);
+      saver.sending.splice(saver.sending.indexOf(change), 1);
+      if (!saver.sending.length) {
+        change.form.classList.remove("saving");
+      }
+    }
+
+    window
+      .fetch(change.form.action, {
+        method: "POST",
+        body: change.body,
+        headers: { Accept: "application/json", "HX-Request": "true" },
+        credentials: "same-origin",
+        redirect: "manual",
+        keepalive: true, // a tap just before leaving the page still saves
+        signal: controller.signal,
+      })
+      .then(function (response) {
+        var json = (response.headers.get("Content-Type") || "").indexOf("application/json") === 0;
+        if (!json || (!response.ok && response.status !== 409)) {
+          return { status: response.status };
+        }
+        return response.json().then(function (answer) {
+          return { status: response.status, answer: answer };
+        });
+      })
+      .catch(function () {
+        return { status: 0 };
+      })
+      .then(function (result) {
+        end();
+        if (result.answer) {
+          saveAnswered(change, result.status, result.answer);
+        } else if (!result.status) {
+          notSaved(change, timedOut ? SLOW : OFFLINE);
+        } else {
+          notSaved(change, result.status >= 500 ? SERVER : RELOAD);
+        }
+        if (result.status === 401) {
+          window.location.assign("/"); // signed out: sign in again, as HTMX's HX-Redirect does
+          return;
+        }
+        sendNext(change.form);
+      });
+  }
+
+  function sendNext(form) {
+    var saver = saverOf(form);
+    if (!saver.sending.length && saver.waiting.length) {
+      sendChange(saver.waiting.shift());
+    }
+  }
+
+  function autosave(input, undo) {
+    var form = input.form;
+    var saver = saverOf(form);
+    var control = controlOf(input);
+    var body = new URLSearchParams();
+    body.set("csrf_token", form.elements.namedItem("csrf_token").value);
+    body.set("changed", input.getAttribute("data-changed") || input.name);
+    if (input.checked) {
+      body.set(input.name, input.value);
+    }
+    saver.waiting = saver.waiting.filter(function (change) {
+      return change.control !== control;
+    });
+    saver.waiting.push({
+      form: form,
+      input: input,
+      control: control,
+      id: form.action + " " + control,
+      on: input.checked,
+      undo: Boolean(undo),
+      body: body,
+    });
+    sayBeside(input, "");
+    showMode(form);
+    sendNext(form);
+  }
+
+  document.addEventListener("change", function (event) {
+    var input = event.target;
+    if (input instanceof HTMLInputElement && input.form && input.form.matches(AUTOSAVE)) {
+      autosave(input);
+    }
+  });
+
+  // Leaving the page: send what's still waiting now.
+  window.addEventListener("pagehide", function () {
+    document.querySelectorAll(AUTOSAVE).forEach(function (form) {
+      saverOf(form).waiting.splice(0).forEach(sendChange);
+    });
+  });
 
   // Copy (a new sign-in code, spec 6.15): a button with data-copy="id" puts that element's text
   // on the clipboard. It stays hidden where the clipboard isn't available.

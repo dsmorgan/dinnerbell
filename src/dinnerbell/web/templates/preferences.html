@@ -10,9 +10,11 @@
 <p><a href="/admin/members#member-{{ editing.id }}">← Members</a></p>
 <h1>{{ editing.display_name }}'s preferences</h1>
 <p class="alert editing" role="note" id="editing-banner">You're editing {{ editing.display_name }}'s preferences. They aren't messaged, and each change is recorded in the audit log.</p>
+<p class="save-rule small">Each change saves as you make it.</p>
 {% else %}
 <h1>Preferences</h1>
 <p class="muted">Only you and the household's admins can see these. Proposals respect them without saying who vetoed what.</p>
+<p class="save-rule small">Each change saves as you make it.</p>
 {% endif %}
 {% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}
@@ -31,18 +33,20 @@
 </section>
 
 {% if dietary_tags %}
-<form method="post" action="{{ needs_action }}" class="card stack" id="dietary-needs">
+<form method="post" action="{{ needs_action }}" class="card stack" id="dietary-needs" data-autosave autocomplete="off">
   <h2>Your dietary needs</h2>
   <p class="small muted">Every meal you're in or maybe for fits these, as a guest's needs do. Only the needs show, never whose.</p>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="chip-picker">
-    {% for tag in dietary_tags %}<label class="chip-toggle"><input type="checkbox" name="needs" value="{{ tag.id }}"{% if tag.id in me.dietary_needs %} checked{% endif %}><span>{{ tag.name }}</span></label>{% endfor %}
+    {% for tag in dietary_tags %}<label class="chip-toggle"><input type="checkbox" name="needs" value="{{ tag.id }}"{% if tag.id in me.dietary_needs %} checked{% endif %} data-changed="{{ tag.id }}"><span>{{ tag.name }}</span></label>{% endfor %}
   </div>
-  {{ save_button("Save needs", admin=editing) }}
+  <p class="save-note" data-save-note></p>
+  <noscript>{{ save_button("Save needs", admin=editing) }}</noscript>
 </form>
 {% endif %}
 
-<form method="post" action="{{ prefs_base }}/settings" class="card stack">
+{#- Each box saves alone as it's tapped (web/autosave.py); without scripts, Save posts them all. #}
+<form method="post" action="{{ prefs_base }}/settings" class="card stack" data-autosave autocomplete="off">
   <h2>You</h2>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <fieldset class="field">
@@ -51,6 +55,7 @@
     <label class="check"><input type="checkbox" name="can_pickup"{% if me.capabilities.can_pickup %} checked{% endif %}> Pick up</label>
     <label class="check"><input type="checkbox" name="can_order"{% if me.capabilities.can_order %} checked{% endif %}> Order</label>
     <p class="small muted">When you answer In on a call, these turn on your offers to cook, pick up, or order. You can turn any off for that call.</p>
+    <p class="save-note" data-save-note></p>
   </fieldset>
   {#- Stored as mute_dm_reminders, the opposite of the box (#322). While it's unchecked, the
       nested box is dimmed and the server keeps its stored value, whatever it posts. The marker
@@ -64,8 +69,9 @@
       <label class="check"><input type="checkbox" name="feedback_reminder"{% if me.feedback_reminder %} checked{% endif %} aria-describedby="how-was-it-needs"> Remind me "How was it?"</label>
       <p class="small muted check-hint" id="how-was-it-needs">Works while <strong>Send me reminders</strong> is on.</p>
     </div>
+    <p class="save-note" data-save-note></p>
   </fieldset>
-  {{ save_button("Save", admin=editing) }}
+  <noscript>{{ save_button("Save", admin=editing) }}</noscript>
 </form>
 
 <section class="card stack" id="away" aria-labelledby="away-heading">
