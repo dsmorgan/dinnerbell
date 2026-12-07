@@ -301,7 +301,7 @@ async def delete_meal(
 
 # Feedback (FR-45 to FR-49) -------------------------------------------------------------------------
 
-FROM_PAGES = {"history", "event"}
+FROM_PAGES = {"history", "event", "today"}
 
 
 async def posted_feedback(
@@ -337,10 +337,12 @@ PostedFeedback = Annotated[FeedbackInput, Depends(posted_feedback)]
 
 
 async def _back(db: Database, principal: Principal, meal: MealLog, came_from: str, notice: str = "") -> str:
-    """Where the form returns: the meal's event page when it came from there, else the History
-    page that lists the meal."""
+    """Where the form returns: the meal's event page or its card on Today when it came from there,
+    else the History page that lists the meal. ``came_from`` only chooses among these."""
     if came_from == "event" and meal.event_id is not None:
         return local_path("/events/{}#feedback", meal.event_id)
+    if came_from == "today" and meal.event_id is not None:
+        return local_path("/#event-{}", meal.event_id)
     return await _history_path(db, principal, meal, notice)
 
 

@@ -9,6 +9,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 ### Changed
 
 - **A call's card leads with what its state needs.** While voting, the proposals come before who's in, and once it's decided, so does the decision, so on a phone you vote, or see what's for dinner, without scrolling past the roster. **Hand off coordinating** moved down beside **Move the decision time** and **Decide now**. Nothing changes while answers are open.
+- **How was it? is on Today.** Once a call or an offer you ate is done, its card on Today has the feedback button, and saving brings you back to Today. Before, you found it on the call's own page, in History, or in Slack.
 - **A called-off call reads as off.** Its badge says **Called off**, on the web and on Slack's Home, instead of **Cancelled**. On its card, one line says what the plan was, without the roles or how many are eating. **Start dinner again** is no longer the card's main button, and on the web it asks first and says what happens: the household gets a new call, and answers so far stay.
 - **The card counts who'd go out.** Once someone nominates a place, the web card shows how many would go out and how many would eat at home so far, as the call message in Slack does, and who breaks a tie, in place of a long explanation.
 - **A tie on going out says what's happening** on the web. The badge is **Home or out?**, not **Voting**, the header says who chooses and by when, and the card shows the count that tied and every place nominated, so whoever chooses sees where they'd go.

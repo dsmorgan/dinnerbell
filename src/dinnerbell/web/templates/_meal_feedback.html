@@ -3,10 +3,11 @@
     None), and optionally from_page ("event"). Shows the viewer's own answers (their rating,
     issues, and what went wrong), the thank-you count, and, only to the cook they were written
     to, who thanked them and their notes. History shows the feedback button beside the meal's
-    other buttons instead: it imports feedback_button and sets button_apart. -#}
+    other buttons instead: it imports feedback_button and sets button_apart. So does a done call's card on Today, with
+    from_page "today", which shows the button alone. -#}
 {% macro feedback_button(meal, fb, from_page="history") %}
 {% if fb and fb.can_give %}
-<a class="button small" href="/history/meals/{{ meal.id }}/feedback{% if from_page == 'event' %}?from=event{% endif %}">{{ "Change your feedback" if fb.mine else "How was it?" }}</a>
+<a class="button small" href="/history/meals/{{ meal.id }}/feedback{% if from_page in ('event', 'today') %}?from={{ from_page }}{% endif %}">{{ "Change your feedback" if fb.mine else "How was it?" }}</a>
 {% endif %}
 {% endmacro %}
 {% if fb %}

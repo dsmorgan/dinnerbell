@@ -7,7 +7,7 @@
 {% set facts = form.facts %}
 {% block title %}How was it?{% endblock %}
 {% block content %}
-<p><a href="{{ back }}">← {{ "The call" if came_from == "event" else "History" }}</a></p>
+<p><a href="{{ back }}">← {{ {"event": "The call", "today": "Today"}.get(came_from, "History") }}</a></p>
 <h1>How was it?</h1>
 <p class="muted">{{ facts.slot.value|capitalize }} · {{ facts.day|day }} · <strong>{{ facts.item_name }}</strong></p>
 {% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}

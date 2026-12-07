@@ -536,3 +536,79 @@ def test_changing_the_place_isnt_held_to_needs_so_says_nothing(call: Call) -> No
     call.decided()
     html = call.see(KIM)
     assert 'name="new_place"' in html and "dietary tags" not in html
+
+
+# Feedback on Today -------------------------------------------------------------------------------
+
+
+def how_was_it(html: str) -> str | None:
+    """Where the card's own feedback button goes, or None without one."""
+    card = html.split('<section class="card event', 1)[1].split("</section>", 1)[0]
+    found = re.findall(r'<a class="button small" href="(/history/meals/\d+/feedback[^"]*)">([^<]+)</a>', card)
+    assert len(found) <= 1
+    return found[0][0] if found else None
+
+
+def eaten(call: Call, came_from: str = "today") -> str:
+    """The call is decided, and past its meal time Kim marks it done; the card she gets back."""
+    call.decided()
+    call.clock.advance(timedelta(hours=8))
+    return call.do(KIM, "done", came_from=came_from)
+
+
+def test_a_done_call_on_today_asks_how_it_was_and_saving_returns_there(call: Call) -> None:
+    swapped = eaten(call)
+    link = how_was_it(call.see(KIM, "/"))
+    assert link == "/history/meals/1/feedback?from=today"
+    # The same once Mark done swaps the card in, and when Sam's open page polls it.
+    assert how_was_it(swapped) == link
+    assert how_was_it(call.see(SAM, f"/events/{call.id}/card?from=today")) == link
+
+    form = call.see(SAM, link)
+    assert f'<a href="/#event-{call.id}">← Today</a>' in form and 'name="from" value="today"' in form
+    saved = submit(call.client, "/history/meals/1/feedback", {"rating": "loved", "from": "today"})
+    assert saved.status_code == 303 and saved.headers["location"] == f"/#event-{call.id}"
+    today = call.see(SAM, "/")
+    assert how_was_it(today) == link and "Change your feedback" in today
+    assert "Change your feedback" not in call.see(KIM, "/")  # Sam's answer is Sam's
+
+
+def test_only_whoever_ate_is_asked_and_only_while_feedback_is_open(call: Call) -> None:
+    call.decided()
+    assert how_was_it(call.see(SAM, "/")) is None  # not eaten yet
+    call.clock.advance(timedelta(hours=8))
+    call.do(KIM, "done")
+    assert "state-done" in call.see("admin", "/") and how_was_it(call.see("admin", "/")) is None
+    polled = f"/events/{call.id}/card?from=today"
+    assert how_was_it(call.see(SAM, polled)) is not None
+    call.clock.advance(timedelta(days=8))
+    assert how_was_it(call.see(SAM, polled)) is None
+
+
+def test_the_calls_own_page_asks_once_under_the_card(call: Call) -> None:
+    swapped = eaten(call, came_from="event")
+    html = call.see(KIM)
+    assert how_was_it(swapped) is None and how_was_it(html) is None
+    assert html.count("/history/meals/1/feedback?from=event") == 1
+
+
+@pytest.mark.parametrize("came_from", ["//evil.com", "https://x", "/admin", "Today", ""])
+def test_feedback_returns_only_to_a_page_it_knows(call: Call, came_from: str) -> None:
+    eaten(call)
+    call.as_(SAM)
+    form = call.client.get("/history/meals/1/feedback", params={"from": came_from}).text
+    assert 'name="from" value="history"' in form and "← History</a>" in form
+    saved = submit(call.client, "/history/meals/1/feedback", {"rating": "loved", "from": came_from})
+    assert saved.headers["location"].startswith("/history?")
+
+
+def test_an_offer_someone_ate_asks_on_today_too(call: Call) -> None:
+    call.as_(KIM)
+    offer = {"slot": "lunch", "day": "2026-10-23", "mode": "pickup", "at": "12:00", "capacity": "2", "item_id": "1"}
+    call.id = int(submit(call.client, "/offers", offer).headers["location"].rsplit("/", 1)[1])
+    call.do(SAM, "join", {"guests": "0"})
+    call.clock.advance(timedelta(days=1))
+    tick(call.client, call.clock)
+    card = call.do(KIM, "done", came_from="today")
+    assert how_was_it(card) is not None
+    assert how_was_it(call.see(SAM, f"/events/{call.id}/card?from=today")) is not None
