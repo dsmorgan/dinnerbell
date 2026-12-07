@@ -777,6 +777,10 @@ form[data-autosave] :is(.chip-toggle, .segment) input:indeterminate + span { bor
 .save-banner { position: sticky; top: var(--topbar-height); z-index: 2; margin: 0; border-radius: 0; text-align: center; }
 .save-banner[hidden] { display: none; }
 @media (max-height: 30rem), (max-width: 19.99rem) { .save-banner { top: 0; } }
+/* While it shows, an anchor or a control you tab to stops below it, not behind it: room for three
+   lines, which its longest text takes on a narrow phone. */
+html:has(.save-banner:not([hidden])) { scroll-padding-top: calc(var(--topbar-height) + 7rem); }
+@media (max-height: 30rem), (max-width: 19.99rem) { html:has(.save-banner:not([hidden])) { scroll-padding-top: 7rem; } }
 .chip.veto { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 .pref:target { background: var(--accent-soft); border-radius: var(--radius-input); }
 
