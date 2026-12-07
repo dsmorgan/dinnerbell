@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Changed
+
+- **A call's card leads with what its state needs.** While voting, the proposals come before who's in, and once it's decided, so does the decision, so on a phone you vote, or see what's for dinner, without scrolling past the roster. **Hand off coordinating** moved down beside **Move the decision time** and **Decide now**. Nothing changes while answers are open.
+
 ## [0.22.0] - 2026-12-06
 
 ### Security
