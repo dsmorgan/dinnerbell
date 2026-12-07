@@ -13,7 +13,7 @@
   <fieldset class="field"><legend>I need</legend>
     <div class="chip-picker">
       {% for tag in tags %}
-      <label class="chip-toggle"><input type="checkbox" name="needs" value="{{ tag.id }}"{% if tag.id in mine %} checked{% endif %} data-changed="{{ tag.id }}"><span>{{ tag.name }}</span></label>
+      <label class="chip-toggle"><input type="checkbox" data-changed="{{ tag.id }}" name="needs" value="{{ tag.id }}"{% if tag.id in mine %} checked{% endif %}><span>{{ tag.name }}</span></label>
       {% endfor %}
     </div>
     <p class="save-note" data-save-note></p>
