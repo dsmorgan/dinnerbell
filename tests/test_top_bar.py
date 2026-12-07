@@ -238,6 +238,15 @@ def test_anchors_and_the_save_error_banner_stop_at_the_bars_lower_edge() -> None
     assert "top: var(--topbar-height);" in block(".save-banner")
 
 
+def test_an_anchor_or_focus_stops_below_the_save_error_banner_while_it_shows() -> None:
+    """Preferences can be used while the banner shows, so what you tab back to isn't behind it. On a
+    small screen, where the bar scrolls away, only the banner needs the room."""
+    shown = "html:has(.save-banner:not([hidden])) {"
+    tall = CSS.index(shown + " scroll-padding-top: calc(var(--topbar-height) + 7rem); }")
+    small = CSS.index("@media (max-height: 30rem), (max-width: 19.99rem) { " + shown + " scroll-padding-top: 7rem; } }")
+    assert tall < small  # or the small screen's wouldn't apply
+
+
 def test_a_wide_screen_shows_the_menus_links_only_where_the_browser_can() -> None:
     """Without ::details-content, hiding Menu would hide its links, so both go together."""
     wide = CSS[CSS.index("@supports selector(::details-content) {") :]
