@@ -470,13 +470,14 @@ def test_saving_without_scripts_still_posts_the_form(
     assert (me.can_cook, me.dietary_needs) == (True, [veg])
 
 
-def test_a_stray_tap_on_order_has_the_quiet_spell_to_be_taken_back(
+def test_order_in_preferences_neither_closes_answers_nor_delays_the_close(
     admin: TestClient,  # noqa: F811
     clock: FakeClock,
     migrated: Settings,
 ) -> None:
-    """FR-56: everyone answered a while ago and nobody covers the call, so Order alone would close
-    answers and post the vote. It waits 10 minutes from the tap, as it does from an answer."""
+    """FR-56: everyone has answered and nobody has offered. Turning on Order isn't an offer on an
+    open call, so answers stay open. Once there's an offer, they close 10 minutes after it,
+    whatever is tapped in Preferences meanwhile."""
 
     def state() -> str:
         return next(e.state for e in rows(migrated, EventRow) if e.id == event_id)
@@ -486,18 +487,17 @@ def test_a_stray_tap_on_order_has_the_quiet_spell_to_be_taken_back(
     event_id = start(admin)
     submit(admin, f"/events/{event_id}/respond", {"status": "in"})
     submit(admin, f"/events/{event_id}/guests", {"name": "Jo", "run": "1"})
-    clock.advance(timedelta(minutes=20))
+    tap(admin, "/preferences/settings", "can_order", True)
+    for _ in range(2):
+        clock.advance(timedelta(minutes=10))
+        tick(admin, clock)
+        assert state() == "collecting"
+    submit(admin, f"/events/{event_id}/offer", {"role": "order", "offered": "1"})
+    clock.advance(timedelta(minutes=9))
+    tap(admin, "/preferences/settings", "can_order", False)
+    tap(admin, "/preferences/settings", "can_order", True)
     tick(admin, clock)
     assert state() == "collecting"
-    tap(admin, "/preferences/settings", "can_order", True)
     clock.advance(timedelta(minutes=1))
-    tick(admin, clock)
-    assert state() == "collecting"
-    tap(admin, "/preferences/settings", "can_order", False)  # a stray tap, taken back
-    clock.advance(timedelta(minutes=15))
-    tick(admin, clock)
-    assert state() == "collecting"
-    tap(admin, "/preferences/settings", "can_order", True)
-    clock.advance(timedelta(minutes=10))
     tick(admin, clock)
     assert state() == "voting"

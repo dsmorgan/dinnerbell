@@ -956,12 +956,11 @@ async def closes_early_with(
     now: datetime,
     *,
     removed: int | None = None,
-    member: Member | None = None,
 ) -> bool:
     """Whether a collecting call would close its answers early once ``changed`` is saved now, or
-    the answer of ``removed`` deleted, with ``member`` as they'd be, such as with other **I can
-    usually** (FR-56, ``early_close_at``): every member has answered, and anyone in is covered,
-    so the scheduler closes them, at once or after the quiet spell, and posts what that posts.
+    the answer of ``removed`` deleted (FR-56, ``early_close_at``): every member has answered, and
+    nothing else keeps answers open, such as two or more in with no offer to cook, pick up, or
+    order. So the scheduler closes them, at once or after the quiet spell, and posts what that posts.
     For the assistant acting at once (#374), which tells nobody new: a change that leaves the
     call so isn't done at once, even when another answer had it so already, since what's posted
     would then include this one. In the caller's write transaction, so nothing can change
@@ -970,8 +969,6 @@ async def closes_early_with(
         return False
     i = await step_inputs(db, event)
     members = {m.id: m for m in await MemberRepository(db).list(event.household_id)}
-    if member is not None:
-        members[member.id] = member
     gone = {removed, changed.member_id if changed is not None else None}
     after = [r for r in i.responses if r.member_id not in gone]
     if changed is not None:
@@ -982,29 +979,24 @@ async def closes_early_with(
     return at is not None
 
 
-async def own_change_closes_early(db: AsyncSession, before: Member, after: Member, now: datetime) -> bool:
-    """Whether changing ``before`` to ``after``, their away days or **I can usually**, would let
-    a call taking answers close them early that wouldn't now (``closes_early_with``): the away
-    window answers calls Out, or gives back the ones it answered, as ``away._answer`` does, and
-    **Order** counts toward who covers a call the member is in (``coverage``); Cook and Pick up
-    count only as offers, so they never do. A call that closes early anyway isn't this change's
+async def away_closes_early(db: AsyncSession, member: Member, now: datetime) -> bool:
+    """Whether saving the away days on ``member`` would let a call taking answers close them early
+    that wouldn't now (``closes_early_with``): the window answers calls Out, or gives back the ones
+    it answered, as ``away._answer`` does. A call that closes early anyway isn't this change's
     doing. For the assistant acting at once (#374), in the caller's write transaction."""
-    order_moves = after.capabilities.can_order != before.capabilities.can_order
     events = EventRepository(db)
-    for event_id in await events.open_ids(before.household_id):
-        event = await events.get(before.household_id, event_id)
+    for event_id in await events.open_ids(member.household_id):
+        event = await events.get(member.household_id, event_id)
         if event is None or event.is_offer or event.state is not EventState.COLLECTING:
             continue
-        responses = await ResponseRepository(db).for_event(before.household_id, event_id)
-        mine = next((r for r in responses if r.member_id == before.id), None)
-        changed, removed = _away_answer(event, after, mine, now)
-        answer = changed if changed is not None else mine
-        counts = order_moves and answer is not None and answer.is_in
-        if changed is None and removed is None and not counts:
+        responses = await ResponseRepository(db).for_event(member.household_id, event_id)
+        mine = next((r for r in responses if r.member_id == member.id), None)
+        changed, removed = _away_answer(event, member, mine, now)
+        if changed is None and removed is None:
             continue
         if await closes_early_with(db, event, None, now):
             continue  # it closes early anyway
-        if await closes_early_with(db, event, changed, now, removed=removed, member=after):
+        if await closes_early_with(db, event, changed, now, removed=removed):
             return True
     return False
 

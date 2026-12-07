@@ -42,7 +42,8 @@ Whoever started an ad-hoc call can also call it off, until it's decided.
 
 Answers also close on their own once every member has answered:
 
-- When two or more are in, and someone can cook, pick up, or order, answers close after 10 minutes with no changed answer. Maybes are out from then on, and if one joins late, their vote counts.
+- When two or more are in, and one of them has offered to cook, pick up, or order on this call, or everyone in would go out to a nominated place, answers close after 10 minutes with no changed answer or offer. Maybes are out from then on, and if one joins late, their vote counts.
+- When two or more are in and nobody has offered, answers stay open until the deadline or **Start the vote now**. **Order** under **I can usually** isn't an offer by itself: it turns on **I'll order** when that person answers In, and they can turn it off.
 - When everyone is out, the call ends at once.
 - When one person is in and everyone else is out, they get 10 minutes to add a guest. Otherwise the call ends.
 - With fewer than two in, a maybe keeps answers open until the deadline.

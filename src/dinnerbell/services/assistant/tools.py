@@ -789,7 +789,7 @@ DRAFT_ANSWER = Tool(
         "Answer a call for the member: in, out, or maybe, while answers are open. While the call is voting, in "
         "means joining late; out and maybe aren't possible then."
         + at_once(
-            "joining late, an out that ends their coordinating, an answer that completes the call's answers, or one "
+            "joining late, an out that ends their coordinating, one that lets the call's answers close early, or one "
             "that ends the last nomination or brings back the only one"
         )
     ),
@@ -831,7 +831,7 @@ DRAFT_VOTE = Tool(
     description=(
         "Vote for one of a voting call's picks for the member, or take their vote back. Send the pick's "
         "number from look_up_call, or 0 with a name and mode the member gave. Someone who isn't in joins late "
-        "first, as a draft." + at_once("joining late first, or completing the call's answers")
+        "first, as a draft." + at_once("joining late first")
     ),
     input_schema={
         "type": "object",
@@ -868,7 +868,7 @@ DRAFT_SUGGESTION = Tool(
     description=(
         "Suggest a catalog item the member would like for a call, while answers are open, by its name "
         "exactly as look_up_catalog_items returned it. A member suggests up to 3."
-        + at_once("one that completes the call's answers")
+        + at_once("one that lets the call's answers close early")
     ),
     input_schema={
         "type": "object",
@@ -898,7 +898,7 @@ DRAFT_ROLE = Tool(
         'Put the member down for a role on a call, such as "put me down for pickup", or take them off one: cook, '
         "pickup, or order; or go_out, their I'll go out, while answers are open and a place is nominated. Taking one "
         "counts them in. While the call is voting, someone who isn't in joins late first, as a draft."
-        + at_once("joining late first, completing the call's answers, or bringing back the only nomination")
+        + at_once("joining late first, letting the call's answers close early, or bringing back the only nomination")
     ),
     input_schema={
         "type": "object",
@@ -1031,7 +1031,7 @@ DRAFT_GUEST_ANSWER = Tool(
     description=(
         "Answer for a guest the member invited who isn't on Slack: in or out, or a role (cook, pickup, "
         "or order) taken or given up for them. Use the guest's name as the member wrote it. Only the member who "
-        "invited a guest answers for them." + at_once("one that completes the call's answers")
+        "invited a guest answers for them." + at_once("one that lets the call's answers close early")
     ),
     input_schema={
         "type": "object",
@@ -1469,7 +1469,7 @@ DRAFT_AWAY = Tool(
     name="draft_away",
     description=(
         OWN + "Set the member's away days, first and last day included, replacing theirs; calls then answer them "
-        'Out. Or clear them, as "I\'m back" does.' + AT_ONCE
+        'Out. Or clear them, as "I\'m back" does.' + at_once_unless("a change that lets a call's answers close early")
     ),
     input_schema={
         "type": "object",
