@@ -33,7 +33,7 @@
 </section>
 
 {% if dietary_tags %}
-<form method="post" action="{{ needs_action }}" class="card stack" id="dietary-needs" data-autosave autocomplete="off">
+<form method="post" action="{{ needs_action }}" class="card stack" id="dietary-needs" data-autosave data-in-order autocomplete="off">
   <h2>Your dietary needs</h2>
   <p class="small muted">Every meal you're in or maybe for fits these, as a guest's needs do. Only the needs show, never whose.</p>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

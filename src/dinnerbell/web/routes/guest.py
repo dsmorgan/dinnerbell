@@ -22,9 +22,10 @@ from dinnerbell.domain.members import ColorMode, InvalidMemberInput, Member
 from dinnerbell.services import activity, guests
 from dinnerbell.services.appearance import set_my_color_mode
 from dinnerbell.services.fun import saw_badges, set_my_fun_mode
+from dinnerbell.services.taps import Tap, TapResult
 from dinnerbell.web import autosave
 from dinnerbell.web.auth import Context, Database, GuestCSRFChecked, GuestOrMember, Principal
-from dinnerbell.web.autosave import Changed
+from dinnerbell.web.autosave import Changed, PageId, TapNumber
 from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import choice, parse_id
 from dinnerbell.web.render import is_htmx, render
@@ -57,25 +58,33 @@ async def change_need(
     changed: str,
     needs: list[str] | None,
     member: Member,
+    tapped: tuple[str, int],
 ) -> Response:
     """One dietary need of ``member``, saved as it's tapped (``web.autosave``): on if ``needs`` has
-    ``changed``. Their own, or, from the admin's route, another member's (#181)."""
+    ``changed``. Their own, or, from the admin's route, another member's (#181). ``tapped`` is the
+    page's ID and the tap's number there, or ``("", 0)`` from a page that sends neither."""
     actor, tag_id, on = principal.member, parse_id(changed), changed in (needs or [])
     names = {t.id: t.name for t in await guests.dietary_tags(db, actor)}
-    if tag_id is None:
+    page_id, number = tapped
+    if tag_id is None or bool(page_id) != bool(number):
         return Response("Reload the page and try again.", status_code=400)
+    tap = Tap(context.need_taps, page_id, number) if page_id else None
+    now = context.clock()
     try:
         if member.id == actor.id:
-            updated, did = await guests.change_my_need(db, actor, tag_id, on, now=context.clock())
+            updated, result = await guests.change_my_need(db, actor, tag_id, on, tap=tap, now=now)
         else:
-            updated, did = await guests.change_member_need(db, actor, member.id, tag_id, on, now=context.clock())
+            updated, result = await guests.change_member_need(db, actor, member.id, tag_id, on, tap=tap, now=now)
     except (InvalidMemberInput, EventRuleViolation) as exc:
         activity.refused(exc, str(exc), actor, path=request.url.path)
-        voting = guests.needs_wait_for_vote(actor, member, adding=int(on))
+        named = [names[tag_id]] if tag_id in names else []
+        voting = guests.needs_wait_for_vote(actor, member, adding=named if on else [], removing=[] if on else named)
         return autosave.refused(autosave.needs_checked(member), exc, TOO_MANY_NEEDS, NOT_DIETARY_TAGS, voting)
     # Nothing to undo when it was so already, as when someone else did it on another page. A need
     # whose tag is gone has no name to say, and can't come back.
-    if not did or tag_id not in names:
+    if result is TapResult.CHANGED_SINCE:
+        return autosave.saved(autosave.needs_checked(updated), autosave.CHANGED_SINCE)
+    if result is not TapResult.CHANGED or tag_id not in names:
         return autosave.saved(autosave.needs_checked(updated))
     return autosave.saved(autosave.needs_checked(updated), autosave.need_text(names[tag_id], on), undo=True)
 
@@ -88,17 +97,19 @@ async def save_my_needs(
     db: Database,
     needs: Needs = None,
     changed: Changed = "",
+    page: PageId = "",
+    tap: TapNumber = 0,
 ) -> Response:
     if changed:
-        return await change_need(request, principal, context, db, changed, needs, principal.member)
+        return await change_need(request, principal, context, db, changed, needs, principal.member, (page, tap))
     chosen = frozenset(i for v in needs or [] if (i := parse_id(v)) is not None)
     try:
         await guests.set_my_needs(db, principal.member, chosen, now=context.clock())
     except (InvalidMemberInput, EventRuleViolation) as exc:
         activity.refused(exc, str(exc), principal.member, path=request.url.path)
         tags = await guests.dietary_tags(db, principal.member)
-        page = {"tags": tags, "mine": chosen, "error": str(exc)}
-        return await render(request, "me.html", page, status_code=400)
+        values = {"tags": tags, "mine": chosen, "error": str(exc)}
+        return await render(request, "me.html", values, status_code=400)
     if not principal.member.is_guest:  # a member's form is on Preferences
         return RedirectResponse("/preferences?notice=settings", status_code=303)
     return RedirectResponse("/me?saved=1", status_code=303)

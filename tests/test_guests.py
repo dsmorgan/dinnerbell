@@ -50,6 +50,7 @@ from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import Forbidden, NotFound
 from dinnerbell.services.offers import OfferInput
 from dinnerbell.services.preferences import set_my_preference
+from dinnerbell.services.taps import TapResult
 from tests.support.calls import OPENS, RESPOND_BY, VOTE_BY, House, dinner_id, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.households import other_household
@@ -728,22 +729,32 @@ async def test_a_guests_needs_hold_still_while_their_call_votes(house: House) ->
     await act(house, calls.offer_role, house["Alex"], event_id, RoleOffer.PICKUP, True)
     house.clock.now = RESPOND_BY
     await house.tick()
-    with pytest.raises(EventRuleViolation, match="voting now"):
+    with pytest.raises(EventRuleViolation, match="is voting, so Vegetarian is still on"):
         await act(house, guests.set_my_needs, pat, frozenset())
     await act(house, guests.set_my_needs, pat, frozenset({veg}))  # the same needs again is no change
-    # Adding is refused in other words: the proposals fit the needs as stored, not the one to add.
+    # It names what stays as it was. Only a need that's still off might not fit the proposals.
     nuts, halal = [(await house.tag(name, TagKind.DIETARY)).id for name in ("Nut free", "Halal")]
+    start, tell = "Needs can't change while a call you're in is voting", "so tell whoever's deciding the meal, and"
+    again = "ry again once it's decided."
     for wanted, words in (
-        (frozenset({veg, nuts}), "This need is still off, and the proposals might not fit it."),
-        (frozenset({nuts}), "This need is still off, and the proposals might not fit it."),
-        (frozenset({nuts, halal}), "These needs are still off, and the proposals might not fit them."),
-        (frozenset(), "its proposals already fit your needs as they were."),
+        (frozenset(), f"{start}, so Vegetarian is still on. T{again}"),
+        ({veg, nuts}, f"{start}, so Nut free is still off. The proposals might not fit it, {tell} t{again}"),
+        (
+            {veg, nuts, halal},
+            f"{start}, so Halal and Nut free are still off. The proposals might not fit them, {tell} t{again}",
+        ),
+        (
+            {nuts},
+            f"{start}, so Nut free is still off and Vegetarian is still on. The proposals might not fit Nut free, "
+            f"{tell} t{again}",
+        ),
     ):
-        with pytest.raises(EventRuleViolation, match=words):
-            await act(house, guests.set_my_needs, pat, wanted)
+        with pytest.raises(EventRuleViolation) as refused:
+            await act(house, guests.set_my_needs, pat, frozenset(wanted))
+        assert str(refused.value) == words
     house.clock.now = OPENS + timedelta(days=1)  # still voting the next day: still held
     assert (await house.event(event_id)).state is EventState.VOTING
-    with pytest.raises(EventRuleViolation, match="voting now"):
+    with pytest.raises(EventRuleViolation, match="is voting, so Vegetarian is still on"):
         await act(house, guests.set_my_needs, pat, frozenset())
 
 
@@ -770,14 +781,14 @@ async def test_a_tap_on_a_need_reads_and_writes_under_the_write_lock(
 
     monkeypatch.setattr(guests, "_dietary_tag_ids", while_changing)
     _, mine = await act(house, guests.change_my_need, kim, veg, True)
-    assert mine and locked and all(locked)
+    assert mine is TapResult.CHANGED and locked and all(locked)
     locked.clear()
     _, admins = await act(house, guests.change_member_need, house["Alex"], kim.id, more[0], True)
-    assert admins and locked and all(locked)
+    assert admins is TapResult.CHANGED and locked and all(locked)
     _, mine = await act(house, guests.change_my_need, kim, more[1], True)
-    assert mine and (await house.refresh("Kim")).dietary_needs == {veg, *more}
+    assert mine is TapResult.CHANGED and (await house.refresh("Kim")).dietary_needs == {veg, *more}
     _, again = await act(house, guests.change_my_need, kim, more[0], True)  # the admin did it already
-    assert not again
+    assert again is TapResult.ALREADY
 
 
 async def test_an_admin_cant_change_a_members_needs_while_their_call_votes(house: House) -> None:
@@ -793,8 +804,8 @@ async def test_an_admin_cant_change_a_members_needs_while_their_call_votes(house
     with pytest.raises(EventRuleViolation) as refused:
         await act(house, guests.set_member_needs, house["Alex"], house["Sam"].id, frozenset({veg}))
     assert str(refused.value) == (
-        "A call Sam is in is voting now, so their needs can't change yet. This need is still off, and the proposals "
-        "might not fit it. Tell the coordinator, and try again once it's decided."
+        "Needs can't change while a call Sam is in is voting, so Vegetarian is still off. The proposals might not fit "
+        "it, so tell whoever's deciding the meal, and try again once it's decided."
     )
     with pytest.raises(Forbidden):
         await act(house, guests.set_member_needs, house["Sam"], house["Alex"].id, frozenset({veg}))

@@ -15,18 +15,23 @@ from tests.conftest import ADMIN_EMAIL, invite, sign_in
 from tests.support.browser import Browser, needs_node
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
-from tests.support.web import submit
+from tests.support.web import add_item, submit
 from tests.test_auth_flow import member
 from tests.test_autosave import needs, tap, tap_need
 from tests.test_events_web import admin, start, tick, to_voting  # noqa: F401  (fixture)
 
 pytestmark = needs_node
+AGAIN = "No answer yet. Trying again…"
 CHECKING = "No answer yet. Checking what's saved…"
+NOT_YET = "Not saved yet. Try again."
 UNSURE = "This might not have saved."
 UNSURE_BANNER = "This might not have saved. Check your connection, then reload the page to see."
 STILL_OFF = (
-    "Not saved. A call you're in is voting now, so your needs can't change yet. This need is still off, and the "
-    "proposals might not fit it. Tell the coordinator, and try again once it's decided."
+    "Not saved. Needs can't change while a call you're in is voting, so {} is still off. The proposals might not fit "
+    "it, so tell whoever's deciding the meal, and try again once it's decided."
+)
+STILL_ON = (
+    "Not saved. Needs can't change while a call you're in is voting, so {} is still on. Try again once it's decided."
 )
 
 
@@ -60,14 +65,15 @@ def test_a_tap_saves_one_setting_and_undo_takes_it_back(
         tap_need(client, "/me", b, False)  # on another page, which this one doesn't know yet
         page.tap(f"needs={c}")
         [sent] = page.requests
-        assert parse_qs(sent["body"]).keys() == {"csrf_token", "changed", "needs"} and sent["keepalive"]
+        assert parse_qs(sent["body"]).keys() == {"csrf_token", "changed", "needs", "page", "tap"} and sent["keepalive"]
         assert shown(page) == [a, b, c] and page.notes == []  # as tapped, and nothing claimed yet
         page.serve()
         assert shown(page) == stored(migrated) == [a, c]  # everything as stored
         assert page.notes == ["Saved. Added c-free. | Undo"]
         page.undo()
+        assert page.state["focused"] == f"needs={c}"  # the button goes, so focus goes to what it changed
         page.serve()
-        assert shown(page) == stored(migrated) == [a] and page.notes == ["Undone."]
+        assert shown(page) == stored(migrated) == [a] and page.notes == ["Undone."] and page.alerts == []
         page.tap("can_cook=on")
         page.serve()
         assert "can_cook=on" in page.on and "Saved" in page.notes and member(migrated, ADMIN_EMAIL).can_cook
@@ -151,7 +157,8 @@ def test_an_undo_refused_once_the_vote_opens_says_so_and_stays(
         for _ in range(2):  # Undo is still there, and says the same again
             page.undo()
             page.serve()
-            assert page.notes == [f"{STILL_OFF} | Undo"] and page.banner == ""
+            assert page.notes == [f"{STILL_OFF.format('nut-free')} | Undo"] and page.banner == ""
+            assert page.alerts == [STILL_OFF.format("nut-free")]
             assert shown(page) == stored(migrated) == []
         submit(admin, f"/events/{event_id}/cancel", {"run": "1"})
         page.undo()
@@ -159,36 +166,199 @@ def test_an_undo_refused_once_the_vote_opens_says_so_and_stays(
         assert page.notes == ["Undone."] and shown(page) == stored(migrated) == [nuts]
 
 
-# No answer -------------------------------------------------------------------------------------
+# The order taps were made in ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("lost", ["dropped", "slow", "proxy error"])
-@pytest.mark.parametrize("landed", [True, False])
-def test_a_lost_answer_shows_what_is_stored(
-    client: TestClient, migrated: Settings, tags: list[int], lost: str, landed: bool
+def test_the_last_tap_is_stored_when_leaving_lets_them_cross(
+    client: TestClient, migrated: Settings, tags: list[int]
+) -> None:
+    """a comes off, and goes back on before that's answered. Leaving sends both at once, and the
+    first is the one that's held up."""
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        page.tap(f"needs={a}")
+        page.tap(f"needs={a}")
+        page.leave()
+        off, on = page.waiting
+        kept = page.reach(on)
+        late = page.reach(off)
+        assert stored(migrated) == [a, b]
+        assert late.json()["checked"] == [f"needs={a}", f"needs={b}"]  # as stored
+        # Back to a page the browser kept: the late answer says nothing, and the page checks.
+        page.answer(on, kept)
+        page.answer(off, late)
+        assert page.notes == ["Saved"] and [r["method"] for r in page.requests] == ["POST", "POST", "GET"]
+        page.serve()
+        assert shown(page) == [a, b] and page.notes == ["Saved"]
+
+
+def test_an_older_answer_that_comes_last_says_nothing(client: TestClient, migrated: Settings, tags: list[int]) -> None:
+    """Both were stored in order, but their answers crossed."""
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        page.tap(f"needs={a}")
+        page.tap(f"needs={a}")
+        page.leave()
+        off, on = page.reach(0), page.reach(1)
+        page.answer(1, on)
+        page.answer(0, off)
+        assert page.notes == ["Saved. Added a-free. | Undo"]
+        page.serve()  # it checks, since the last answer it got is old
+        assert shown(page) == stored(migrated) == [a, b] and page.notes == ["Saved. Added a-free. | Undo"]
+
+
+def test_a_lost_tap_with_a_newer_one_waiting_isnt_sent_again(
+    client: TestClient, migrated: Settings, tags: list[int]
 ) -> None:
     a, b, *_ = tags
     with Browser(client, "/preferences") as page:
         page.tap(f"needs={a}")
-        if landed:
-            page.reach(0)
-        if lost == "dropped":
-            page.drop(0)
-        elif lost == "slow":
-            page.wait(15)
+        page.tap(f"needs={a}")
+        page.drop(0)
+        page.serve()
+        assert len(page.requests) == 2 and shown(page) == stored(migrated) == [a, b]
+
+
+def test_a_tap_after_no_answer_beats_the_one_the_server_still_has(
+    client: TestClient, migrated: Settings, tags: list[int]
+) -> None:
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        page.tap(f"needs={a}")
+        page.wait(15)  # no answer, and the server still has it
+        page.tap(f"needs={a}")  # back on, while the first goes out once more
+        page.serve()
+        assert page.notes == ["Saved. Added a-free. | Undo"] and stored(migrated) == [a, b]
+        page.reach(0)
+        assert shown(page) == stored(migrated) == [a, b]
+
+
+def test_a_save_held_past_the_timeout_is_sent_again_and_counts_once(
+    client: TestClient, migrated: Settings, tags: list[int]
+) -> None:
+    """The first is stored only after the page gave up on it. The second gets there sooner, so the
+    page never says it isn't saved, and Undo holds when the first turns up."""
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        page.tap(f"needs={a}")
+        page.wait(15)
+        assert page.notes == [AGAIN] and shown(page) == [b] and page.banner == ""
+        first, second = page.requests
+        assert first["body"] == second["body"] and page.waiting == [1]
+        page.serve()
+        assert page.notes == ["Saved. Removed a-free. | Undo"] and shown(page) == stored(migrated) == [b]
+        page.undo()
+        page.serve()
+        page.reach(0)
+        assert page.notes == ["Undone."] and shown(page) == stored(migrated) == [a, b]
+        assert all(r["method"] == "POST" for r in page.requests)
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_a_tap_that_landed_keeps_its_words_and_undo_when_sent_again(
+    client: TestClient, migrated: Settings, tags: list[int], undo: bool
+) -> None:
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        if undo:
+            page.tap(f"needs={a}")
+            page.serve()
+            page.undo()
         else:
-            page.answer(0, httpx.Response(504, headers={"content-type": "text/plain"}, text="Gateway timeout"))
-        assert page.notes == [CHECKING] and page.banner == ""  # nothing claimed yet
-        assert [(r["method"], r["url"]) for r in page.requests[1:]] == [("GET", "/preferences")]
+            page.tap(f"needs={a}")
+        page.reach(page.waiting[0])
+        page.drop(page.waiting[0])
+        page.serve()
+        assert page.notes == (["Undone."] if undo else ["Saved. Removed a-free. | Undo"])
+        assert shown(page) == stored(migrated) == ([a, b] if undo else [b])
+
+
+def test_sending_again_never_undoes_what_someone_else_did_since(
+    client: TestClient, migrated: Settings, tags: list[int]
+) -> None:
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        page.tap(f"needs={a}")
+        page.reach(0)
+        tap_need(client, "/me", a, True)  # back on, from another page
+        page.drop(0)
+        page.serve()
+        assert shown(page) == stored(migrated) == [a, b]
+        assert page.notes == ["Saved, but changed on another page since."]
+
+
+def test_sending_again_after_someone_else_did_it_first_offers_no_undo(
+    client: TestClient, migrated: Settings, tags: list[int]
+) -> None:
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        tap_need(client, "/me", a, False)
+        page.tap(f"needs={a}")
+        page.reach(0)
+        page.drop(0)
+        page.serve()
+        assert page.notes == ["Saved"] and shown(page) == stored(migrated) == [b]
+
+
+# No answer -------------------------------------------------------------------------------------
+
+
+def lose(page: Browser, how: str) -> None:
+    """The oldest request gets no answer."""
+    request = page.waiting[0]
+    if how == "dropped":
+        page.drop(request)
+    elif how == "slow":
+        page.wait(15)
+    else:
+        page.answer(request, httpx.Response(504, headers={"content-type": "text/plain"}, text="Gateway timeout"))
+
+
+@pytest.mark.parametrize("how", ["dropped", "slow", "proxy error"])
+@pytest.mark.parametrize("landed", [True, False])
+def test_a_lost_answer_shows_what_is_stored(
+    client: TestClient, migrated: Settings, tags: list[int], how: str, landed: bool
+) -> None:
+    """A need is sent twice, and no more. Then the page reads itself again."""
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        page.tap(f"needs={a}")
+        lose(page, how)
+        assert page.notes == [AGAIN] and page.banner == ""  # nothing claimed yet
+        if landed:
+            page.reach(1)
+        lose(page, how)
+        assert page.notes == [CHECKING] and page.banner == ""
+        assert [r["method"] for r in page.requests] == ["POST", "POST", "GET"]
+        assert page.requests[2]["url"] == "/preferences"
         page.serve()
         assert shown(page) == stored(migrated) == ([b] if landed else [a, b])
         if landed:
             assert page.notes == ["Saved"] and page.banner == ""  # no Undo: who changed it isn't known
         else:
-            assert page.notes == ["Not saved. Try again."] and page.banner == "Not saved. Try again."
+            assert page.notes == [NOT_YET] and page.banner == NOT_YET
             page.tap(f"needs={a}")
             page.serve()
             assert page.banner == "" and shown(page) == stored(migrated) == [b]
+            page.reach(0)  # a late one changes nothing
+            assert stored(migrated) == [b]
+
+
+@pytest.mark.parametrize("landed", [True, False])
+def test_other_settings_are_checked_not_sent_again(
+    client: TestClient, migrated: Settings, tags: list[int], landed: bool
+) -> None:
+    """The server can't tell a second one from a new one there, so it could undo someone's change."""
+    with Browser(client, "/preferences") as page:
+        page.tap("can_cook=on")
+        assert not {"page", "tap"} & parse_qs(page.requests[0]["body"]).keys()
+        if landed:
+            page.reach(0)
+        page.drop(0)
+        assert page.notes == [CHECKING] and [r["method"] for r in page.requests] == ["POST", "GET"]
+        page.serve()
+        assert ("can_cook=on" in page.on) is member(migrated, ADMIN_EMAIL).can_cook is landed
+        assert page.notes == (["Saved"] if landed else [NOT_YET])
 
 
 @pytest.mark.parametrize("look", ["dropped", "slow", "signed out"])
@@ -200,15 +370,11 @@ def test_when_nothing_says_whats_stored_the_page_claims_neither(
         page.tap(f"needs={a}")
         page.reach(0)
         page.drop(0)
-        if look == "dropped":
-            page.drop(1)
-        elif look == "slow":
-            page.wait(15)
+        page.drop(1)
+        if look == "signed out":
+            page.answer(2, httpx.Response(200, headers={"content-type": "text/html"}, text="<html>Sign in</html>"))
         else:
-            sign_in_page = httpx.Response(
-                200, headers={"content-type": "text/html"}, text="<html><p>Sign in</p></html>"
-            )
-            page.answer(1, sign_in_page)
+            lose(page, look)
         assert page.mixed == [f"needs={a}"] and shown(page) == [b]
         assert page.notes == [UNSURE] and page.banner == UNSURE_BANNER
         assert page.waiting == []  # it doesn't keep asking
@@ -240,26 +406,40 @@ def test_the_next_answer_settles_a_lost_one(client: TestClient, migrated: Settin
         for tag in (a, c, d):
             page.tap(f"needs={tag}")
         page.reach(0)
-        page.drop(0)  # a came off, and the answer was lost
-        page.drop(1)  # c never got there
-        page.answer(2, page.reach(2))
+        page.drop(0)
+        page.drop(1)  # a came off, and both answers were lost
+        page.drop(2)
+        page.drop(3)  # c never got there
+        page.answer(4, page.reach(4))
         assert all(r["method"] == "POST" for r in page.requests) and page.waiting == []
         assert shown(page) == stored(migrated) == [b, d]
-        assert page.notes == ["Not saved. Try again.", "Saved. Added d-free. | Undo"]
+        assert page.notes == [NOT_YET, "Saved. Added d-free. | Undo"]
 
 
 def test_a_tap_while_the_page_checks_goes_first(client: TestClient, migrated: Settings, tags: list[int]) -> None:
-    a, b, c, *_ = tags
     with Browser(client, "/preferences") as page:
-        page.tap(f"needs={a}")
+        page.tap("can_cook=on")
         page.reach(0)
         page.drop(0)
-        page.tap(f"needs={c}")
+        page.tap("can_order=on")
         assert page.requests[1]["aborted"] and page.waiting == [2]
         page.drop(2)  # lost as well, so it looks after all
         assert page.requests[3]["method"] == "GET"
         page.serve()
-        assert shown(page) == stored(migrated) == [b] and page.notes == ["Not saved. Try again."]
+        assert "can_cook=on" in page.on and "can_order=on" not in page.on and page.notes == [NOT_YET]
+
+
+def test_a_second_try_thats_turned_away_is_checked(client: TestClient, migrated: Settings, tags: list[int]) -> None:
+    """The form expired between the two, but the first may be stored."""
+    a, b, *_ = tags
+    with Browser(client, "/preferences") as page:
+        page.tap(f"needs={a}")
+        page.reach(0)
+        page.drop(0)
+        page.answer(1, httpx.Response(403, text="No."))
+        assert page.notes == [CHECKING]
+        page.serve()
+        assert page.notes == ["Saved"] and shown(page) == stored(migrated) == [b]
 
 
 def test_a_lost_undo_can_be_tapped_again(client: TestClient, migrated: Settings, tags: list[int]) -> None:
@@ -268,12 +448,13 @@ def test_a_lost_undo_can_be_tapped_again(client: TestClient, migrated: Settings,
         page.tap(f"needs={a}")
         page.serve()
         page.undo()
-        page.drop(1)
-        page.serve()
-        assert page.notes == ["Not saved. Try again. | Undo"] and shown(page) == [b]
-        page.undo()
         page.drop(page.waiting[0])
-        page.drop(page.waiting[0])  # and nothing says what's stored
+        page.drop(page.waiting[0])
+        page.serve()
+        assert page.notes == [f"{NOT_YET} | Undo"] and shown(page) == [b]
+        page.undo()
+        for _ in range(3):
+            page.drop(page.waiting[0])  # and nothing says what's stored
         assert page.notes == [f"{UNSURE} | Undo"] and page.mixed == [f"needs={a}"]
         page.undo()
         page.serve()
@@ -305,7 +486,7 @@ def test_a_refusal_stays_until_the_next_tap(client: TestClient, migrated: Settin
         page.tap(f"needs={f}")
         page.tap(f"needs={a}")  # before the refusal comes back
         page.answer(0, page.reach(0))
-        assert page.notes == [limit]
+        assert page.notes == page.alerts == [limit]
         page.serve()
         assert page.notes == [limit, "Saved. Removed a-free. | Undo"]
         assert shown(page) == stored(migrated) == [b, c, d, e]
@@ -317,6 +498,24 @@ def test_a_refusal_stays_until_the_next_tap(client: TestClient, migrated: Settin
         page.tap("can_cook=on")  # a tap on another setting leaves it
         page.serve()
         assert limit in page.notes
+
+
+def test_refusals_during_a_vote_each_name_their_need(
+    admin: TestClient,  # noqa: F811
+    clock: FakeClock,
+    migrated: Settings,
+) -> None:
+    nuts, halal, vegan = needs(admin, migrated, "nut-free", "halal", "vegan")
+    for name in ("Taco Place", "Pho Place"):
+        assert add_item(admin, name, tag_ids=[str(vegan)]).status_code == 303
+    tap_need(admin, "/me", vegan, True)
+    to_voting(admin, clock, start(admin))
+    with Browser(admin, "/preferences") as page:
+        for tag in (nuts, halal, vegan):
+            page.tap(f"needs={tag}")
+        page.serve()
+        assert page.notes == [STILL_OFF.format("nut-free"), STILL_OFF.format("halal"), STILL_ON.format("vegan")]
+        assert page.alerts == page.notes and shown(page) == stored(migrated) == [vegan]
 
 
 def test_a_refused_setting_goes_back_to_whats_stored(client: TestClient, tags: list[int]) -> None:
@@ -340,7 +539,8 @@ def test_an_admins_page_checks_the_member_it_shows(client: TestClient, migrated:
         page.tap(f"needs={tags[2]}")
         page.reach(0)
         page.drop(0)
-        assert page.requests[1]["url"] == path
+        page.drop(1)
+        assert page.requests[2]["url"] == path
         page.serve()
         assert shown(page) == member(migrated, "sam@example.com").dietary_needs == [tags[2]]
         page.tap("mode=dark")

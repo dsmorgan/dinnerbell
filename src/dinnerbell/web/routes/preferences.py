@@ -55,7 +55,7 @@ from dinnerbell.web.auth import (
     SignedIn,
     clear_cookie_header,
 )
-from dinnerbell.web.autosave import Changed
+from dinnerbell.web.autosave import Changed, PageId, TapNumber
 from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import BadFormValue, RowId, checked, choice, iso_date, parse_id
 from dinnerbell.web.redirects import local_path, local_redirect
@@ -574,10 +574,12 @@ async def save_member_needs(
     member_id: RowId,
     needs: Needs = None,
     changed: Changed = "",
+    page: PageId = "",
+    tap: TapNumber = 0,
 ) -> Response:
     whose = await _theirs(principal, db, member_id)
     if changed:
-        return await change_need(request, principal, context, db, changed, needs, whose.member)
+        return await change_need(request, principal, context, db, changed, needs, whose.member, (page, tap))
     chosen = frozenset(i for v in needs or [] if (i := parse_id(v)) is not None)
     try:
         await guests.set_member_needs(db, principal.member, whose.member.id, chosen, now=context.clock())

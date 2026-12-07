@@ -1106,8 +1106,8 @@ async def test_needs_while_a_call_she_is_in_votes_get_save_needs_words(house: Ho
     await vote(house)
     refused = await tool(house, "draft_dietary_needs", SAMPLES["draft_dietary_needs"])
     assert refused == ToolResult(
-        "A call you're in is voting now, so your needs can't change yet. This need is still off, and the proposals "
-        "might not fit it. Tell the coordinator, and try again once it's decided.",
+        "Needs can't change while a call you're in is voting, so Vegetarian is still off. The proposals might not "
+        "fit it, so tell whoever's deciding the meal, and try again once it's decided.",
         is_error=True,
     )
 
@@ -1186,7 +1186,7 @@ async def test_a_call_voting_since_the_needs_draft_gets_save_needs_words_and_not
     await answer_in(house)
     row = draft_id(await tool(house, "draft_dietary_needs", SAMPLES["draft_dietary_needs"]))
     await vote(house)
-    with pytest.raises(EventRuleViolation, match="A call you're in is voting now"):
+    with pytest.raises(EventRuleViolation, match="while a call you're in is voting"):
         await confirm(house, "Kim", row)
     assert (await house.refresh("Kim")).dietary_needs == frozenset()
     assert (await draft(house, row)).used_at is None

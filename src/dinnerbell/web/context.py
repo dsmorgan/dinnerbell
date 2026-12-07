@@ -17,6 +17,7 @@ from dinnerbell.services.guests import JoinLimiter, SlackPeople
 from dinnerbell.services.health import SchedulerState, SlackState
 from dinnerbell.services.local_weather import WeatherSource
 from dinnerbell.services.sign_in_codes import WrongCodes
+from dinnerbell.services.taps import TapOrder
 from dinnerbell.web.oidc import OIDCClient
 from dinnerbell.web.signing import SignedPayload
 
@@ -57,6 +58,8 @@ class AppContext:
     """Joins from Sign in with Slack, per Slack user (#38)."""
     wrong_codes: WrongCodes = field(default_factory=WrongCodes)
     """Wrong sign-in codes from every address (spec 6.15)."""
+    need_taps: TapOrder = field(default_factory=TapOrder)
+    """The order each page's taps on dietary needs were made in."""
     vapid_public_key: str = ""
     """The web push public key, base64url, for **Turn on notifications** (spec 6.15)."""
     weather: WeatherSource | None = None

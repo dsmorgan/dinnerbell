@@ -11,6 +11,10 @@ names the one that changed, and the route changes only that one. The answer is J
 - ``text``: what to say beside the setting.
 - ``undo``: whether to offer **Undo** with it: only for a change this tap made.
 
+Dietary needs also send ``page``, a random ID of the page, and ``tap``, its count of taps, so the last
+tap is the one stored (``services.taps``). A page from before that, or one without scripts, sends
+neither. The page ID is never logged.
+
 A refusal is a 409 with the same body. Without scripts, the browser posts the whole form and gets
 a page, as before.
 """
@@ -27,7 +31,10 @@ from dinnerbell.domain.members import Member
 from dinnerbell.services.preferences import settings_on
 
 Changed = Annotated[str, Form(max_length=20)]
+PageId = Annotated[str, Form(pattern=r"^([0-9a-f]{32})?$")]
+TapNumber = Annotated[int, Form(ge=0, le=999_999_999)]
 SAVED = "Saved"
+CHANGED_SINCE = "Saved, but changed on another page since."
 RELOAD = "Reload the page and try again."
 NEXT_PAGE = "Saved. Your next page shows the change."
 """Fun mode's files load with a page, so the page it's changed on stays as it is."""

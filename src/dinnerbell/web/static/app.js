@@ -1011,19 +1011,31 @@
   // A form's changes go one at a time, in order, so the last one tapped is the one stored. A second
   // tap on a control whose first is still waiting replaces it. A control with a change on its way
   // keeps what was tapped until that change is answered. Leaving the page is the exception: what's
-  // waiting goes out at once, beside a change already on its way, and the server may take two of the
-  // same setting in either order.
+  // waiting goes out at once, beside a change already on its way.
   //
   // No answer (the connection dropped, it took too long, or a server or proxy error) doesn't mean it
-  // wasn't saved. The next answer says what's stored, or with nothing else to send, this page read
-  // again does. If that fails too, the control shows neither on nor off until something says.
+  // wasn't saved, or won't be. The next answer says what's stored, or with nothing else to send, this
+  // page read again does. If that fails too, the control shows neither on nor off until something
+  // says.
+  //
+  // In a form marked data-in-order (dietary needs), each change also carries this page's ID and a
+  // number that goes up. The server leaves out a change older than one it has seen from this page, so
+  // the last tap is stored whatever order they arrive in, and counts a change that comes twice once,
+  // so one that gets no answer is sent once more before anything is said (services/taps.py).
   var AUTOSAVE = "form[data-autosave]";
   var AUTOSAVE_MS = 15000; // as HTMX's timeout in base.html
   var BAR_COLORS = { light: "#faf6f0", dark: "#1c1714" }; // as base.html's theme-color
+  var AGAIN = "No answer yet. Trying again\u2026";
   var CHECKING = "No answer yet. Checking what's saved\u2026";
-  var NOT_STORED = "Not saved. Try again.";
+  var NOT_STORED = "Not saved yet. Try again."; // "yet": the server may still be working on it
   var UNSURE = "This might not have saved.";
   var UNSURE_BANNER = "This might not have saved. Check your connection, then reload the page to see.";
+  var PAGE_ID = Array.prototype.map
+    .call(window.crypto.getRandomValues(new Uint8Array(16)), function (byte) {
+      return (byte + 256).toString(16).slice(1);
+    })
+    .join("");
+  var taps = 0;
   var savers = new WeakMap();
 
   function choices(form) {
@@ -1049,6 +1061,8 @@
         stored: stored.map(valueOf), // what's on, as the server last said
         sending: [],
         waiting: [],
+        newest: {}, // control: the last change tapped on it, which is the one that says how it went
+        crossed: false, // whether leaving sent changes at once, so their answers may cross
         unsure: [], // changes that got no answer, so they may be stored or not
         look: false, // whether `stored` may be out of date, since a change got no answer
         looking: null, // the AbortController of the page being read again
@@ -1066,6 +1080,10 @@
 
   function isPending(saver, control) {
     return has(saver.sending.concat(saver.waiting), control);
+  }
+
+  function isNewest(change) {
+    return saverOf(change.form).newest[change.control] === change;
   }
 
   // Light or dark, on the page it's chosen on: what base.html draws for the choice.
@@ -1198,10 +1216,10 @@
 
   function saveAnswered(change, status, answer) {
     showAnswer(change.form, answer.checked);
-    saidSaved(change);
-    if (isPending(saverOf(change.form), change.control)) {
-      return; // a newer tap on it will say how it went
+    if (!isNewest(change)) {
+      return; // a newer tap on it says how it went
     }
+    saidSaved(change);
     if (status === 409) {
       sayError(change, answer.text).firstElementChild.setAttribute("role", "alert");
       return;
@@ -1218,7 +1236,7 @@
   // The server answered, but didn't take it: an expired form or session.
   function turnedAway(change) {
     showStored(change.form);
-    if (!isPending(saverOf(change.form), change.control)) {
+    if (isNewest(change)) {
       notSaved(change, "Not saved.", RELOAD);
     }
   }
@@ -1226,11 +1244,19 @@
   function unanswered(change) {
     var saver = saverOf(change.form);
     saver.look = true;
-    if (!isPending(saver, change.control)) {
-      saver.unsure.push(change);
-      sayBeside(change, CHECKING, "save-checking");
-      announce(CHECKING);
+    if (!isNewest(change)) {
+      return;
     }
+    // Once more, first in line, if the server can tell it's the same change.
+    var again = change.form.hasAttribute("data-in-order") && !change.again;
+    if (again) {
+      change.again = true;
+      saver.waiting.unshift(change);
+    } else {
+      saver.unsure.push(change);
+    }
+    sayBeside(change, again ? AGAIN : CHECKING, "save-checking");
+    announce(again ? AGAIN : CHECKING);
   }
 
   // Nothing says what's stored, so claim neither: a box shows mixed, and radios show none chosen. The
@@ -1277,6 +1303,7 @@
       controller.abort();
     }, AUTOSAVE_MS);
     saver.look = false;
+    saver.crossed = false;
     saver.looking = controller;
     showSaving(form);
     window
@@ -1348,7 +1375,10 @@
         showSaving(change.form);
         if (result.answer) {
           saveAnswered(change, result.status, result.answer);
-        } else if (!result.status || result.status >= 500 || saver.look) {
+        } else if (!result.status || result.status >= 500) {
+          unanswered(change);
+        } else if (saver.look) {
+          change.again = true; // turned away, so there's no use, but an earlier one may be stored
           unanswered(change);
         } else {
           turnedAway(change);
@@ -1373,7 +1403,7 @@
         saver.look = true; // still to do, unless this change is answered
       }
       sendChange(saver.waiting.shift());
-    } else if (saver.look) {
+    } else if (saver.look || saver.crossed) {
       lookUp(form);
     }
   }
@@ -1388,20 +1418,27 @@
     if (input.checked) {
       body.set(input.name, input.value);
     }
+    taps += 1;
+    if (form.hasAttribute("data-in-order")) {
+      body.set("page", PAGE_ID);
+      body.set("tap", String(taps));
+    }
     function another(change) {
       return change.control !== control;
     }
     saver.waiting = saver.waiting.filter(another);
     saver.unsure = saver.unsure.filter(another);
-    saver.waiting.push({
+    saver.newest[control] = {
       form: form,
       input: input,
       control: control,
       id: form.action + " " + control,
       on: input.checked,
       undo: Boolean(undo),
+      again: false, // whether it's been sent a second time
       body: body,
-    });
+    };
+    saver.waiting.push(saver.newest[control]);
     lineOf(input).textContent = "";
     showMode(form);
     sendNext(form);
@@ -1417,7 +1454,9 @@
   // Leaving the page: send what's still waiting now.
   window.addEventListener("pagehide", function () {
     document.querySelectorAll(AUTOSAVE).forEach(function (form) {
-      saverOf(form).waiting.splice(0).forEach(sendChange);
+      var saver = saverOf(form);
+      saver.crossed = saver.crossed || saver.sending.length + saver.waiting.length > 1;
+      saver.waiting.splice(0).forEach(sendChange);
     });
   });
 
