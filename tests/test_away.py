@@ -517,6 +517,7 @@ def test_preferences_sets_and_clears_away_days(admin: TestClient, migrated: Sett
     ):
         refused = submit(admin, "/preferences/away", {"first": first, "last": last})
         assert refused.status_code == 400 and why in page(refused), why
+        assert 'class="pref"' in refused.text and page(refused).count(why) == 1  # not on each rating too (#419)
     assert window(migrated, "admin@example.com") == (FRI, SAT)
     assert submit(admin, "/preferences/away/clear").status_code == 303
     assert window(migrated, "admin@example.com") == (None, None)
