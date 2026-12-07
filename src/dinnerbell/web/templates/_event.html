@@ -3,7 +3,11 @@
     error, or announce: what a screen reader hears once a successful action swaps it in (#336).
     Every action is a small form that HTMX posts, swapping this card in place. The card's
     hx-sync lets a second tap replace one still in flight, so the last tap is the one shown and
-    saved. -#}
+    saved.
+    The order is one for every state, and each block shows only in the states it's for, so a card
+    leads with what its state needs: your answer and going out while answers are open, the tie or
+    the proposals while voting, the decision once there is one. Who's in comes after, then inviting
+    a guest, then everything the coordinator and admins do to the call as a whole. -#}
 {#- Each button's id is stable across swaps, so HTMX puts focus back on it: the path after the
     event, plus the field that tells its siblings apart. Vote and Voted share one, and so does a way
     and clearing it (#212): ``way`` names the way when the posted mode is "either". An admin
@@ -214,11 +218,6 @@
   </div>
   {% endif %}
 
-  {#- While voting with nobody coordinating, anyone may still take the vote in hand (#149). -#}
-  {% if v.can.claim and e.state.value == "voting" %}
-  <div class="button-row">{{ act(e.id, base ~ "/coordinate", labels.COORDINATE, "button small") }}</div>
-  {% endif %}
-
   {#- Going out (#57): the places nominated so far, and a way to nominate one, while answers are open. -#}
   {% if not v.offer and e.state.value == "collecting" and (v.nominations or v.can.nominate) %}
   <h3>Going out?</h3>
@@ -274,78 +273,6 @@
     </div>
     {% endif %}
   </div>
-  {% endif %}
-
-  {#- Each guest once (#238): on the roster, marked as a guest, with what the viewer may do for
-      them. A guest with no answer yet gets a row while answers are open, and one no longer
-      invited (taken off, removed, or switched off) keeps "Guest" on their answer's row. -#}
-  {% if v.roster or v.waiting_on or (v.unanswered_guests and e.state.value == "collecting") %}
-  <h3>Who's in <span class="muted small">· {{ v.head_count }} eating</span></h3>
-  <ul class="roster">
-    {% for r in v.roster %}
-    {% set g = v.guest(r.member.id) %}
-    <li class="status-{{ r.status.value }}">
-      <strong>{{ r.member.name }}</strong>
-      <span class="chip status">{{ r.status.value|capitalize }}</span>
-      {% if g %}{{ guest_of(g) }}{% elif r.member.id in v.guest_ids %}<span class="small muted guest-of">Guest</span>{% endif %}
-      {% if r.away_until %}<span class="chip away">{{ labels.away_marker(r.away_until, capital=True) }}</span>{% endif %}
-      {% if r.late %}<span class="chip late">Joined late{% if r.status.value == "out" %}, not taking part{% elif r.vote_counts %}, vote counts{% endif %}</span>{% endif %}
-      {% if r.guests %}<span class="chip">+{{ r.guests }} guest{{ "" if r.guests == 1 else "s" }}{% if r.guest_needs %}: {{ r.guest_needs|join(", ") }}{% endif %}</span>{% endif %}
-      {% for o in r.offers %}<span class="chip offer">{{ labels.OFFERED_LABELS[o] }}</span>{% endfor %}
-      {% if r.going_out %}<span class="chip offer">{{ labels.WOULD_GO_OUT }}</span>{% endif %}
-      {% if r.eat_from or r.eat_until %}<span class="small muted time">{{ r.eat_from|wall }}{% if r.eat_until %}–{{ r.eat_until|wall }}{% endif %}</span>{% endif %}
-      {% if r.suggestions %}<div class="small">Suggests {{ r.suggestions|join(", ") }}</div>{% endif %}
-      {% if r.note %}<div class="small muted note">{{ r.note }}</div>{% endif %}
-      {% if g %}{{ guest_controls(g, e, base) }}{% endif %}
-    </li>
-    {% endfor %}
-    {% if e.state.value == "collecting" %}
-    {% for g in v.unanswered_guests %}
-    <li class="status-none">
-      <strong>{{ g.person.name }}</strong>
-      <span class="chip status">No answer yet</span>
-      {{ guest_of(g) }}
-      {{ guest_controls(g, e, base) }}
-    </li>
-    {% endfor %}
-    {% endif %}
-  </ul>
-  {% if v.waiting_on and e.state.value == "collecting" %}<p class="small muted">Waiting on {{ v.waiting_on|map(attribute="name")|join(", ") }}.</p>{% endif %}
-  {% endif %}
-
-  {% if v.can.invite %}
-  <details class="details-form">
-    <summary class="small">Invite a guest</summary>
-    <form method="post" autocomplete="off" action="{{ base }}/guests" hx-post="{{ base }}/guests" {{ swap|safe }} class="stack">
-      {{ hidden() }}
-      <input type="hidden" name="run" value="{{ e.run }}">
-      <p class="small muted">Guests eat with you and can pitch in, but don't vote, suggest, or coordinate. If they have no Slack, you answer for them here.</p>
-      {% if v.invitable %}
-      <label class="field"><span>A saved guest</span>
-        <select name="guest_id"><option value="">{{ labels.NO_SAVED_GUEST }}</option>{% for g in v.invitable %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>
-      </label>
-      {% endif %}
-      <label class="field"><span>Someone new</span><input type="text" name="name" maxlength="80"></label>
-      {% if v.dietary_tags %}
-      <fieldset class="field"><legend>Their dietary needs</legend>
-        <div class="chip-picker">
-          {% for tag in v.dietary_tags %}<label class="chip-toggle"><input type="checkbox" name="needs" value="{{ tag.id }}"><span>{{ tag.name }}</span></label>{% endfor %}
-        </div>
-      </fieldset>
-      {% endif %}
-      <button type="submit" class="button primary">Invite</button>
-    </form>
-  </details>
-  {% endif %}
-
-  {% if v.can.hand_off and v.hand_off_to %}
-  <form method="post" autocomplete="off" action="{{ base }}/hand-off" hx-post="{{ base }}/hand-off" {{ swap|safe }} class="inline-form">
-    {{ hidden() }}
-    <label class="field compact"><span>Hand off coordinating</span>
-      <select name="member_id" required><option value="">{{ labels.CHOOSE_SOMEONE }}</option>{% for m in v.hand_off_to %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select>
-    </label>
-    <button type="submit" class="button small">Hand off</button>
-  </form>
   {% endif %}
 
   {% if v.proposals and e.state.value == "voting" and not v.choosing_going_out %}
@@ -458,27 +385,6 @@
   {% endif %}
   {% endif %}
 
-  {% if v.late and e.state.value == "voting" %}
-  <h3>Joined late</h3>
-  <p class="small muted">Their votes show, but count only if the coordinator says so. Their own needs and stances don't rule out proposals.</p>
-  <ul class="roster late">
-    {% for l in v.late %}
-    <li>
-      <strong>{{ l.member.name }}</strong>
-      <span class="chip">{{ "Taking part" if l.taking_part else "Not taking part" }}</span>
-      <span class="chip">{{ "Vote counts" if l.vote_counts else "Vote doesn't count" }}</span>
-      {#- An admin can't flip the coordinator's own switches; they reassign coordinating instead. -#}
-      {% if v.can.switch_late and (l.member.id != e.coordinator_id or principal.member.id == e.coordinator_id) %}
-      <div class="button-row" role="group" aria-label="Switches for {{ l.member.name }}">
-        {{ act(e.id, base ~ "/late/" ~ l.member.id, "Taking part", "button small choice", {"switch": "part", "on": "0" if l.taking_part else "1", "run": e.run}, pressed=l.taking_part) }}
-        {{ act(e.id, base ~ "/late/" ~ l.member.id, "Vote counts", "button small choice", {"switch": "vote", "on": "0" if l.vote_counts else "1", "run": e.run}, pressed=l.vote_counts) }}
-      </div>
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-
   {% if v.decision %}
   {% set d = v.decision %}
   <div class="decision">
@@ -580,6 +486,104 @@
     </details>
     {% endif %}
   </div>
+  {% endif %}
+
+  {#- Each guest once (#238): on the roster, marked as a guest, with what the viewer may do for
+      them. A guest with no answer yet gets a row while answers are open, and one no longer
+      invited (taken off, removed, or switched off) keeps "Guest" on their answer's row. -#}
+  {% if v.roster or v.waiting_on or (v.unanswered_guests and e.state.value == "collecting") %}
+  <h3>Who's in <span class="muted small">· {{ v.head_count }} eating</span></h3>
+  <ul class="roster">
+    {% for r in v.roster %}
+    {% set g = v.guest(r.member.id) %}
+    <li class="status-{{ r.status.value }}">
+      <strong>{{ r.member.name }}</strong>
+      <span class="chip status">{{ r.status.value|capitalize }}</span>
+      {% if g %}{{ guest_of(g) }}{% elif r.member.id in v.guest_ids %}<span class="small muted guest-of">Guest</span>{% endif %}
+      {% if r.away_until %}<span class="chip away">{{ labels.away_marker(r.away_until, capital=True) }}</span>{% endif %}
+      {% if r.late %}<span class="chip late">Joined late{% if r.status.value == "out" %}, not taking part{% elif r.vote_counts %}, vote counts{% endif %}</span>{% endif %}
+      {% if r.guests %}<span class="chip">+{{ r.guests }} guest{{ "" if r.guests == 1 else "s" }}{% if r.guest_needs %}: {{ r.guest_needs|join(", ") }}{% endif %}</span>{% endif %}
+      {% for o in r.offers %}<span class="chip offer">{{ labels.OFFERED_LABELS[o] }}</span>{% endfor %}
+      {% if r.going_out %}<span class="chip offer">{{ labels.WOULD_GO_OUT }}</span>{% endif %}
+      {% if r.eat_from or r.eat_until %}<span class="small muted time">{{ r.eat_from|wall }}{% if r.eat_until %}–{{ r.eat_until|wall }}{% endif %}</span>{% endif %}
+      {% if r.suggestions %}<div class="small">Suggests {{ r.suggestions|join(", ") }}</div>{% endif %}
+      {% if r.note %}<div class="small muted note">{{ r.note }}</div>{% endif %}
+      {% if g %}{{ guest_controls(g, e, base) }}{% endif %}
+    </li>
+    {% endfor %}
+    {% if e.state.value == "collecting" %}
+    {% for g in v.unanswered_guests %}
+    <li class="status-none">
+      <strong>{{ g.person.name }}</strong>
+      <span class="chip status">No answer yet</span>
+      {{ guest_of(g) }}
+      {{ guest_controls(g, e, base) }}
+    </li>
+    {% endfor %}
+    {% endif %}
+  </ul>
+  {% if v.waiting_on and e.state.value == "collecting" %}<p class="small muted">Waiting on {{ v.waiting_on|map(attribute="name")|join(", ") }}.</p>{% endif %}
+  {% endif %}
+
+  {% if v.late and e.state.value == "voting" %}
+  <h3>Joined late</h3>
+  <p class="small muted">Their votes show, but count only if the coordinator says so. Their own needs and stances don't rule out proposals.</p>
+  <ul class="roster late">
+    {% for l in v.late %}
+    <li>
+      <strong>{{ l.member.name }}</strong>
+      <span class="chip">{{ "Taking part" if l.taking_part else "Not taking part" }}</span>
+      <span class="chip">{{ "Vote counts" if l.vote_counts else "Vote doesn't count" }}</span>
+      {#- An admin can't flip the coordinator's own switches; they reassign coordinating instead. -#}
+      {% if v.can.switch_late and (l.member.id != e.coordinator_id or principal.member.id == e.coordinator_id) %}
+      <div class="button-row" role="group" aria-label="Switches for {{ l.member.name }}">
+        {{ act(e.id, base ~ "/late/" ~ l.member.id, "Taking part", "button small choice", {"switch": "part", "on": "0" if l.taking_part else "1", "run": e.run}, pressed=l.taking_part) }}
+        {{ act(e.id, base ~ "/late/" ~ l.member.id, "Vote counts", "button small choice", {"switch": "vote", "on": "0" if l.vote_counts else "1", "run": e.run}, pressed=l.vote_counts) }}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if v.can.invite %}
+  <details class="details-form">
+    <summary class="small">Invite a guest</summary>
+    <form method="post" autocomplete="off" action="{{ base }}/guests" hx-post="{{ base }}/guests" {{ swap|safe }} class="stack">
+      {{ hidden() }}
+      <input type="hidden" name="run" value="{{ e.run }}">
+      <p class="small muted">Guests eat with you and can pitch in, but don't vote, suggest, or coordinate. If they have no Slack, you answer for them here.</p>
+      {% if v.invitable %}
+      <label class="field"><span>A saved guest</span>
+        <select name="guest_id"><option value="">{{ labels.NO_SAVED_GUEST }}</option>{% for g in v.invitable %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>
+      </label>
+      {% endif %}
+      <label class="field"><span>Someone new</span><input type="text" name="name" maxlength="80"></label>
+      {% if v.dietary_tags %}
+      <fieldset class="field"><legend>Their dietary needs</legend>
+        <div class="chip-picker">
+          {% for tag in v.dietary_tags %}<label class="chip-toggle"><input type="checkbox" name="needs" value="{{ tag.id }}"><span>{{ tag.name }}</span></label>{% endfor %}
+        </div>
+      </fieldset>
+      {% endif %}
+      <button type="submit" class="button primary">Invite</button>
+    </form>
+  </details>
+  {% endif %}
+
+  {#- While voting with nobody coordinating, anyone may still take the vote in hand (#149). -#}
+  {% if v.can.claim and e.state.value == "voting" %}
+  <div class="button-row">{{ act(e.id, base ~ "/coordinate", labels.COORDINATE, "button small") }}</div>
+  {% endif %}
+
+  {% if v.can.hand_off and v.hand_off_to %}
+  <form method="post" autocomplete="off" action="{{ base }}/hand-off" hx-post="{{ base }}/hand-off" {{ swap|safe }} class="inline-form">
+    {{ hidden() }}
+    <label class="field compact"><span>Hand off coordinating</span>
+      <select name="member_id" required><option value="">{{ labels.CHOOSE_SOMEONE }}</option>{% for m in v.hand_off_to %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select>
+    </label>
+    <button type="submit" class="button small">Hand off</button>
+  </form>
   {% endif %}
 
   {#- The coordinator moves the decision time while voting (#198); an admin's moves are under Admin. -#}
