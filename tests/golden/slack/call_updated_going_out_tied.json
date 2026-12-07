@@ -10,7 +10,7 @@
     },
     {
       "text": {
-        "text": "Thanks for answering! It's a tie between eating at home and going out. Alex chooses by *6:00 PM*. If nobody does, the household goes out.\nMissed the answers? Tap *I'm in (late)* to join.",
+        "text": "Thanks for answering! It's a tie between eating at home and going out. Alex chooses by *4:45 PM*. If nobody does, the household goes out.\nMissed the answers? Tap *I'm in (late)* to join.",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -93,5 +93,5 @@
       "type": "actions"
     }
   ],
-  "text": "Dinner call · Thursday, Oct 22: Thanks for answering! It's a tie between eating at home and going out. Alex chooses by 6:00 PM. If nobody does, the household goes out."
+  "text": "Dinner call · Thursday, Oct 22: Thanks for answering! It's a tie between eating at home and going out. Alex chooses by 4:45 PM. If nobody does, the household goes out."
 }

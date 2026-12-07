@@ -271,8 +271,9 @@ NOMINATIONS = (
     note.NominationInfo(61, "Taco Place", SAM),
     note.NominationInfo(62, labels.DINNERBELL_PICKS, KIM, dinnerbell_picks=True),
 )
-TIED = replace(VOTING, going_out=GoingOut.TIED, going_out_due_at=ROLES_DUE)
-"""The answers tied between eating at home and going out: Alex chooses by 6:00 PM."""
+TIE_DUE = datetime(2026, 10, 22, 21, 45, tzinfo=UTC)
+TIED = replace(VOTING, going_out=GoingOut.TIED, going_out_due_at=TIE_DUE)
+"""The answers tied between eating at home and going out: Alex chooses by 4:45 PM."""
 GOING_OUT = replace(VOTING, going_out=GoingOut.OUT)
 OUT_PROPOSALS = (
     note.ProposalInfo(
@@ -826,7 +827,7 @@ NOMINATING_VIEW = replace(
 """Sam nominated Taco Place, so has **I'll go out** on; Kim asked Dinnerbell to pick (#57)."""
 TIED_VIEW = replace(
     VOTING_VIEW,
-    event=replace(VOTING_VIEW.event, going_out=GoingOut.TIED, going_out_due_at=ROLES_DUE),
+    event=replace(VOTING_VIEW.event, going_out=GoingOut.TIED, going_out_due_at=TIE_DUE),
     info=TIED,
     can=Permissions(choose_going_out=True, cancel=True),
     proposals=(),
