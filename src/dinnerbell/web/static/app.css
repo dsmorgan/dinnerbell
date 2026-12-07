@@ -546,8 +546,10 @@ html { scroll-padding-top: calc(var(--topbar-height) + 0.75rem); }
 /* On a short screen, the top bar scrolls away with the page (#336), and so does its open menu, so
    every item is in reach. 30rem is 480px: shorter than any phone's portrait screen, an iPhone SE's
    included, and taller than any phone's landscape one, up to 430px. An anchor then stops at the top
-   of the screen, and the test instance's banner scrolls away with the bar. */
-@media (max-height: 30rem) {
+   of the screen, and the test instance's banner scrolls away with the bar. A screen under 20rem
+   wide does the same: a phone zoomed in, where the row can wrap and the bar is taller than
+   --topbar-height. */
+@media (max-height: 30rem), (max-width: 19.99rem) {
   .topbar { position: relative; }
   .menu-panel { max-height: none; }
   html { scroll-padding-top: 0; }
@@ -751,7 +753,7 @@ ins { color: var(--ok); text-decoration: none; }
 .save-error { color: var(--danger); margin: 0 0 0.35rem; }
 .save-banner { position: sticky; top: var(--topbar-height); z-index: 2; margin: 0; border-radius: 0; text-align: center; }
 .save-banner[hidden] { display: none; }
-@media (max-height: 30rem) { .save-banner { top: 0; } }
+@media (max-height: 30rem), (max-width: 19.99rem) { .save-banner { top: 0; } }
 .chip.veto { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 .pref:target { background: var(--accent-soft); border-radius: var(--radius-input); }
 
