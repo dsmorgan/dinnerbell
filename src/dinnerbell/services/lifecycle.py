@@ -378,6 +378,15 @@ async def _open_scheduled(db: AsyncSession, event: Event, now: datetime) -> None
 # Deadlines --------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class DeadlineMoved:
+    """A deadline the coordinator or an admin moved, for the words that say so."""
+
+    to: datetime
+    during_tie: bool
+    """Someone was choosing after a tie on going out (#57), so nobody was voting."""
+
+
 async def move_window(
     db: AsyncSession, event: Event, window: Window, minutes: int | None, now: datetime
 ) -> tuple[datetime, datetime]:

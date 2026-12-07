@@ -456,6 +456,47 @@ def test_moving_the_decision_time_into_the_past_during_a_tie_does_what_it_asks(c
     assert earlier_asks(gone) == labels.web_confirm(labels.EARLIER_TITLE, labels.EARLIER_CLOSES)  # a vote again
 
 
+def heard(html: str) -> str:
+    """What a screen reader hears once the card is swapped in."""
+    (said,) = re.findall(r'data-announce="([^"]*)"', unescape(html))
+    return said
+
+
+OUT_NOW = "The time to choose is up, and the household is going out."
+
+
+@pytest.mark.parametrize("who", [KIM, "admin"])
+def test_moving_the_decision_time_during_a_tie_is_heard_as_what_it_did(call: Call, who: str) -> None:
+    """The coordinator's buttons, and the admin's under **Admin**. Nobody's voting, so neither says so."""
+    tied(call)
+
+    def move(shift: str) -> str:
+        path, window = ("decision-time", {}) if who == KIM else ("admin/deadline", {"window": "vote"})
+        return heard(call.do(who, path, {"shift": shift} | window))
+
+    assert move("plus15") == "The decision time is 15 minutes later."  # 3:30
+    assert move("plus30") == "The decision time is 30 minutes later."  # 4:00
+    for _ in range(5):
+        assert move("minus15") == "The decision time is 15 minutes earlier."  # to 2:45
+    call.clock.advance(timedelta(minutes=10))
+    assert move("minus15") == OUT_NOW  # to 2:30, at 2:40
+    assert rows(call.settings, EventRow)[0].going_out == "out" and call.state == "voting"
+    assert move("plus15") == "Voting closes 15 minutes later."  # a vote among the places now
+
+
+def test_an_admin_closing_a_tie_now_is_heard_as_going_out(call: Call) -> None:
+    tied(call)
+    assert heard(call.do("admin", "admin/deadline", {"window": "vote", "shift": "close"})) == OUT_NOW
+
+
+def test_only_the_coordinators_earlier_move_asks_first(call: Call) -> None:
+    """An admin's moves, under **Admin**, happen at once (spec 11)."""
+    tied(call)
+    assert earlier_asks(call.see(KIM)).startswith(labels.EARLIER_TITLE_TIED)
+    admins = unescape(call.see("admin"))
+    assert 'value="minus15"' in admins and labels.EARLIER_TITLE_TIED not in admins
+
+
 def test_every_control_on_the_tie_card_has_its_own_id(call: Call) -> None:
     """HTMX puts focus back by ID, so **Go out** and **Stay in** can't share one."""
     tied(call)

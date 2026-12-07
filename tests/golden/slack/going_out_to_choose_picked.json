@@ -2,7 +2,7 @@
   "blocks": [
     {
       "text": {
-        "text": "*You're coordinating dinner on Thursday, Oct 22.* Nobody had claimed it, so Dinnerbell picked you at random.\n\n*Dinner on Thursday, Oct 22 is a tie: stay in or go out?*\n2 each way. Choose by *6:00 PM*.\nIf nobody chooses, the household goes out.\n\n*Can't do it?* Hand it off on the call's page.",
+        "text": "*You're coordinating dinner on Thursday, Oct 22.* Nobody had claimed it, so Dinnerbell picked you at random.\n\n*Dinner on Thursday, Oct 22 is a tie: stay in or go out?*\n2 each way. Choose by *4:45 PM*.\nIf nobody chooses, the household goes out.\n\n*Can't do it?* Hand it off on the call's page.",
         "type": "mrkdwn"
       },
       "type": "section"

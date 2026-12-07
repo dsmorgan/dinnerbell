@@ -562,9 +562,9 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
     "going_out_no_place": lambda: note.GoingOutNoPlace(VOTING, SAM),
     "going_out_at_home": lambda: note.GoingOutAtHome(event(), SAM, ROLES_DUE),
     "coordinator_picked_going_out": lambda: note.CoordinatorPicked(replace(GOING_OUT, coordinator=KIM), KIM),
-    "going_out_to_choose": lambda: note.GoingOutToChoose(replace(VOTING, coordinator=KIM), KIM, ROLES_DUE, 2),
+    "going_out_to_choose": lambda: note.GoingOutToChoose(replace(VOTING, coordinator=KIM), KIM, TIE_DUE, 2),
     "going_out_to_choose_picked": lambda: note.GoingOutToChoose(
-        replace(VOTING, coordinator=KIM), KIM, ROLES_DUE, 2, picked=True
+        replace(VOTING, coordinator=KIM), KIM, TIE_DUE, 2, picked=True
     ),
     "call_updated_going_out": lambda: note.CallUpdated(
         event(), OUT_ROSTER, (LEE,), head_count=3, nominations=NOMINATIONS, at_home=1, going_out=2
@@ -962,6 +962,7 @@ VIEWS: dict[str, Callable[[], dict[str, Any]]] = {
     "close_modal": lambda: close_modal(COLLECTING_VIEW, replace(CALL_OFF_ORIGIN, window=Window.RESPOND)),
     "close_modal_vote": lambda: close_modal(VOTING_VIEW, replace(CALL_OFF_ORIGIN, window=Window.VOTE)),
     "decision_time_modal": lambda: decision_time_modal(VOTING_VIEW, CALL_OFF_ORIGIN),
+    "decision_time_modal_tied": lambda: decision_time_modal(TIED_VIEW, CALL_OFF_ORIGIN),
     "lock_modal": lambda: pick_modal(VOTING_VIEW, ids.PickChoice.LOCK, "Siam Garden", PICK_ORIGIN),
     "break_tie_modal": lambda: pick_modal(VOTING_VIEW, ids.PickChoice.BREAK_TIE, "Siam <Garden>", PICK_ORIGIN),
     "home": lambda: home_view(TodayView(DAY, [COLLECTING_VIEW], tuple(Slot)), HomeLinks(BASE_URL)),

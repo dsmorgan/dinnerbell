@@ -97,7 +97,7 @@ async def test_the_coordinator_moves_the_decision_time_later_and_earlier(house: 
     sam = house["Sam"]
     view = await act(house, event_views.event_view, sam, event_id)
     assert (view.can.move_vote, view.can.move_window) == (True, None)  # not an admin's controls
-    moved = await act(house, coordinator.move_decision_time, sam, event_id, 30, run=1)
+    moved = (await act(house, coordinator.move_decision_time, sam, event_id, 30, run=1)).to
     assert moved == (await house.event(event_id)).vote_deadline == VOTE_BY + timedelta(minutes=30)
     await act(house, coordinator.move_decision_time, sam, event_id, -15, run=1)
     assert (await house.event(event_id)).vote_deadline == VOTE_BY + timedelta(minutes=15)
@@ -127,7 +127,7 @@ async def test_moving_it_into_the_past_decides_now(house: House) -> None:
     event_id = await to_voting(house, "Sam", "Lee", coordinator_name="Sam")
     house.clock.now = VOTE_BY - timedelta(minutes=10)
     moved = await act(house, coordinator.move_decision_time, house["Sam"], event_id, -15, run=1)
-    assert moved == house.clock()
+    assert (moved.to, moved.during_tie) == (house.clock(), False)
     assert (await house.event(event_id)).state is EventState.DECIDED
 
 

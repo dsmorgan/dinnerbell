@@ -893,7 +893,9 @@ def pick_modal(v: EventView, choice: ids.PickChoice, item: str, origin: ids.View
 def decision_time_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     """**Move the decision time** from the ⋯ menu while voting: the time it is now, and how far
     to move it (``labels.DECISION_TIME_SHIFTS``). ``origin.run`` is the run of the call, which
-    saving checks again."""
+    saving checks again. After a tie on going out (#57), nobody's voting until someone chooses, so
+    it says what an earlier time does then."""
+    tied = v.choosing_going_out
     deadline = v.event.vote_deadline
     closes = local_clock(deadline, v.info.timezone) if deadline is not None else "the decision time"
     if v.info.early:
@@ -901,8 +903,10 @@ def decision_time_modal(v: EventView, origin: ids.ViewOrigin) -> dict[str, Any]:
     shifts: Block = {"type": "radio_buttons", "options": [option(w, k) for k, w in labels.SHIFT_WORDS.items()]}
     blocks = [
         _intro(v),
-        section(f"Voting closes at *{closes}*."),
-        _input("shift", "How far", shifts, optional=False, hint=labels.EARLIER_CLOSES),
+        section(f"The decision time is *{closes}*." if tied else f"Voting closes at *{closes}*."),
+        _input(
+            "shift", "How far", shifts, optional=False, hint=labels.EARLIER_SETTLES if tied else labels.EARLIER_CLOSES
+        ),
     ]
     return _modal(labels.MOVE_DECISION_TIME, ids.DECISION_TIME_VIEW, origin, blocks, "Move it")
 

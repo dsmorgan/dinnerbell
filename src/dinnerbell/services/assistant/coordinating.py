@@ -95,7 +95,7 @@ from dinnerbell.domain.events import (
     shifted_deadline,
 )
 from dinnerbell.domain.going_out import check_can_choose
-from dinnerbell.domain.labels import DECISION_TIME_SHIFTS, SHIFT_WORDS
+from dinnerbell.domain.labels import DECISION_TIME_SHIFTS, SHIFT_WORDS, choosing_ended
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
 from dinnerbell.services import call_context as cc
@@ -669,7 +669,9 @@ async def decision_time(
     if moved == current:
         raise ToolRefusal(NOTHING_TO_DO)
     when, slot = _words(event, today)
-    lines = decision_time_lines(_wall(ctx, current), _wall(ctx, moved), earlier=minutes < 0)
+    lines = decision_time_lines(
+        _wall(ctx, current), _wall(ctx, moved), earlier=minutes < 0, tied=event.choosing_going_out
+    )
     payload = {"minutes": minutes, "from": current.isoformat()}
     return DraftSpec(
         DraftKind.DECISION_TIME, payload, decision_time_title(SHIFT_WORDS[shift], slot=slot, when=when), lines, event
@@ -800,7 +802,11 @@ async def confirm(
             if event.vote_deadline is None or event.vote_deadline.isoformat() != payload["from"]:
                 raise _stale("The decision time moved since the draft. Ask the assistant again.")
             moved = await coordinator.move_decision_time(db, actor, event.id, int(payload["minutes"]), run=run, now=now)
-            at = _wall(await load(db, event), moved)
+            after = await EventRepository(db).get(actor.household_id, event.id)
+            ended = choosing_ended(after, f" for {when}'s {slot.value}") if moved.during_tie and after else None
+            if ended is not None:  # nobody can choose any more, and the vote has a time of its own (#57)
+                return ActionConfirmed(event.id, f"Confirmed. {ended}")
+            at = _wall(await load(db, event), moved.to)
             return ActionConfirmed(
                 event.id, f"Confirmed. The decision time for {when}'s {slot.value} call is {clock(at)}."
             )

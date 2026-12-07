@@ -1903,8 +1903,9 @@ DRAFT_DECISION_TIME = Tool(
     name="draft_decision_time",
     description=(
         COORDINATOR + "Draft moving a voting call's decision time: plus15 or plus30 minutes later, or minus15 "
-        "minutes earlier, one move at a time, never past 23:59. Earlier can close voting at once. To close it now, "
-        "use draft_close_window." + CONFIRMS
+        "minutes earlier, one move at a time, never past 23:59. Earlier can close voting at once, or, after a tie "
+        "on going out, end the time to choose, so the household goes out. To close voting now, use draft_close_window."
+        + CONFIRMS
     ),
     input_schema={
         "type": "object",
