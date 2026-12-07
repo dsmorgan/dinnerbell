@@ -748,6 +748,9 @@ Today and a call's own page show the same card (`_event.html`), which leads with
 
 What the coordinator does to the call as a whole comes last, in every state: **Hand off coordinating**, **Move the decision time**, **Start the vote now** or **Decide now**, and **Call it off**. An admin's box follows it.
 
+- **Nothing empty.** A call that's scheduled, called off, or ended with everyone on their own shows its roster only if someone's in; while answers are open, it always shows who's out and who Dinnerbell is waiting on. **Change the plan** has no role form when the way has no roles, as going out doesn't, and neither it nor the admin's box shows with nothing in it.
+- **Called off.** The badge says **Called off**, and so does Slack's Home, for the state stored as `cancelled`. One muted line says what the plan was, such as "The plan was Taco Place, pickup."; the roles and the count of who's eating go, and the roster's heading is "Who was in". **Start {slot} again** is secondary, and asks first, saying that the household gets a new call now and answers so far stay, or, for a later day's call that was never posted, when it posts.
+
 ### Fun mode
 
 Fun mode (FR-62, #153) is **Dinnerbone's Den**: Dinnerbone, the hamster in the logo, lives in a small den beside the greeting on Today, and at the top of a call's own page, and follows the call. It's on by default. Members turn it off on Preferences, and guests on their dietary-needs page.

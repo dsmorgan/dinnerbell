@@ -11,7 +11,7 @@
     {
       "block_id": "event-9",
       "text": {
-        "text": "*Breakfast* · Cancelled\nYou're in. You're bringing 1 guest. You offered to cook.\nCalled off by Alex. “Pizza at Grandma's”",
+        "text": "*Breakfast* · Called off\nYou're in. You're bringing 1 guest. You offered to cook.\nCalled off by Alex. “Pizza at Grandma's”",
         "type": "mrkdwn"
       },
       "type": "section"

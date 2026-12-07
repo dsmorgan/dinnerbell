@@ -455,7 +455,7 @@ def _call_status(event: note.EventInfo, *, picks: str = "posted below") -> str:
             reason = f" “{event.end_note}”" if event.end_note else ""
             return f"Called off by {event.ended_by.name}.{reason}"
         case EventState.CANCELLED:
-            return "This call was cancelled."
+            return "This call was called off."
         case _:
             return "This call opens soon."
 

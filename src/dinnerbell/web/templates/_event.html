@@ -130,7 +130,7 @@
     {%- elif e.state.value == "abandoned" and e.end_reason and e.end_reason.value == "missed" %}Missed: it got too late to decide this one.
     {%- elif e.state.value == "abandoned" %}Everyone's on their own{% if e.end_reason and e.end_reason.value == "no_coverage" %}: nothing worked for everyone who could make it{% endif %}.
     {%- elif e.state.value == "cancelled" and v.info.ended_by %}Called off by {{ v.info.ended_by.name }}.{% if v.info.end_note %} <q class="end-note">{{ v.info.end_note }}</q>{% endif %}
-    {%- elif e.state.value == "cancelled" %}This call was cancelled.
+    {%- elif e.state.value == "cancelled" %}This call was called off.
     {%- endif %}
     {% if v.info.coordinator %}Coordinator: {{ v.info.coordinator.name }}.{% elif e.state.is_open %}No coordinator yet.{% endif %}
   </p>
@@ -385,7 +385,10 @@
   {% endif %}
   {% endif %}
 
-  {% if v.decision %}
+  {#- A called-off call says what the plan was in a line, so nothing about it reads as still on. -#}
+  {% if v.decision and e.state.value == "cancelled" %}
+  <p class="small muted plan-was">The plan was {{ v.decision.proposal.item.name }}, {{ labels.PLAN_WAYS[v.decision.proposal.mode] }}.</p>
+  {% elif v.decision %}
   {% set d = v.decision %}
   <div class="decision">
     <h3>{% if d.proposal.item.url %}<a href="{{ d.proposal.item.url }}" rel="noopener noreferrer" target="_blank">{{ d.proposal.item.name }}</a>{% else %}{{ d.proposal.item.name }}{% endif %} <span class="chip mode">{{ d.proposal.mode.label }}</span></h3>
@@ -429,7 +432,7 @@
       </form>
     </details>
     {% endif %}
-    {% if v.can.manage %}
+    {% if v.can.manage and (e.state.value == "decided" or v.can.change_place or v.can.correct_place or v.work_roles) %}
     <details class="details-form" id="event-{{ e.id }}-plan">
       <summary class="small">Change the plan</summary>
       {% if e.state.value == "decided" %}
@@ -473,6 +476,8 @@
         {% endif %}
       </form>
       {% endif %}
+      {#- Going out has no roles (#57). -#}
+      {% if v.work_roles %}
       <form method="post" autocomplete="off" action="{{ base }}/assignments" hx-post="{{ base }}/assignments" {{ swap|safe }} class="inline-form">
         {{ hidden() }}
         <label class="field compact"><span>Role</span>
@@ -483,6 +488,7 @@
         </label>
         <button type="submit" class="button small">Assign</button>
       </form>
+      {% endif %}
     </details>
     {% endif %}
   </div>
@@ -490,9 +496,12 @@
 
   {#- Each guest once (#238): on the roster, marked as a guest, with what the viewer may do for
       them. A guest with no answer yet gets a row while answers are open, and one no longer
-      invited (taken off, removed, or switched off) keeps "Guest" on their answer's row. -#}
-  {% if v.roster or v.waiting_on or (v.unanswered_guests and e.state.value == "collecting") %}
-  <h3>Who's in <span class="muted small">· {{ v.head_count }} eating</span></h3>
+      invited (taken off, removed, or switched off) keeps "Guest" on their answer's row. Before a
+      call posts, and after it ends without a meal, the roster shows only if someone's in. -#}
+  {% set off = e.state.value == "cancelled" %}
+  {% set quiet = off or e.state.value in ("scheduled", "abandoned") %}
+  {% if v.head_count or (not quiet and (v.roster or v.waiting_on or (v.unanswered_guests and e.state.value == "collecting"))) %}
+  <h3>{% if off %}Who was in{% else %}Who's in <span class="muted small">· {{ v.head_count }} eating</span>{% endif %}</h3>
   <ul class="roster">
     {% for r in v.roster %}
     {% set g = v.guest(r.member.id) %}
@@ -623,10 +632,11 @@
   {% endif %}
 
   {% if v.can.restart %}
-  <div class="button-row">{{ act(e.id, base ~ "/restart", "Start " ~ e.slot.value ~ " again", "button small primary", {"run": e.run}) }}</div>
+  <div class="button-row">{{ act(e.id, base ~ "/restart", "Start " ~ e.slot.value ~ " again", "button small", {"run": e.run}, confirm=labels.web_confirm(labels.restart_title(e.slot.value), labels.restart_later(e.day|day) if v.restarts_scheduled else labels.RESTART_NOW)) }}</div>
   {% endif %}
 
-  {% if v.can.admin and not v.offer and (e.state.is_open or rerun) %}
+  {% set assigns = e.state.is_open and e.state.value != "scheduled" %}
+  {% if v.can.admin and not v.offer and (v.can.move_window or assigns or rerun) %}
   <details class="details-form admin-controls">
     <summary class="small">{{ key_icon() }}Admin</summary>
     {% if v.can.move_window %}
@@ -636,7 +646,7 @@
       {% endfor %}
     </div>
     {% endif %}
-    {% if e.state.is_open and e.state.value != "scheduled" %}
+    {% if assigns %}
     <form method="post" autocomplete="off" action="{{ base }}/admin/coordinator" hx-post="{{ base }}/admin/coordinator" {{ swap|safe }} class="inline-form">
       {{ hidden() }}
       <label class="field compact"><span>Coordinator</span>

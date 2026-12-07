@@ -70,7 +70,7 @@ STATE_LABELS = {
     EventState.DECIDED: "Decided",
     EventState.DONE: "Done",
     EventState.ABANDONED: "On your own",
-    EventState.CANCELLED: "Cancelled",
+    EventState.CANCELLED: "Called off",
 }
 
 TRANSITIONS: Mapping[EventState, frozenset[EventState]] = {
@@ -1625,7 +1625,7 @@ def check_rerun(event: Event, today: date, *, now: datetime, too_late_after: dat
         raise EventRuleViolation("Only a call can be re-run. Post a new offer instead.", code="is_offer")
     if event.state not in {EventState.VOTING, EventState.DECIDED, EventState.ABANDONED, EventState.CANCELLED}:
         raise EventRuleViolation(
-            "Only a call that's voting, decided, abandoned, or cancelled can be re-run.", code="not_rerunnable"
+            "Only a call that's voting, decided, abandoned, or called off can be re-run.", code="not_rerunnable"
         )
     if event.day < today:
         raise EventRuleViolation("Only today's or a later call can be re-run.", code="bad_day")
@@ -1689,6 +1689,12 @@ def posted_before_its_day(event: Event, zone: tzinfo) -> bool:
     voting, a decision, a call-off, and a re-run or restart, which keep it posted
     (``lifecycle.reopen``). A scheduled call hasn't been posted at all."""
     return event.state is not EventState.SCHEDULED and event.opens_at.astimezone(zone).date() < event.day
+
+
+def restarts_scheduled(event: Event, today: date, zone: tzinfo) -> bool:
+    """Whether ``event``, started again, waits for its day's call time instead of opening now: a
+    later day's call that was never posted early (FR-3, issue #59)."""
+    return event.day > today and not posted_before_its_day(event, zone)
 
 
 def check_can_post_now(event: Event, actor: Member, *, now: datetime) -> bool:
