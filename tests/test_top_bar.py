@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The top bar (spec 11, "Page structure"): one ranked list of links, the first three in the bar and
 the rest in Menu, each on the page once, with the current page marked and Sign out a protected
-POST. How it looks and how app.js closes the menu were checked in a browser."""
+POST. How it looks and behaves was checked in a browser; these check what the server renders, and
+what app.css and app.js ask for."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
@@ -194,6 +196,32 @@ def test_sign_out_in_the_menu_is_a_post_with_its_csrf_token(client: TestClient, 
     assert top_bar(client).has_menu  # still signed in
     assert client.post("/auth/logout", data={"csrf_token": top_bar(client).tokens[0]}).status_code == 303
     assert not top_bar(client).has_menu
+
+
+# Closing the menu ------------------------------------------------------------------------------
+
+
+def test_the_menu_closes_on_escape_a_tap_outside_focus_past_it_and_back(client: TestClient) -> None:
+    script = re.sub(r"\s+", " ", client.get("/static/app.js").text)  # whitespace doesn't matter
+    assert 'function openMenu() { return document.querySelector(".menu[open]"); }' in script
+    # A tap outside, or focus that moves past it. A tap or focus inside it leaves it open.
+    assert (
+        "function closeMenuOutside(event) { var menu = openMenu(); "
+        "if (menu && !(event.target instanceof Node && menu.contains(event.target))) { menu.open = false; } }"
+    ) in script
+    assert 'document.addEventListener("pointerup", closeMenuOutside);' in script  # iOS sends no click for plain text
+    assert 'document.addEventListener("focusin", closeMenuOutside);' in script
+    # Escape, with focus back on Menu.
+    assert (
+        'document.addEventListener("keydown", function (event) { '
+        'var menu = event.key === "Escape" ? openMenu() : null; '
+        'if (menu) { menu.open = false; menu.querySelector("summary").focus(); } });'
+    ) in script
+    # Back or Forward to a page the browser kept as it was. A first load leaves a menu opened early.
+    assert (
+        'window.addEventListener("pageshow", function (event) { '
+        "var menu = event.persisted ? openMenu() : null; if (menu) { menu.open = false; } });"
+    ) in script
 
 
 # Where it sits ---------------------------------------------------------------------------------

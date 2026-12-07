@@ -198,18 +198,23 @@ def test_form_fields_have_edges_with_3_to_1_on_cards_and_the_page() -> None:
 # The top bar on a short screen ---------------------------------------------------------------
 
 
-def test_the_top_bar_lets_go_on_a_short_screen() -> None:
+def test_the_top_bar_lets_go_on_a_short_or_very_narrow_screen() -> None:
     """A landscape phone, or one with the keyboard up, gets its screen back: under 30rem tall, the
-    top bar scrolls away with the page, and an anchor no longer stops below it. A taller screen,
-    portrait phones included, keeps it. The bar stays positioned, so its menu opens right under it,
-    and the menu scrolls with the page, so every item is in reach."""
+    top bar scrolls away with the page, and an anchor no longer stops below it. Under 20rem wide,
+    as on a phone zoomed in, it does the same: the bar can wrap there, and would hide the anchor. A
+    larger screen, portrait phones included, keeps it. The bar stays positioned, so its menu opens
+    right under it, and the menu scrolls with the page, so every item is in reach. The save-error
+    banner goes to the top of the screen too, where it can't cover Menu."""
     assert "position: sticky" in block(".topbar")
-    short = CSS[CSS.index("@media (max-height: 30rem) {") :]
-    short = short[: short.index("\n}\n")]
-    inner = dict(rules(short.split("{", 1)[1]))
+    query = "@media (max-height: 30rem), (max-width: 19.99rem) {"
+    small = CSS[CSS.index(query + "\n") :]
+    small = small[: small.index("\n}\n")]
+    inner = dict(rules(small.split("{", 1)[1]))
     assert inner[".topbar"] == "position: relative;"
     assert inner[".menu-panel"] == "max-height: none;"
     assert inner["html"] == "scroll-padding-top: 0;"
+    # After the banner's own rule, or it wouldn't apply.
+    assert CSS.index(query + " .save-banner { top: 0; } }") > CSS.index(".save-banner { position: sticky;")
 
 
 # Date and time fields on a phone -------------------------------------------------------------
