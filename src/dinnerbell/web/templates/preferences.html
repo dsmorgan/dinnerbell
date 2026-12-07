@@ -38,7 +38,7 @@
   <p class="small muted">Every meal you're in or maybe for fits these, as a guest's needs do. Only the needs show, never whose.</p>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="chip-picker">
-    {% for tag in dietary_tags %}<label class="chip-toggle"><input type="checkbox" name="needs" value="{{ tag.id }}"{% if tag.id in me.dietary_needs %} checked{% endif %} data-changed="{{ tag.id }}"><span>{{ tag.name }}</span></label>{% endfor %}
+    {% for tag in dietary_tags %}<label class="chip-toggle"><input type="checkbox" data-changed="{{ tag.id }}" name="needs" value="{{ tag.id }}"{% if tag.id in me.dietary_needs %} checked{% endif %}><span>{{ tag.name }}</span></label>{% endfor %}
   </div>
   <p class="save-note" data-save-note></p>
   <noscript>{{ save_button("Save needs", admin=editing) }}</noscript>

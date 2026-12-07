@@ -224,7 +224,7 @@ def test_a_guests_page_saves_each_setting_as_its_changed(
     html = guest.get("/me").text
     assert html.count("Each change saves as you make it.") == 1
     assert html.count("data-autosave") == html.count("<noscript><button") == html.count("data-save-note") == 3
-    veg = re.search(r'name="needs" value="(\d+)" data-changed="\1"', html)
+    veg = re.search(r'data-changed="(\d+)" name="needs" value="\1"', html)
     assert veg is not None
     added = htmx(guest, "/me", {"changed": veg.group(1), "needs": veg.group(1)})
     assert added.json() == {"text": "Saved. Added Vegetarian.", "undo": True, "checked": [f"needs={veg.group(1)}"]}
