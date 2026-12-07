@@ -28,6 +28,7 @@ from dinnerbell.domain.catalog import ItemKind, tags_by_kind
 from dinnerbell.domain.events import EventRuleViolation
 from dinnerbell.domain.members import (
     NOTIFY_VIA_LABELS,
+    SLACK_LESS_CHOICE,
     Capabilities,
     ColorMode,
     InvalidMemberInput,
@@ -69,6 +70,7 @@ Needs = Annotated[list[str] | None, Form()]
 Day = Annotated[str, Form(max_length=10)]
 Via = Annotated[str, Form(max_length=5)]
 PublicId = Annotated[str, Path(max_length=devices.MAX_PUBLIC_ID_LENGTH, pattern=r"^[A-Za-z0-9_-]+$")]
+CHOOSE_VIA = "Choose Slack, Web app, or Both."
 NOTICES = {
     "settings": "Settings saved.",
     "saved": "Preference saved.",
@@ -295,7 +297,8 @@ async def _change_setting(
         member = await whose.change_setting(db, context, setting, checked(form[setting.value]))
     except MemberRuleViolation as exc:
         activity.refused(exc, str(exc), whose.principal.member, path=request.url.path)
-        return autosave.refused(autosave.settings_checked(whose.member), str(exc))
+        why = preference_service.HOW_WAS_IT_NEEDS_REMINDERS
+        return autosave.refused(autosave.settings_checked(whose.member), exc, why)
     return autosave.saved(autosave.settings_checked(member))
 
 
@@ -369,12 +372,12 @@ async def _save_notify_via(request: Request, whose: Whose, context: AppContext, 
     chosen = choice(NotifyVia, via)
     try:
         if chosen is None:
-            raise MemberRuleViolation("Choose Slack, Web app, or Both.")
+            raise MemberRuleViolation(CHOOSE_VIA)
         await whose.set_notify_via(db, context, chosen)
     except MemberRuleViolation as exc:
         activity.refused(exc, str(exc), whose.principal.member, path=request.url.path)
         if is_htmx(request):
-            return autosave.refused([f"via={whose.member.delivery.value}"], str(exc))
+            return autosave.refused([f"via={whose.member.delivery.value}"], exc, CHOOSE_VIA, SLACK_LESS_CHOICE)
         return await _page(request, whose, context, db, error=str(exc), status_code=400)
     if is_htmx(request):
         return autosave.saved([f"via={chosen.value}"])

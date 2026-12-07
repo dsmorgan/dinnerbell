@@ -471,6 +471,15 @@ async def check_my_needs(db: AsyncSession, actor: Member, needs: frozenset[int])
     await _check_needs(db, actor, actor, needs)
 
 
+def needs_wait_for_vote(actor: Member, member: Member) -> str:
+    """Why ``actor`` can't change ``member``'s needs while a call ``member`` is in votes."""
+    whose = ("you're", "your") if actor.id == member.id else (f"{member.display_name} is", "their")
+    return (
+        f"A call {whose[0]} in is voting now, and its proposals already fit {whose[1]} needs as they "
+        "were. Change them once it's decided."
+    )
+
+
 async def _check_needs(db: AsyncSession, actor: Member, member: Member, needs: frozenset[int]) -> None:
     check_dietary_needs(needs, dietary_tag_ids=await _dietary_tag_ids(db, member.household_id))
     # The picks of a call that's voting passed everyone's needs as they were (FR-29); a change
@@ -485,12 +494,7 @@ async def _check_needs(db: AsyncSession, actor: Member, member: Member, needs: f
             answer = next((r for r in responses if r.member_id == member.id), None)
             if answer is None or answer.status is Status.OUT:
                 continue
-            whose = ("you're", "your") if actor.id == member.id else (f"{member.display_name} is", "their")
-            raise EventRuleViolation(
-                f"A call {whose[0]} in is voting now, and its proposals already fit {whose[1]} needs as they "
-                "were. Change them once it's decided.",
-                code="voting_needs",
-            )
+            raise EventRuleViolation(needs_wait_for_vote(actor, member), code="voting_needs")
 
 
 async def _set_needs(
