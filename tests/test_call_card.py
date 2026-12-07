@@ -448,7 +448,7 @@ def test_moving_the_decision_time_into_the_past_during_a_tie_does_what_it_asks(c
     tied(call)
     assert earlier_asks(call.see(KIM)) == (
         "Move the decision time 15 minutes earlier? If the new time has already passed, nobody can choose any more, "
-        "and the household goes out. If voting has started by then, voting closes instead, and the votes so far "
+        "and the household goes out. If voting has already started, it closes instead, and the votes so far "
         "decide the plan."
     )
     call.do(KIM, "decision-time", {"shift": "minus15"})
@@ -493,7 +493,7 @@ def test_a_card_left_open_across_the_choice_warns_of_what_the_move_does(call: Ca
     asked = earlier_asks(call.see(KIM))
     call.do("admin", "going-out", {"way": "home"})
     call.clock.advance(timedelta(minutes=35))  # 3:05, ten minutes before the vote closes
-    assert "voting closes instead, and the votes so far decide the plan." in asked
+    assert "it closes instead, and the votes so far decide the plan." in asked
     assert heard(call.do(KIM, "decision-time", {"shift": "minus15"})) == "Voting closed."
     assert call.state == "decided"
 

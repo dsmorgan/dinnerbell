@@ -310,7 +310,7 @@ async def test_a_move_drafted_in_a_tie_warns_that_it_can_close_the_vote_by_confi
     house.clock.now = RESPOND_BY + timedelta(minutes=13)
     draft = await drafted(house, "draft_decision_time", moving("minus15"), who="Kim")
     assert draft.lines[-1].endswith(
-        "If voting has started by then, voting closes instead, and the votes so far decide the plan."
+        "If voting has already started, it closes instead, and the votes so far decide the plan."
     )
     house.clock.now += timedelta(minutes=1 if choice != "nobody" else 2)
     if choice == "nobody":

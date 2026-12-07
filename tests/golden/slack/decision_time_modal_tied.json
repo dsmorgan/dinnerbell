@@ -50,7 +50,7 @@
       },
       "hint": {
         "emoji": true,
-        "text": "If the new time has already passed, nobody can choose any more, and the household goes out. If voting has started by then, voting closes instead, and the votes so far decide the plan.",
+        "text": "If the new time has already passed, nobody can choose any more, and the household goes out. If voting has already started, it closes instead, and the votes so far decide the plan.",
         "type": "plain_text"
       },
       "label": {
