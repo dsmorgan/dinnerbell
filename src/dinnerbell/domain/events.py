@@ -376,8 +376,8 @@ class Event:
     """What the answers said about going out (#57), once they closed on a call with nominations:
     out, home, or tied while the coordinator or an admin chooses. None otherwise."""
     going_out_due_at: datetime | None = None
-    """While the household is tied, when the wait to choose ends and it goes out
-    (``Step.SETTLE_GOING_OUT``)."""
+    """While the household is tied, when the wait to choose ends. Moving the decision time leaves
+    it alone, so show ``going_out_settles_at`` instead."""
     going_out_by: int | None = None
     """Who chose stay in or go out after a tie, or None when the wait ran out."""
     going_out_tied: bool = False
@@ -387,6 +387,15 @@ class Event:
     def choosing_going_out(self) -> bool:
         """Answers tied on going out, and the coordinator or an admin hasn't chosen yet (#57)."""
         return self.going_out is GoingOut.TIED
+
+    @property
+    def going_out_settles_at(self) -> datetime | None:
+        """While someone chooses after a tie on going out (#57), when their time is up and the
+        household goes out (``Step.SETTLE_GOING_OUT``): the end of the wait, or the decision time
+        if that's been moved before it. None otherwise."""
+        if self.state is not EventState.VOTING or not self.choosing_going_out or self.going_out_due_at is None:
+            return None
+        return min(self.going_out_due_at, self.vote_deadline or self.going_out_due_at)
 
     @property
     def is_offer(self) -> bool:
@@ -1877,12 +1886,9 @@ def _step_times(
             times.append((early, Step.CLOSE_RESPONSES))
         if event.reminder_sent_at is None:
             times.append((event.remind_at, Step.REMIND))
-    if event.state is EventState.VOTING and event.going_out_due_at is not None and event.choosing_going_out:
+    if (settles := event.going_out_settles_at) is not None:
         # The tie comes first: voting can't close until the household knows where it's eating.
-        due = (
-            event.going_out_due_at if event.vote_deadline is None else min(event.going_out_due_at, event.vote_deadline)
-        )
-        times.append((due, Step.SETTLE_GOING_OUT))
+        times.append((settles, Step.SETTLE_GOING_OUT))
     if event.state is EventState.VOTING and event.vote_deadline is not None:
         times.append((event.vote_deadline, Step.CLOSE_VOTING))
     if event.state is EventState.DECIDED:

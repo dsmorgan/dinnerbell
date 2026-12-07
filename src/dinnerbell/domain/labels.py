@@ -68,7 +68,14 @@ PLAN_WAYS = {
     Mode.DELIVERY: "delivery",
     Mode.DINE_IN: "eating out",
 }
-"""How a called-off call would have eaten, after the place: "The plan was Taco Place, pickup." """
+
+
+def plan_way(mode: Mode, *, way_open: bool) -> str:
+    """How a called-off call would have eaten, after the place: "The plan was Taco Place, pickup."
+    ``way_open`` when it was called off before anyone chose between pickup and delivery."""
+    return "pickup or delivery" if way_open else PLAN_WAYS[mode]
+
+
 OFFER_SPARE = "Spare servings, or seats if you're going out"
 OFFER_EXPLAINED = (
     "Others join until your spare servings, or seats, are taken. If that meal's call is open already, an offer to eat "
@@ -151,7 +158,8 @@ def each_way(count: GoingOutCount) -> str:
 
 def going_out_rule(breaker: str) -> str:
     """What the count decides (#57). ``breaker`` ends the sentence: "you break a tie", "Kim breaks
-    a tie", or, with nobody coordinating yet, ``ANYONE_BREAKS``."""
+    a tie", or ``ANYONE_BREAKS``, with nobody coordinating, or a coordinator who isn't in: a maybe is
+    out, and stops coordinating, when answers close."""
     return f"The majority decides for everyone when answers close, and {breaker}. Maybes and guests don't count."
 
 
@@ -230,6 +238,9 @@ SHIFT_WORDS = {"plus15": "15 minutes later", "plus30": "30 minutes later", "minu
 EARLIER_TITLE = "Move voting 15 minutes earlier?"
 EARLIER_CLOSES = "If the new time has already passed, voting closes now, and the votes so far decide the plan."
 """What moving the decision time earlier can do, on the web's confirmation and Slack's modal."""
+EARLIER_TITLE_TIED = "Move the decision time 15 minutes earlier?"
+EARLIER_SETTLES = "If the new time has already passed, nobody can choose any more, and the household goes out."
+"""The same on the web while someone chooses after a tie on going out (#57): nobody's voting yet."""
 
 
 def decides_now(item: str) -> str:

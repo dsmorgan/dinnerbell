@@ -304,7 +304,7 @@ def event_info(ctx: CallContext) -> note.EventInfo:
         shuffle_note=event.shuffle_note if event.state is EventState.VOTING else None,
         going_out_note=STAYING_IN_NOTE if event.going_out is GoingOut.NO_PLACE else None,
         going_out=event.going_out,
-        going_out_due_at=event.going_out_due_at if event.choosing_going_out else None,
+        going_out_due_at=event.going_out_settles_at,
     )
 
 

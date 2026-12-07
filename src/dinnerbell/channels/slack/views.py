@@ -1289,7 +1289,7 @@ DOING = {AssignmentRole.COOK: "cooking", AssignmentRole.PICKUP: "picking up", As
 def _tie_line(v: EventView) -> str:
     """While the coordinator or an admin chooses after a tie on going out (#57), plain words."""
     who = v.info.coordinator.name if v.info.coordinator is not None else "An admin"
-    due = v.event.going_out_due_at
+    due = v.event.going_out_settles_at
     until = f" by {local_clock(due, v.info.timezone)}" if due is not None else ""
     tie = "It's a tie between eating at home and going out."
     return f"{tie} {who} chooses{until}. If nobody does, the household goes out."

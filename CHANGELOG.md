@@ -12,12 +12,16 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **How was it? is on Today.** Once a call or an offer you ate is done, its card on Today has the feedback button, and saving brings you back to Today. Before, you found it on the call's own page, in History, or in Slack.
 - **A called-off call reads as off.** Its badge says **Called off**, on the web and on Slack's Home, instead of **Cancelled**. On its card, one line says what the plan was, without the roles or how many are eating. **Start dinner again** is no longer the card's main button, and on the web it asks first and says what happens: the household gets a new call, and answers so far stay.
 - **The card counts who'd go out.** Once someone nominates a place, the web card shows how many would go out and how many would eat at home so far, as the call message in Slack does, and who breaks a tie, in place of a long explanation.
-- **A tie on going out says what's happening** on the web. The badge is **Home or out?**, not **Voting**, the header says who chooses and by when, and the card shows the count that tied and every place nominated, so whoever chooses sees where they'd go.
+- **A tie on going out says what's happening** on the web. The badge is **Home or out?**, not **Voting**, the header says who chooses and by when, with the decision time beside it, and the card shows the count that tied and every place nominated, so whoever chooses sees where they'd go.
 - **The web card says "you" to the coordinator**: "You're coordinating.", "Choose who cooks by 5:31 PM." Everyone else still reads their name. A go-out decision names the coordinator once instead of three times.
 - **I'll coordinate has its own row on the web**, with a line on what it means, instead of sitting among the offers you turn on and off.
 - **The vote says you can vote for more than one**, and when it closes: "Vote for every one you'd eat. Most votes wins at 5:00 PM, unless it's decided sooner." Only people who can vote see it.
 - **Typing a new place says why it can be refused.** Beside the name in **Nominate a place to go out**, **Add a proposal**, and **Add a place**, a line says that something not in the catalog has no dietary tags, and links to the catalog form where you add it with them. The line is always there, so it tells you nothing about anyone's needs.
 - **Cards lose controls and counts that had nothing in them.** A go-out decision's **Change the plan** has no **Role** menu, a scheduled call has no empty **Admin** box, and a call that's scheduled, called off, or ended with everyone on their own has no "0 eating" heading.
+
+### Fixed
+
+- **After a tie on going out, the time to choose by is right once the decision time moves.** Moved before the wait to choose ended, the decision time settled the tie, but the web, Slack's call message and Home, and the assistant still showed the end of the wait. They now show whichever comes first.
 
 ## [0.22.0] - 2026-12-06
 

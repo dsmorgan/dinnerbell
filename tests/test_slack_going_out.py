@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from dinnerbell.channels.slack import ids, preview
+from dinnerbell.channels.slack.blocks import local_clock
 from dinnerbell.channels.slack.interactions import (
     CHOSEN,
     GOING_OUT_SAID,
@@ -51,7 +52,7 @@ from dinnerbell.domain.events import (
     Status,
     check_can_offer_role,
 )
-from dinnerbell.services import call_admin, calls, event_views
+from dinnerbell.services import call_admin, calls, coordinator, event_views
 from tests.support.calls import OPENS, House
 from tests.support.fake_slack import CHANNEL, state
 from tests.support.slack import SLACK_IDS, Slack, wire
@@ -463,6 +464,24 @@ async def test_an_admin_chooses_on_home(slack: Slack, house: House) -> None:
     await slack.click("Alex", ids.CHOOSE_GO_OUT, ids.card_value(event_id, 1), home=True, channel=None)
     assert (await house.event(event_id)).going_out is GoingOut.OUT
     assert CHOSEN[True] in text_of(slack.last_home("Alex"))
+
+
+async def test_a_decision_time_moved_before_the_wait_ends_is_when_the_choice_is_due(slack: Slack, house: House) -> None:
+    """The call message and Home say when the tie really settles, as the call's page does."""
+    event_id = await tied(house)
+    event = await house.event(event_id)
+    assert event.going_out_due_at is not None and event.vote_deadline is not None
+    earlier = event.going_out_due_at - timedelta(minutes=5)
+    minutes = int((earlier - event.vote_deadline).total_seconds() // 60)
+    await slack.drain()
+    await act(house, coordinator.move_decision_time, house["Alex"], event_id, minutes)
+    assert (await house.event(event_id)).going_out_settles_at == earlier
+    await slack.drain()
+    by = local_clock(earlier, "America/Chicago")
+    updates = [t for c in slack.fake.of("chat.update") if "It's a tie" in (t := text_of(c.args))]
+    assert f"chooses by *{by}*" in updates[-1]
+    await slack.open_home("Alex")
+    assert f"chooses by {by}." in text_of(slack.last_home("Alex"))
 
 
 async def test_an_admin_chooses_from_the_call_menu_after_confirming(slack: Slack, house: House) -> None:

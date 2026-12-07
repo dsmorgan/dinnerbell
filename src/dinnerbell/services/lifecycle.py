@@ -621,10 +621,10 @@ def going_out_to_choose(ctx: CallContext, *, picked: bool) -> list[note.Notifica
     any admin can still choose on the call's page, and the wait runs out to going out."""
     event = ctx.event
     member = ctx.members.get(event.coordinator_id) if event.coordinator_id is not None else None
-    if member is None or not member.active or event.going_out_due_at is None:
+    due = event.going_out_settles_at
+    if member is None or not member.active or due is None:
         return []
     each_way = going_out_rules.count(ctx.responses, ctx.members).home
-    due = event.going_out_due_at
     return [note.GoingOutToChoose(cc.event_info(ctx), ctx.person(member.id), due, each_way, picked=picked)]
 
 

@@ -94,7 +94,8 @@ class EventInfo:
     the household goes out (the picks are places to eat at), stays in, or tied while the
     coordinator or an admin chooses."""
     going_out_due_at: datetime | None = None
-    """While tied on going out, when the wait to choose ends and the household goes out."""
+    """While tied on going out, when the time to choose is up and the household goes out
+    (``Event.going_out_settles_at``)."""
 
     @property
     def key(self) -> str:
