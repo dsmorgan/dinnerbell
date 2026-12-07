@@ -720,6 +720,10 @@ class Coverage:
     """Who could order a delivery: those who offered to, then those who usually order (#190)."""
     order_offers: tuple[int, ...] = ()
     """Who has **I'll order** on for this call. Only they order a pickup by default (#178)."""
+    usual_since: datetime | None = None
+    """When nobody offered anything and only **I can usually** > **Order** covers the call: when
+    the first of those members last changed a setting. That's the latest they can have turned it
+    on, so the early close waits out its quiet spell from then (``early_close_at``)."""
 
     def covers(self, mode: Mode, cook_list: frozenset[int]) -> bool:
         """Someone can take ``mode``'s lead role (FR-17): someone who can cook it, or order a
@@ -758,7 +762,15 @@ def coverage(responses: Iterable[Response], members: Mapping[int, Member]) -> Co
     offered_order = [r.member_id for r in ordered if RoleOffer.ORDER in r.offers]
     can_order = [r.member_id for r in ordered if members[r.member_id].capabilities.can_order]
     orderers = tuple(dict.fromkeys(offered_order + can_order))
-    return Coverage(cooks=cooks, pickups=pickups, orderers=orderers, order_offers=tuple(offered_order))
+    usual = [] if cooks or pickups or offered_order else [members[m].updated_at for m in can_order]
+    changed = [at for at in usual if at is not None]
+    return Coverage(
+        cooks=cooks,
+        pickups=pickups,
+        orderers=orderers,
+        order_offers=tuple(offered_order),
+        usual_since=min(changed) if changed and len(changed) == len(usual) else None,
+    )
 
 
 # Decisions (FR-16) -----------------------------------------------------------------------------
@@ -1826,7 +1838,10 @@ def early_close_at(
     nominated: bool = False,
 ) -> datetime | None:
     """When ``closes_early`` turns true for these responses, or None if it doesn't: at the last
-    change when nobody is in, after ``EARLY_CLOSE_QUIET`` when anyone is."""
+    change when nobody is in, after ``EARLY_CLOSE_QUIET`` when anyone is. When only someone's
+    **I can usually** > **Order** covers the call, a change to their settings counts as a change
+    too: Preferences saves each tap, so a stray one has the quiet spell to be taken back before
+    it opens the vote and messages everyone."""
     active = frozenset(active_member_ids)
     counted = active | frozenset(guest_ids)
     this_run = [
@@ -1843,12 +1858,11 @@ def early_close_at(
     # Everyone who's in would go out (#57): going out needs nobody to cook, pick up, or order,
     # as long as there's somewhere to go. With no live nomination, I'll go out covers nothing.
     everyone_out = nominated and all(r.going_out for r in this_run if r.is_in)
-    covered = (
-        head_count(this_run) < MIN_HEAD_COUNT
-        or everyone_out
-        or bool(coverage.cooks or coverage.pickups or coverage.orderers)
-    )
-    return last_change + EARLY_CLOSE_QUIET if covered else None
+    if head_count(this_run) < MIN_HEAD_COUNT or everyone_out:
+        return last_change + EARLY_CLOSE_QUIET
+    if not (coverage.cooks or coverage.pickups or coverage.orderers):
+        return None
+    return max(last_change, coverage.usual_since or last_change) + EARLY_CLOSE_QUIET
 
 
 def _step_times(

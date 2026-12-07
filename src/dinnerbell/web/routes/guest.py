@@ -13,16 +13,20 @@ from typing import Annotated
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
 from dinnerbell.domain.events import EventRuleViolation
-from dinnerbell.domain.members import ColorMode, InvalidMemberInput
+from dinnerbell.domain.members import ColorMode, InvalidMemberInput, Member
 from dinnerbell.services import activity, guests
 from dinnerbell.services.appearance import set_my_color_mode
 from dinnerbell.services.fun import saw_badges, set_my_fun_mode
-from dinnerbell.web.auth import Context, Database, GuestCSRFChecked, GuestOrMember
+from dinnerbell.web import autosave
+from dinnerbell.web.auth import Context, Database, GuestCSRFChecked, GuestOrMember, Principal
+from dinnerbell.web.autosave import Changed
+from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import choice, parse_id
-from dinnerbell.web.render import render
+from dinnerbell.web.render import is_htmx, render
 
 router = APIRouter()
 Needs = Annotated[list[str] | None, Form()]
@@ -44,10 +48,45 @@ async def my_needs(request: Request, principal: GuestOrMember, db: Database, sav
     return await render(request, "me.html", page)
 
 
+async def change_need(
+    request: Request,
+    principal: Principal,
+    context: AppContext,
+    db: AsyncSession,
+    changed: str,
+    needs: list[str] | None,
+    member: Member,
+) -> Response:
+    """One dietary need of ``member``, saved as it's tapped (``web.autosave``): on if ``needs`` has
+    ``changed``. Their own, or, from the admin's route, another member's (#181)."""
+    actor, tag_id, on = principal.member, parse_id(changed), changed in (needs or [])
+    names = {t.id: t.name for t in await guests.dietary_tags(db, actor)}
+    if tag_id is None:
+        return Response("Reload the page and try again.", status_code=400)
+    try:
+        if member.id == actor.id:
+            updated = await guests.change_my_need(db, actor, tag_id, on, now=context.clock())
+        else:
+            updated = await guests.change_member_need(db, actor, member.id, tag_id, on, now=context.clock())
+    except (InvalidMemberInput, EventRuleViolation) as exc:
+        activity.refused(exc, str(exc), actor, path=request.url.path)
+        return autosave.refused(autosave.needs_checked(member), str(exc))
+    if tag_id not in names:  # taken off after the tag itself was removed
+        return autosave.saved(autosave.needs_checked(updated))
+    return autosave.saved(autosave.needs_checked(updated), autosave.need_text(names[tag_id], on), undo=True)
+
+
 @router.post("/me")
 async def save_my_needs(
-    request: Request, principal: GuestCSRFChecked, context: Context, db: Database, needs: Needs = None
+    request: Request,
+    principal: GuestCSRFChecked,
+    context: Context,
+    db: Database,
+    needs: Needs = None,
+    changed: Changed = "",
 ) -> Response:
+    if changed:
+        return await change_need(request, principal, context, db, changed, needs, principal.member)
     chosen = frozenset(i for v in needs or [] if (i := parse_id(v)) is not None)
     try:
         await guests.set_my_needs(db, principal.member, chosen, now=context.clock())
@@ -76,6 +115,8 @@ async def save_my_fun_mode(
         message = "Not a fun mode setting."
         return await render(request, "error.html", {"title": "Not saved", "message": message}, status_code=400)
     await set_my_fun_mode(db, principal.member, on, now=context.clock())
+    if is_htmx(request):
+        return autosave.saved(autosave.fun_checked(on), autosave.NEXT_PAGE)
     # Back to the card, which says it saved.
     if principal.member.is_guest:
         return RedirectResponse("/me?saved=fun#fun-mode", status_code=303)
@@ -96,6 +137,8 @@ async def save_my_color_mode(
         message = "Not a light, dark, or auto setting."
         return await render(request, "error.html", {"title": "Not saved", "message": message}, status_code=400)
     await set_my_color_mode(db, principal.member, chosen, now=context.clock())
+    if is_htmx(request):
+        return autosave.saved([f"mode={chosen.value}"])
     # Back to the card, which says it saved.
     if principal.member.is_guest:
         return RedirectResponse("/me?saved=color#color-mode", status_code=303)

@@ -1,12 +1,10 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
 {#- Turn on notifications for this device (spec 6.15), on Get the app and on Preferences. push.js
     shows the part that fits this device: the buttons where it can take pushes, or why it can't.
-    Turn on notifications is primary, except on Preferences when the card has a Save for Slack,
-    the web app, or both: that Save is the card's primary (#317), so the include passes
-    push_primary=false. -#}
-{% if principal.member.delivery.value == "slack" %}
-<p class="small" id="push-slack">You chose Slack on <a href="/preferences#notify-via">Preferences</a>, so this device gets no notifications. Choose <strong>Web app</strong> or <strong>Both</strong> to get them here.</p>
-{% endif %}
+    Turn on notifications is primary, except on Preferences when the card has Reach me in: without
+    scripts, its Save is the card's primary (#317), so the include passes push_primary=false. -#}
+{#- app.js shows or hides this as Reach me in saves on the same page. #}
+<p class="small" id="push-slack"{% if principal.member.delivery.value != "slack" %} hidden{% endif %}>You chose Slack on <a href="/preferences#notify-via">Preferences</a>, so this device gets no notifications. Choose <strong>Web app</strong> or <strong>Both</strong> to get them here.</p>
 <p id="push-state" role="status">Checking this device…</p>
 <p id="push-install" hidden>On an iPhone or iPad, notifications work only in Dinnerbell on your Home Screen, not in Safari or another app's browser.{% if request.url.path != "/app" %} <a href="/app">Get the app</a> shows how.{% endif %}</p>
 <p id="push-unsupported" hidden>This browser can't get notifications. On an iPhone or iPad, you need iOS 16.4 or later.</p>

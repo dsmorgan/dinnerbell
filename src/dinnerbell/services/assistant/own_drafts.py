@@ -458,7 +458,7 @@ async def _confirm_away(db: AsyncSession, actor: Member, draft: Draft, *, now: d
 
 async def needs_draft(db: AsyncSession, actor: Member, add: Sequence[str], remove: Sequence[str]) -> DraftSpec:
     """Adding or taking off dietary needs (``guests.set_my_needs``), by the names of the
-    household's dietary tags: the only needs **Save needs** on Preferences takes, so a name that
+    household's dietary tags: the only needs Preferences takes, so a name that
     isn't one is refused, never made a tag. Checked as ``set_my_needs`` checks it, in its words:
     at most five, and no change while a call the member is in is voting."""
     me = await fresh(db, actor)

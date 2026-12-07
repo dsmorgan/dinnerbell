@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -117,6 +117,8 @@ class Member:
     """When they last signed in with a one-time code (spec 6.15), or None if they never have.
     It never links an OIDC subject: a member without Slack signs in only this way, and can still
     link Slack later by signing in with it."""
+    updated_at: datetime | None = field(default=None, compare=False)
+    """When anything about them was last saved."""
 
     def away_now(self, today: date) -> Away | None:
         """Their away window, while it's upcoming or under way on ``today`` (FR-63)."""

@@ -500,6 +500,8 @@ form.htmx-request .segment span { animation: pending-cursor 0s 150ms forwards; }
   form.htmx-request button, form.submitting button, form.htmx-request .segments { animation-duration: 120ms; }
   form.streaming button { animation-duration: 120ms; }
 }
+/* A setting that saves as it's changed (app.js, data-autosave). */
+form.saving :is(.segments, .chip-picker, .check input) { animation: pending 0s 150ms forwards; }
 @keyframes pending { to { opacity: 0.6; cursor: progress; } }
 @keyframes pending-cursor { to { cursor: progress; } }
 
@@ -675,6 +677,22 @@ ins { color: var(--ok); text-decoration: none; }
   .saved { animation: saved-hide 0s 2s forwards; }
 }
 @keyframes saved-hide { to { opacity: 0; } }
+/* Settings that save as you change them (app.js, data-autosave). The line under each keeps its
+   space while it's empty, so nothing moves under a thumb as "Saved" comes and goes. A dietary
+   need's line is as tall as its Undo. */
+.save-rule { font-weight: 600; }
+.save-note { display: flex; flex-wrap: wrap; align-items: center; min-height: 1.5rem; margin: 0; font-size: 0.9rem; }
+.segments + .save-note { margin-top: 0.35rem; }
+.field:has(> .save-note) { margin-bottom: 0; }
+.save-note .saved { margin-left: 0; }
+.save-note .saved-stays { color: var(--ok); }
+.save-note .save-error { margin: 0; }
+.save-note .link { min-height: 44px; color: var(--link); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.chip-picker + .save-note { min-height: 44px; margin-top: 0; }
+@media (scripting: none) {
+  .save-rule, .save-note { display: none; }
+  .stack > noscript { display: block; }  /* so its button keeps its space above */
+}
 /* Joined controls (levels, In/Maybe/Out, a takeout pair) lift a chosen or focused part above its
    neighbors. Each isolates its layers, so that lift never paints over the sticky top bar or takes
    its taps when the page scrolls. */

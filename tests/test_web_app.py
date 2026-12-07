@@ -311,12 +311,12 @@ def test_preferences_turns_on_this_devices_notifications(admin: TestClient, migr
     device = card(prefs).split('id="notifications"', 1)[1]
     assert "hidden" in device.split(">", 1)[0] and "Turn on notifications" in device
     assert 'id="push-install" hidden' in device and '<a href="/app">Get the app</a> shows how.' in device
-    assert 'id="push-slack"' in device  # on Slack: this device gets nothing
+    assert 'id="push-slack">You chose Slack' in device  # on Slack: this device gets nothing
     assert 'id="push-nudge"' not in admin.get("/").text
     assert inline_code(prefs)[1] == []
     assert submit(admin, "/preferences/notify", {"via": "both"}).status_code == 303
     prefs = admin.get("/preferences").text
-    assert 'id="push-slack"' not in prefs and 'id="notifications"' in card(prefs)
+    assert 'id="push-slack" hidden>' in prefs and 'id="notifications"' in card(prefs)
     today = admin.get("/").text
     nudge = today.split('id="push-nudge"', 1)[1].split("</p>", 1)[0]
     assert nudge.startswith(" hidden>") and 'href="/preferences#notify-via"' in nudge

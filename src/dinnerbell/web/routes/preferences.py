@@ -43,6 +43,7 @@ from dinnerbell.services.appearance import set_member_color_mode
 from dinnerbell.services.errors import NotFound
 from dinnerbell.services.fun import set_member_fun_mode
 from dinnerbell.services.variety import household_today
+from dinnerbell.web import autosave
 from dinnerbell.web.auth import (
     AdminCSRFChecked,
     AdminPrincipal,
@@ -53,10 +54,12 @@ from dinnerbell.web.auth import (
     SignedIn,
     clear_cookie_header,
 )
+from dinnerbell.web.autosave import Changed
 from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import BadFormValue, RowId, checked, choice, iso_date, parse_id
 from dinnerbell.web.redirects import local_path, local_redirect
 from dinnerbell.web.render import is_htmx, render
+from dinnerbell.web.routes.guest import change_need
 
 router = APIRouter(prefix="/preferences")
 admin_router = APIRouter(prefix="/admin/members/{member_id}/preferences")
@@ -149,6 +152,14 @@ class Whose:
             await preference_service.update_member_settings(db, actor, self.member.id, settings, now=now)
         else:
             await preference_service.update_my_settings(db, actor, settings, now=now)
+
+    async def change_setting(
+        self, db: AsyncSession, context: AppContext, setting: preference_service.Setting, on: bool
+    ) -> Member:
+        actor, now = self.principal.member, context.clock()
+        if self.admin:
+            return await preference_service.change_member_setting(db, actor, self.member.id, setting, on, now=now)
+        return await preference_service.change_my_setting(db, actor, setting, on, now=now)
 
 
 def _own(principal: Principal) -> Whose:
@@ -272,6 +283,22 @@ def _settings(
     )
 
 
+async def _change_setting(
+    request: Request, whose: Whose, context: AppContext, db: AsyncSession, changed: str, form: dict[str, str | None]
+) -> Response:
+    """One box of the You form, saved as it's tapped (``web.autosave``). The form's other boxes
+    aren't read, so a page that shows them as they were never saves them back."""
+    setting = choice(preference_service.Setting, changed)
+    if setting is None:
+        return Response("Reload the page and try again.", status_code=400)
+    try:
+        member = await whose.change_setting(db, context, setting, checked(form[setting.value]))
+    except MemberRuleViolation as exc:
+        activity.refused(exc, str(exc), whose.principal.member, path=request.url.path)
+        return autosave.refused(autosave.settings_checked(whose.member), str(exc))
+    return autosave.saved(autosave.settings_checked(member))
+
+
 async def _save_stance(
     request: Request, whose: Whose, context: AppContext, db: AsyncSession, target: str, level: str
 ) -> Response:
@@ -346,7 +373,11 @@ async def _save_notify_via(request: Request, whose: Whose, context: AppContext, 
         await whose.set_notify_via(db, context, chosen)
     except MemberRuleViolation as exc:
         activity.refused(exc, str(exc), whose.principal.member, path=request.url.path)
+        if is_htmx(request):
+            return autosave.refused([f"via={whose.member.delivery.value}"], str(exc))
         return await _page(request, whose, context, db, error=str(exc), status_code=400)
+    if is_htmx(request):
+        return autosave.saved([f"via={chosen.value}"])
     if whose.admin:
         return local_redirect("/admin/members/{}/preferences?notice=notify#notify-via", whose.member.id)
     return local_redirect("/preferences?notice=notify#notify-via")
@@ -364,6 +395,7 @@ async def preferences_page(
 
 @router.post("/settings")
 async def save_settings(
+    request: Request,
     principal: CSRFChecked,
     context: Context,
     db: Database,
@@ -374,8 +406,18 @@ async def save_settings(
     send_reminders: Checkbox = None,
     mute_dm_reminders: Checkbox = None,
     feedback_reminder: Checkbox = None,
+    changed: Changed = "",
 ) -> Response:
     whose = _own(principal)
+    if changed:
+        boxes = {
+            "can_cook": can_cook,
+            "can_pickup": can_pickup,
+            "can_order": can_order,
+            "send_reminders": send_reminders,
+            "feedback_reminder": feedback_reminder,
+        }
+        return await _change_setting(request, whose, context, db, changed, boxes)
     reminders = _Reminders(reminders_form, send_reminders, mute_dm_reminders, feedback_reminder)
     settings = _settings(whose.member, can_cook, can_pickup, can_order, reminders)
     await whose.save_settings(db, context, settings)
@@ -447,6 +489,7 @@ async def member_preferences_page(
 
 @admin_router.post("/settings")
 async def save_member_settings(
+    request: Request,
     principal: AdminCSRFChecked,
     context: Context,
     db: Database,
@@ -458,8 +501,18 @@ async def save_member_settings(
     send_reminders: Checkbox = None,
     mute_dm_reminders: Checkbox = None,
     feedback_reminder: Checkbox = None,
+    changed: Changed = "",
 ) -> Response:
     whose = await _theirs(principal, db, member_id)
+    if changed:
+        boxes = {
+            "can_cook": can_cook,
+            "can_pickup": can_pickup,
+            "can_order": can_order,
+            "send_reminders": send_reminders,
+            "feedback_reminder": feedback_reminder,
+        }
+        return await _change_setting(request, whose, context, db, changed, boxes)
     reminders = _Reminders(reminders_form, send_reminders, mute_dm_reminders, feedback_reminder)
     settings = _settings(whose.member, can_cook, can_pickup, can_order, reminders)
     await whose.save_settings(db, context, settings)
@@ -511,9 +564,17 @@ async def save_member_notify_via(
 
 @admin_router.post("/needs")
 async def save_member_needs(
-    request: Request, principal: AdminCSRFChecked, context: Context, db: Database, member_id: RowId, needs: Needs = None
+    request: Request,
+    principal: AdminCSRFChecked,
+    context: Context,
+    db: Database,
+    member_id: RowId,
+    needs: Needs = None,
+    changed: Changed = "",
 ) -> Response:
     whose = await _theirs(principal, db, member_id)
+    if changed:
+        return await change_need(request, principal, context, db, changed, needs, whose.member)
     chosen = frozenset(i for v in needs or [] if (i := parse_id(v)) is not None)
     try:
         await guests.set_member_needs(db, principal.member, whose.member.id, chosen, now=context.clock())
@@ -539,6 +600,8 @@ async def save_member_fun_mode(
         return await render(request, "error.html", {"title": "Not saved", "message": message}, status_code=400)
     whose = await _theirs(principal, db, member_id)
     await set_member_fun_mode(db, principal.member, whose.member.id, on, now=context.clock())
+    if is_htmx(request):
+        return autosave.saved(autosave.fun_checked(on))
     return local_redirect("/admin/members/{}/preferences?notice=fun#fun-mode", whose.member.id)
 
 
@@ -558,4 +621,6 @@ async def save_member_color_mode(
         return await render(request, "error.html", {"title": "Not saved", "message": message}, status_code=400)
     whose = await _theirs(principal, db, member_id)
     await set_member_color_mode(db, principal.member, whose.member.id, chosen, now=context.clock())
+    if is_htmx(request):
+        return autosave.saved([f"mode={chosen.value}"])
     return local_redirect("/admin/members/{}/preferences?notice=color#color-mode", whose.member.id)

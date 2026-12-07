@@ -214,6 +214,28 @@ def test_a_guest_sets_their_dietary_needs(admin: TestClient, provider: FakeProvi
     assert admin.get("/me").headers["location"] == "/preferences"  # members have preferences
 
 
+def test_a_guests_page_saves_each_setting_as_its_changed(
+    admin: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    """As Preferences does (test_autosave.py), with a button in each form without scripts."""
+    submit(admin, "/catalog/tags", {"kind": "dietary", "name": "Vegetarian"})
+    pat = add_guest(admin, "Pat", "U07PAT")
+    guest = as_guest(admin, provider)
+    html = guest.get("/me").text
+    assert html.count("Each change saves as you make it.") == 1
+    assert html.count("data-autosave") == html.count("<noscript><button") == html.count("data-save-note") == 3
+    veg = re.search(r'name="needs" value="(\d+)" data-changed="\1"', html)
+    assert veg is not None
+    added = htmx(guest, "/me", {"changed": veg.group(1), "needs": veg.group(1)})
+    assert added.json() == {"text": "Saved. Added Vegetarian.", "undo": True, "checked": [f"needs={veg.group(1)}"]}
+    assert htmx(guest, "/me", {"changed": "99999", "needs": "99999"}).status_code == 409
+    assert htmx(guest, "/me/fun", {"changed": "fun"}).json()["checked"] == []
+    assert htmx(guest, "/me/color-mode", {"changed": "mode", "mode": "dark"}).json()["checked"] == ["mode=dark"]
+    row = next(m for m in rows(migrated, MemberRow) if m.id == pat)
+    assert (row.dietary_needs, row.fun_mode, row.color_mode) == ([int(veg.group(1))], False, "dark")
+    assert htmx(guest, "/preferences/settings", {"changed": "can_cook", "can_cook": "on"}).status_code == 403
+
+
 def test_a_guest_turns_fun_mode_off_on_their_page(
     admin: TestClient, provider: FakeProvider, migrated: Settings
 ) -> None:
