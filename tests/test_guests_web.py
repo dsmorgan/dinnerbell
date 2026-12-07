@@ -729,10 +729,10 @@ def test_a_pending_choice_with_nobody_coordinating_says_an_admin_can_on_the_page
     pho = next(i.id for i in rows(migrated, CatalogItemRow) if i.name == "Pho Place")
     pick = next(p for p in rows(migrated, ProposalRow) if p.item_id == pho)
     assert submit(admin, f"/events/{event_id}/proposals/{pick.id}/lock", {}).status_code == 303
-    assert "is choosing" in page(admin.get(f"/events/{event_id}"))
+    assert "If you don't, " in page(admin.get(f"/events/{event_id}"))
     assert submit(admin, f"/events/{event_id}/admin/coordinator", {"member_id": ""}).status_code == 303
     html = page(admin.get(f"/events/{event_id}"))
-    assert "An admin can choose" in html and "If nobody does" in html and "is choosing" not in html
+    assert "An admin can choose" in html and "If nobody does" in html and "If you don't" not in html
 
 
 def test_no_form_makes_a_member_a_guest(admin: TestClient, provider: FakeProvider, migrated: Settings) -> None:

@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dinnerbell.config import Settings
-from dinnerbell.db.models import AssignmentRow, CatalogItemRow, EventRow, ProposalRow
+from dinnerbell.db.models import AssignmentRow, CatalogItemRow, EventRow, OutboxRow, ProposalRow, TagRow
 from dinnerbell.domain import labels
 from tests.conftest import invite, page, sign_in
 from tests.support.clock import FakeClock
@@ -283,3 +283,141 @@ def test_a_go_out_decision_has_no_role_form(call: Call) -> None:
 def test_a_home_decision_keeps_its_role_form(call: Call) -> None:
     call.decided()
     assert f'action="/events/{call.id}/assignments"' in call.see(KIM)
+
+
+# Going out, so far -------------------------------------------------------------------------------
+
+
+def tally(html: str) -> str:
+    found = re.search(r'<p class="small going-out-tally">(.*?)</p>', unescape(html), re.S)
+    assert found is not None
+    return re.sub(r"<[^>]+>", "", found.group(1))
+
+
+def test_the_card_counts_each_way_so_far_and_says_who_breaks_a_tie(call: Call) -> None:
+    call.do(SAM, "respond", {"status": "in"})
+    call.do(KIM, "respond", {"status": "in"})
+    rule = "The majority decides for everyone when answers close, and {}. Maybes and guests don't count."
+    card = call.nominate(SAM)
+    assert tally(card) == (
+        f"So far, 1 would go out, and 1 would eat at home. {rule.format('whoever coordinates breaks a tie')}"
+    )
+    call.do(KIM, "coordinate")
+    assert tally(call.see(SAM)).endswith(rule.format("Kim breaks a tie"))
+    assert tally(call.see(KIM)).endswith(rule.format("you break a tie"))
+    assert tally(call.see("admin")).endswith(rule.format("Kim breaks a tie"))
+
+
+def test_the_count_is_the_call_messages_and_leaves_out_maybes_and_guests(call: Call) -> None:
+    call.answers(SAM, KIM)
+    call.nominate(SAM)
+    call.do("admin", "respond", {"status": "maybe"})
+    call.do("admin", "go-out", {"offered": "1"})
+    call.do(SAM, "guests", {"name": "Jo"})
+    assert tally(call.see(SAM)).startswith("So far, 1 would go out, and 1 would eat at home.")
+    posted = [r.payload for r in rows(call.settings, OutboxRow) if r.kind == "call_updated"][-1]
+    assert (posted["going_out"], posted["at_home"]) == (1, 1)
+    call.do("admin", "respond", {"status": "in"})
+    assert tally(call.see(SAM)).startswith("So far, 2 would go out, and 1 would eat at home.")
+
+
+# The tie -----------------------------------------------------------------------------------------
+
+
+def tied(call: Call) -> None:
+    """Sam nominated both places and would go out; Kim, who coordinates, would eat at home."""
+    call.answers(SAM, KIM)
+    call.nominate(SAM)
+    call.nominate(SAM, "Siam Garden")
+    call.close_answers()
+    assert call.state == "voting" and rows(call.settings, EventRow)[0].going_out == "tied"
+
+
+def test_a_tie_says_whats_happening(call: Call) -> None:
+    """Nobody's voting yet, so the badge and the header say who chooses, and by when."""
+    tied(call)
+    for who, chooser in (
+        (KIM, "You're coordinating, so you choose by 2:45 PM."),
+        (SAM, "Kim (coordinator) chooses by 2:45 PM."),
+        ("admin", "Kim (coordinator) chooses by 2:45 PM."),
+    ):
+        html = call.see(who)
+        text = words(html)
+        assert '<span class="badge state state-voting">Home or out?</span>' in unescape(html)
+        assert chooser in text and "Vote by" not in text and "Coordinator: " not in text
+        assert "The answers tied: 1 would go out, and 1 would eat at home." in text
+        assert "If nobody chooses in time, the household goes out." in text
+        assert "Taco Place nominated by Sam" in text and "Siam Garden nominated by Sam" in text
+        assert "Take back" not in text and ("Stay in" in text) is (who != SAM)
+        blocks = order(html)
+        assert blocks.index("tie") < blocks.index("who's in") and "vote" not in blocks
+    chosen = call.do(KIM, "going-out", {"way": "home"})
+    assert ">Voting</span>" in chosen and "Vote by" in chosen and "nominated by" not in chosen
+
+
+def test_a_tie_with_nobody_coordinating(call: Call) -> None:
+    tied(call)
+    call.do("admin", "admin/coordinator", {"member_id": ""})
+    assert "An admin chooses by 2:45 PM. No coordinator yet." in words(call.see(SAM))
+
+
+def test_a_tie_lists_a_place_that_no_longer_fits(call: Call) -> None:
+    """FR-29: a place missing from the list would say someone vetoes it. Kim vetoes one of Sam's
+    two places, after he nominates it or during the tie, and the card reads as it would anyway."""
+    call.answers(SAM, KIM)
+    call.nominate(SAM)
+    call.nominate(SAM, "Siam Garden")
+    thai, mexican = (next(t.id for t in rows(call.settings, TagRow) if t.name == n) for n in ("Thai", "Mexican"))
+    veto(call, KIM, thai)
+    call.close_answers()
+    assert len([p for p in rows(call.settings, ProposalRow) if p.mode == "dine_in"]) == 1  # the vote leaves it out
+    before = call.see(SAM)
+    assert "Taco Place nominated by Sam" in words(before) and "Siam Garden nominated by Sam" in words(before)
+    veto(call, KIM, mexican)
+    assert words(call.see(SAM)) == words(before)
+
+
+def veto(call: Call, who: str, tag: int) -> None:
+    call.as_(who)
+    assert submit(call.client, "/preferences/stance", {"target": f"tag:{tag}", "level": "veto"}).status_code < 400
+
+
+# You, to the coordinator -------------------------------------------------------------------------
+
+
+def test_the_header_says_you_to_the_coordinator(call: Call) -> None:
+    call.voting()
+    assert "You're coordinating." in words(call.see(KIM)) and "Coordinator: Kim" not in words(call.see(KIM))
+    for who in (SAM, "admin"):
+        assert "Coordinator: Kim." in words(call.see(who)) and "You're coordinating" not in words(call.see(who))
+
+
+def test_the_header_stops_saying_youre_coordinating_once_its_over(call: Call) -> None:
+    call.decided()
+    call.clock.advance(timedelta(hours=8))
+    assert "You coordinated." in words(call.do(KIM, "done"))
+
+
+def test_the_header_of_a_called_off_call_says_you_were_coordinating(call: Call) -> None:
+    call.voting()
+    assert "Called off by Kim. You were coordinating." in words(call.do(KIM, "cancel"))
+
+
+def test_choosing_roles_says_you_to_the_coordinator(call: Call) -> None:
+    """Two people can pick up, so Kim is asked who does."""
+    call.do("admin", "respond", {"status": "in"})
+    call.do("admin", "offer", {"role": "pickup", "offered": "1"})
+    call.decided()
+    ask = "who orders and who picks it up"
+    assert f"Choose {ask} by 2:45 PM. If you don't, the first people who offered do them." in words(call.see(KIM))
+    for who in (SAM, "admin"):
+        assert f"Kim is choosing {ask} until 2:45 PM. If they don't," in words(call.see(who))
+
+
+def test_a_go_out_decision_says_who_coordinates_once(call: Call) -> None:
+    call.going_out_decided()
+    for who, said in ((KIM, "You're coordinating."), (SAM, "Coordinator: Kim."), ("admin", "Coordinator: Kim.")):
+        text = words(call.see(who))
+        assert said in text and "Kim coordinates" not in text
+        assert "Coordinating: Kim" not in text
+        assert labels.EATING_OUT in text

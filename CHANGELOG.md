@@ -10,6 +10,9 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - **A call's card leads with what its state needs.** While voting, the proposals come before who's in, and once it's decided, so does the decision, so on a phone you vote, or see what's for dinner, without scrolling past the roster. **Hand off coordinating** moved down beside **Move the decision time** and **Decide now**. Nothing changes while answers are open.
 - **A called-off call reads as off.** Its badge says **Called off**, on the web and on Slack's Home, instead of **Cancelled**. On its card, one line says what the plan was, without the roles or how many are eating. **Start dinner again** is no longer the card's main button, and on the web it asks first and says what happens: the household gets a new call, and answers so far stay.
+- **The card counts who'd go out.** Once someone nominates a place, the web card shows how many would go out and how many would eat at home so far, as the call message in Slack does, and who breaks a tie, in place of a long explanation.
+- **A tie on going out says what's happening** on the web. The badge is **Home or out?**, not **Voting**, the header says who chooses and by when, and the card shows the count that tied and every place nominated, so whoever chooses sees where they'd go.
+- **The web card says "you" to the coordinator**: "You're coordinating.", "Choose who cooks by 5:31 PM." Everyone else still reads their name. A go-out decision names the coordinator once instead of three times.
 - **Cards lose controls and counts that had nothing in them.** A go-out decision's **Change the plan** has no **Role** menu, a scheduled call has no empty **Admin** box, and a call that's scheduled, called off, or ended with everyone on their own has no "0 eating" heading.
 
 ## [0.22.0] - 2026-12-06

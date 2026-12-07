@@ -144,7 +144,7 @@ def test_a_tie_on_the_card_and_the_choice(
         1 if coordinator == "admin" else sam,
     )
     html = page(admin.get(f"/events/{event_id}"))
-    assert "Home or out?" in html and "If nobody does, the household goes out." in html
+    assert "Home or out?" in html and "If nobody chooses in time, the household goes out." in html
     assert "<h3>Proposals</h3>" not in html  # nothing to vote on until someone chooses
     if coordinator == "admin":
         assert "Stay in" not in html  # Sam isn't coordinating and isn't an admin

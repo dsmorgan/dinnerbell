@@ -167,7 +167,7 @@ def test_details_roles_and_coordinating(admin: TestClient, migrated: Settings) -
     html = admin.get(f"/events/{event_id}").text
     assert "&lt;script&gt;x&lt;/script&gt;" in html and "<script>x" not in html
     assert "Can order" in html and "guest" not in html.split("Who's in", 1)[1].split("</ul>", 1)[0]
-    assert "Suggests Pho" in html and "Coordinator: admin" in html
+    assert "Suggests Pho" in html and "You&#39;re coordinating." in html
     (response,) = rows(migrated, ResponseRow)
     assert (response.offers_cook, response.offers_order, response.guests) == (False, True, 0)
     # A page from before #240 posts a guest count and needs, which go unread (#240).
@@ -213,12 +213,12 @@ def test_anyone_can_take_the_vote_in_hand_on_the_web(admin: TestClient, clock: F
     message and Home do."""
     event_id = start(admin)
     to_voting(admin, clock, event_id)
-    assert "Coordinator: admin." in admin.get(f"/events/{event_id}").text  # voting picked the one member in (#179)
+    assert "You're coordinating." in page(admin.get(f"/events/{event_id}"))  # voting picked the one member in (#179)
     submit(admin, f"/events/{event_id}/admin/coordinator", {"member_id": ""})  # an admin clears it
     html = admin.get(f"/events/{event_id}").text
     assert "No coordinator yet." in html and ">I&#39;ll coordinate</button>" in html
     claimed = htmx(admin, f"/events/{event_id}/coordinate", {})
-    assert claimed.status_code == 200 and "Coordinator: admin." in claimed.text
+    assert claimed.status_code == 200 and "You&#39;re coordinating." in claimed.text
     assert "coordinate</button>" not in claimed.text
 
 

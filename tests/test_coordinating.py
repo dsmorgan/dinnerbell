@@ -472,7 +472,7 @@ def test_web_claiming_puts_you_in_and_saying_out_lets_it_go(
     kim = member(migrated, "kim@example.com")
     assert submit(admin, f"/events/{event_id}/coordinate", {}).status_code == 303
     assert [(r.member_id, r.status) for r in rows(migrated, ResponseRow)] == [(kim.id, "in")]
-    assert "Coordinator: Kim." in page(admin.get(f"/events/{event_id}"))
+    assert "You're coordinating." in page(admin.get(f"/events/{event_id}"))
     assert submit(admin, f"/events/{event_id}/respond", {"status": "out"}).status_code == 303
     assert "No coordinator yet." in page(admin.get(f"/events/{event_id}"))
 

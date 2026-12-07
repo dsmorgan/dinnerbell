@@ -269,6 +269,8 @@ class EventView:
     going_out_count: going_out_rules.GoingOutCount | None = None
     """While answers are open on a call with a nomination, members in on time each way so far
     (#57): at home against going out. None otherwise."""
+    going_out_tie: going_out_rules.GoingOutCount | None = None
+    """The count that tied, while the coordinator or an admin chooses (#57)."""
     restarts_scheduled: bool = False
     """Starting this called-off call again schedules it for its day, instead of opening it now
     (``lifecycle.reopen``)."""
@@ -460,12 +462,6 @@ def _check_nominate(ctx: CallContext, actor: Member) -> None:
     going_out_rules.check_nomination_room(ctx.live_nominations, actor)
 
 
-def _going_out_count(ctx: CallContext) -> going_out_rules.GoingOutCount | None:
-    if ctx.event.is_offer or ctx.event.state is not EventState.COLLECTING or not ctx.live_nominations:
-        return None
-    return going_out_rules.count(ctx.responses, ctx.members)
-
-
 def _nominations(ctx: CallContext, actor: Member) -> tuple[NominationView, ...]:
     return tuple(
         NominationView(
@@ -606,7 +602,8 @@ def view(ctx: CallContext, actor: Member, today: date, now: datetime, *, any_tim
         meal=ctx.meal,
         nominations=_nominations(ctx, actor) if not ctx.event.is_offer else (),
         places=going_out_rules.places_to_eat(active),
-        going_out_count=_going_out_count(ctx),
+        going_out_count=cc.going_out_so_far(ctx),
+        going_out_tie=cc.going_out_tie(ctx),
         restarts_scheduled=rules.restarts_scheduled(ctx.event, today, ctx.zone),
         # The viewer as the call read them, so a window they just set or ended shows (FR-63).
         **_away(ctx.members.get(actor.id, actor), today),
