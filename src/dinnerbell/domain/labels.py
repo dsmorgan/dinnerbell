@@ -185,6 +185,9 @@ def roles_fallback(mode: Mode, *, way_open: bool) -> str:
 
 
 COORDINATE = "I'll coordinate"
+COORDINATE_ASK = "Will you coordinate?"
+COORDINATE_HINT = "You steer the vote, then the time and who does what. It counts you in, and you can hand it off."
+"""Beside **I'll coordinate** on the web, which is no toggle: one tap makes you the coordinator."""
 DETAILS = "Details"
 DETAILS_HINT = "Times, a suggestion, or a note. To bring someone, invite them as a guest."
 JOIN_LATE = "I'm in (late)"

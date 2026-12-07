@@ -12,7 +12,7 @@ Whoever invited a guest without Slack to a call can change the guest's dietary n
 
 Any call can end with the household going out to eat ([spec](spec.md) FR-65, [ADR 0013](adr/0013-going-out.md)).
 
-1. While answers are open, answer **In**, then open **Nominate a place to go out** on the call. Choose a restaurant from the catalog, type a place's name, or select **Let Dinnerbell pick**. The list shows restaurants marked **Go out** first, then the rest. A new place needs its cuisine; one the catalog has doesn't.
+1. While answers are open, answer **In**, then open **Nominate a place to go out** on the call. Choose a restaurant from the catalog, type a place's name, or select **Let Dinnerbell pick**. The list shows restaurants marked **Go out** first, then the rest. A new place needs its cuisine; one the catalog has doesn't. A new place has no dietary tags, so it's refused if it has to meet anyone's dietary needs. To avoid that, add it to the catalog with its tags first, with the link beside the name, then choose it.
 2. Once anyone nominates, **I'll go out** appears beside **I can cook**, **I can pick up**, and **I'll order**. Turn it on if you'd go out. Nominating turns it on for you. If you're in without it, you get a message about the first place nominated. Later places show on the call, with how many would go out and how many would eat at home so far.
 3. When answers close, members who are in count: with **I'll go out** on, for going out; without it, for home. Guests and anyone who joins late count toward the head count only.
    - More at home: the call goes on as usual.

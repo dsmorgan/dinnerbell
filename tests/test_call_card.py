@@ -12,8 +12,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dinnerbell.config import Settings
-from dinnerbell.db.models import AssignmentRow, CatalogItemRow, EventRow, OutboxRow, ProposalRow, TagRow
+from dinnerbell.db.models import AssignmentRow, CatalogItemRow, EventRow, OutboxRow, ProposalRow, TagRow, VoteRow
 from dinnerbell.domain import labels
+from dinnerbell.services import lifecycle
 from tests.conftest import invite, page, sign_in
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
@@ -421,3 +422,117 @@ def test_a_go_out_decision_says_who_coordinates_once(call: Call) -> None:
         assert said in text and "Kim coordinates" not in text
         assert "Coordinating: Kim" not in text
         assert labels.EATING_OUT in text
+
+
+# Coordinating isn't a toggle ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("state", ["collecting", "voting"])
+def test_ill_coordinate_has_a_row_of_its_own(call: Call, state: str) -> None:
+    if state == "voting":
+        call.voting()
+        call.do("admin", "admin/coordinator", {"member_id": ""})
+    html = unescape(call.see(SAM))
+    row = html.split(f'aria-labelledby="event-{call.id}-coordinating">')[1].split("</div>")[0]
+    assert re.findall(r"<button[^>]*>([^<]+)<", row) == ["I'll coordinate"] and "aria-pressed" not in row
+    assert f'id="event-{call.id}-coordinate" class="button small"' in row
+    assert f"{labels.COORDINATE_ASK} {labels.COORDINATE_HINT}" in words(html)
+    for offers in re.findall(r'<div class="button-row roles"[^>]*>(.*?)</div>', html, re.S):
+        assert "coordinate" not in offers
+    claimed = unescape(call.do(SAM, "coordinate"))
+    assert "You're coordinating." in words(claimed) and labels.COORDINATE_HINT not in claimed
+
+
+# Voting for more than one ------------------------------------------------------------------------
+
+VOTE_MANY = "Vote for every one you'd eat. Most votes wins at 3:15 PM, unless it's decided sooner."
+
+
+def test_the_vote_says_to_vote_for_every_one_youd_eat(call: Call) -> None:
+    """Only whoever can vote reads it: the admin missed the answers, and has to join first."""
+    call.voting()
+    assert VOTE_MANY in words(call.see(SAM)) and VOTE_MANY in words(call.see(KIM))
+    assert "Vote for every one" not in words(call.see("admin"))
+    assert VOTE_MANY in words(call.do("admin", "join-late"))
+    for proposal in proposal_ids(call.settings):
+        call.do(SAM, f"proposals/{proposal}/vote")
+    assert len(rows(call.settings, VoteRow)) == 2  # it's true: both votes stand
+    moved = words(call.do(KIM, "decision-time", {"shift": "plus15"}))
+    assert "Most votes wins at 3:30 PM" in moved
+
+
+def test_a_vote_opened_the_day_before_says_which_day_it_closes(call: Call) -> None:
+    """Posted early and closed early, tomorrow's vote still runs until tomorrow (FR-3)."""
+    call.as_("admin")
+    response = submit(call.client, "/events", {"slot": "lunch", "day": "2026-10-23", "post_now": "1"})
+    call.id = int(response.headers["location"].rsplit("/", 1)[1])
+    call.answers(SAM, KIM)
+    closed = words(call.do(KIM, "close", {"window": "respond"}))
+    assert re.search(r"Most votes wins at \d+:\d\d [AP]M Fri Oct 23, unless it's decided sooner\.", closed)
+
+
+# A typed place -----------------------------------------------------------------------------------
+
+
+def typed_hint(html: str) -> tuple[str, list[str]]:
+    """What the typed name's field is described by, and where its links go."""
+    html = unescape(html)
+    field = re.search(r'name="free_text"[^>]*aria-describedby="([^"]+)"', html)
+    assert field is not None
+    (hint,) = re.findall(rf'<p class="small muted" id="{field.group(1)}">(.*?)</p>', html, re.S)
+    return re.sub(r"<[^>]+>", "", hint), re.findall(r'href="([^"]+)"', hint)
+
+
+RESTAURANT, HOME_MEAL = "/catalog/new?kind=restaurant", "/catalog/new?kind=home"
+
+
+def need(call: Call, guest: str = "Jo") -> None:
+    """Someone with a dietary need joins the call."""
+    call.as_("admin")
+    assert add_item(call.client, "Green Bowl", cuisines="Thai", new_tags="nut-free", new_tags_kind="dietary")
+    tag = next(t.id for t in rows(call.settings, TagRow) if t.name == "nut-free")
+    call.do(KIM, "guests", {"name": guest, "needs": str(tag)})
+
+
+def test_nominating_says_why_a_typed_place_can_be_refused(call: Call) -> None:
+    """The line is the same with and without a need on the call (FR-29), and it's true: the new
+    place is refused only once someone has a need, and a name the catalog has goes by its tags."""
+    call.answers(SAM, KIM)
+    said, links = typed_hint(call.see(SAM))
+    assert said.startswith("A place that isn't in the catalog has no dietary tags, so it's refused if")
+    assert links == [RESTAURANT] and call.client.get(RESTAURANT).status_code == 200
+    thai = next(str(t.id) for t in rows(call.settings, TagRow) if t.name == "Thai")
+    call.do(SAM, "nominate", {"free_text": "Noodle Bar", "cuisine_id": thai})
+
+    need(call)
+    assert typed_hint(call.see(SAM)) == (said, links)
+    call.as_(SAM)
+    typed = {"free_text": "Curry Corner", "cuisine_id": thai, "run": "1"}
+    refused = htmx(call.client, f"/events/{call.id}/nominate", typed)
+    assert refused.status_code == 409 and lifecycle.DOESNT_FIT in page(refused)
+    assert typed_hint(refused.text) == (said, links)
+    assert "Green Bowl nominated by Sam" in words(call.do(SAM, "nominate", {"free_text": "green bowl"}))
+
+
+def test_adding_to_the_vote_says_it_too(call: Call) -> None:
+    call.voting()
+    said, links = typed_hint(call.see(SAM))
+    assert said.startswith("A place or dish that isn't in the catalog has no dietary tags")
+    assert links == [RESTAURANT, HOME_MEAL]
+    assert typed_hint(call.see("admin")) == (said, links)  # joining late to add one
+
+
+def test_adding_a_place_to_go_out_links_only_the_restaurant_form(call: Call) -> None:
+    call.answers(SAM, KIM)
+    call.nominate(SAM)
+    call.nominate(SAM, "Siam Garden")
+    call.do(KIM, "go-out", {"offered": "1"})
+    call.close_answers()
+    html = call.see(SAM)
+    assert "Places to eat out" in html and typed_hint(html)[1] == [RESTAURANT]
+
+
+def test_changing_the_place_isnt_held_to_needs_so_says_nothing(call: Call) -> None:
+    call.decided()
+    html = call.see(KIM)
+    assert 'name="new_place"' in html and "dietary tags" not in html

@@ -36,6 +36,18 @@
 <span class="small muted guest-of">Guest{% if g.invited_by %} invited by {{ g.invited_by.name }}{% endif %}</span>
 {%- if g.needs %} <span class="chip">Needs {{ g.needs|join(", ") }}</span>{% endif %}
 {%- endmacro %}
+{#- I'll coordinate on a row of its own, apart from the offers: they turn off again with a tap, and
+    it doesn't. -#}
+{% macro coordinate(e, base) -%}
+<p class="row-label small muted"><span id="event-{{ e.id }}-coordinating">{{ labels.COORDINATE_ASK }}</span> {{ labels.COORDINATE_HINT }}</p>
+<div class="button-row" role="group" aria-labelledby="event-{{ e.id }}-coordinating">{{ act(e.id, base ~ "/coordinate", labels.COORDINATE, "button small") }}</div>
+{%- endmacro %}
+{#- Why a typed name can be refused, and what to do instead (lifecycle.misfit). It always shows,
+    whoever is in and whatever they need, so it says nothing about anyone (FR-29). ``dish`` when a
+    home meal can be typed too. The name's field is described by it. -#}
+{% macro not_in_catalog(id, dish=false) -%}
+<p class="small muted" id="{{ id }}">A {{ "place or dish" if dish else "place" }} that isn't in the catalog has no dietary tags, so it's refused if it has to meet anyone's dietary needs. To avoid that, add it as a <a href="/catalog/new?kind=restaurant">restaurant</a>{% if dish %} or <a href="/catalog/new?kind=home">home meal</a>{% endif %} with its tags first, then choose it here.</p>
+{%- endmacro %}
 {#- The places nominated to go out to (#57), every one that counts, whether or not it still fits
     everyone: a missing one would hint at a veto (FR-29). -#}
 {% macro nominated(e, base) -%}
@@ -175,8 +187,8 @@
     {% set on = mine is not none and mine.going_out %}
     {{ act(e.id, base ~ "/go-out", labels.ILL_GO_OUT, "button small choice", {"offered": "0" if on else "1"}, pressed=on) }}
     {% endif %}
-    {% if v.can.claim %}{{ act(e.id, base ~ "/coordinate", labels.COORDINATE, "button small") }}{% endif %}
   </div>
+  {% if v.can.claim %}{{ coordinate(e, base) }}{% endif %}
   {% if not as_guest %}
   {#- Away (FR-63): the status line and what ends it, or Away until… for the day they're back. -#}
   {% if v.away %}
@@ -258,11 +270,12 @@
       </label>
       {% endif %}
       <div class="pair">
-        <label class="field"><span>Or a place by name</span><input type="text" name="free_text" maxlength="100"></label>
+        <label class="field"><span>Or a place by name</span><input type="text" name="free_text" maxlength="100" aria-describedby="event-{{ e.id }}-new-place"></label>
         <label class="field"><span>Cuisine</span>
           <select name="cuisine_id"><option value="">{{ labels.CHOOSE_CUISINE }}</option>{% for tag in v.cuisine_tags %}<option value="{{ tag.id }}">{{ tag.name }}</option>{% endfor %}</select>
         </label>
       </div>
+      {{ not_in_catalog("event-" ~ e.id ~ "-new-place") }}
       <p class="small muted">{{ labels.NAMED_PLACE_HINT }} Nominating turns on {{ labels.ILL_GO_OUT }} for you. Everyone who's in without it hears about the first place nominated.</p>
       <button type="submit" class="button primary">Nominate</button>
     </form>
@@ -290,6 +303,7 @@
 
   {% if v.proposals and e.state.value == "voting" and not v.choosing_going_out %}
   <h3>{{ "Places to eat out" if v.going_out else "Proposals" }}</h3>
+  {% if v.can.vote %}<p class="small muted vote-hint">Vote for every one you'd eat. Most votes wins at {{ e.vote_deadline|clock(tz) }}{% if v.info.early %} {{ e.day|day }}{% endif %}, unless it's decided sooner.</p>{% endif %}
   {#- The coordinator's context line after a shuffle (FR-61): plain words, a name and no more. -#}
   {% if v.info.shuffle_note %}<p class="small muted shuffle-note">{{ v.info.shuffle_note }}</p>{% endif %}
   {#- Why the household eats at home when more would go out (#57). -#}
@@ -382,11 +396,12 @@
         <select name="item_id"><option value="">{{ labels.NOTHING_FROM_CATALOG }}</option>{% if v.going_out %}{{ place_options(v.places, labels, v.meal_hint, v.picked_item_ids) }}{% else %}{% for item in v.items %}{% set hint = v.meal_hint(item) %}<option value="{{ item.id }}">{{ item.name }}{% if hint %} ({{ hint }}){% endif %}{% if item.id in v.picked_item_ids %} (already proposed){% endif %}</option>{% endfor %}{% endif %}</select>
       </label>
       <div class="pair">
-        <label class="field"><span>{{ "New place" if v.going_out else "New place or dish" }}</span><input type="text" name="free_text" maxlength="100"></label>
+        <label class="field"><span>{{ "New place" if v.going_out else "New place or dish" }}</span><input type="text" name="free_text" maxlength="100" aria-describedby="event-{{ e.id }}-new-place"></label>
         <label class="field"><span>Cuisine</span>
           <select name="cuisine_id"><option value="">{{ labels.CHOOSE_CUISINE }}</option>{% for tag in v.cuisine_tags %}<option value="{{ tag.id }}">{{ tag.name }}</option>{% endfor %}</select>
         </label>
       </div>
+      {{ not_in_catalog("event-" ~ e.id ~ "-new-place", dish=not v.going_out) }}
       {% if v.going_out %}
       <p class="small muted">The household is going out, so add a place to eat at. {{ labels.NAMED_PLACE_HINT }}</p>
       {% else %}
@@ -598,9 +613,7 @@
   {% endif %}
 
   {#- While voting with nobody coordinating, anyone may still take the vote in hand (#149). -#}
-  {% if v.can.claim and e.state.value == "voting" %}
-  <div class="button-row">{{ act(e.id, base ~ "/coordinate", labels.COORDINATE, "button small") }}</div>
-  {% endif %}
+  {% if v.can.claim and e.state.value == "voting" %}{{ coordinate(e, base) }}{% endif %}
 
   {% if v.can.hand_off and v.hand_off_to %}
   <form method="post" autocomplete="off" action="{{ base }}/hand-off" hx-post="{{ base }}/hand-off" {{ swap|safe }} class="inline-form">
