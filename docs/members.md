@@ -17,7 +17,7 @@ Any call can end with the household going out to eat ([spec](spec.md) FR-65, [AD
 3. When answers close, members who are in count: with **I'll go out** on, for going out; without it, for home. Guests and anyone who joins late count toward the head count only.
    - More at home: the call goes on as usual.
    - More going out: the whole household goes out. With one place, it's decided at once. With more, you vote among the places.
-   - A tie: the coordinator, or any admin, selects **Go out** or **Stay in** on the call. The call's badge on the web says **Home or out?** until then, and its card shows the count and every place nominated. If nobody does within the household's role-choice wait (**Admin** > **Ranking**), the household goes out.
+   - A tie: the coordinator, or any admin, selects **Go out** or **Stay in** on the call. The call's badge on the web says **Home or out?** until then, and its card shows the count and every place nominated. If nobody does within the household's role-choice wait (**Admin** > **Ranking**), or by the decision time if that comes first, the household goes out.
    - If no nominated place fits everyone who's in any more, the household eats at home. Everyone with **I'll go out** on gets a message, and the call says why.
 
 Going out has no cook, pickup, or order roles; the coordinator owns the time, the reservation, and who drives. The decision names the coordinator, so they don't get a separate message. If nobody claimed it, Dinnerbell picks someone who's in and messages them once. History logs it as eaten out, and feedback works as for any meal.

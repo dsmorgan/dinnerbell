@@ -63,7 +63,7 @@ Answers also close on their own once every member has answered:
 
 Any member who's in can add a proposal, which signs them up for its role.
 
-The vote runs until its decision time, even when everyone has voted. To end it sooner, use **Decide now**, **Lock this**, or **Break the tie**, or move the decision time into the past. In Slack, **Lock this** and **Break the tie** ask you to confirm first.
+The vote runs until its decision time, even when everyone has voted. To end it sooner, use **Decide now**, **Lock this**, or **Break the tie**, or move the decision time into the past. While you choose **Go out** or **Stay in** after a tie, moving the decision time into the past sends the household out instead. In Slack, **Lock this** and **Break the tie** ask you to confirm first.
 
 ### Once it's decided, and after the meal
 

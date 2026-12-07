@@ -286,6 +286,21 @@ class EventView:
         return self.event.choosing_going_out and self.event.state is EventState.VOTING
 
     @property
+    def tie_breaker(self) -> note.PersonInfo | None:
+        """Who'd break a tie on going out if answers closed now (#57): the coordinator, if they're
+        in. A maybe is out when answers close, and so stops coordinating."""
+        who = self.info.coordinator
+        is_in = who is not None and any(r.member.id == who.id and r.status is rules.Status.IN for r in self.roster)
+        return who if is_in else None
+
+    @property
+    def way_pending(self) -> bool:
+        """Pickup or delivery was still the coordinator's to choose (#178), now or when the call
+        was called off. Once their time to choose ends, the way stands, chosen or not."""
+        pending = self.event.roles_due_at is not None
+        return pending and self.decision is not None and self.decision.proposal.way_open
+
+    @property
     def late_vote_counts(self) -> bool:
         """Whether the viewer's vote would count at once if they joined late (``late_vote_counts``)."""
         return late_vote_counts(self.mine)

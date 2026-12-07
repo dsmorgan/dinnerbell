@@ -11,7 +11,8 @@
     a guest, then everything the coordinator and admins do to the call as a whole. -#}
 {#- Each button's id is stable across swaps, so HTMX puts focus back on it: the path after the
     event, plus the field that tells its siblings apart. Vote and Voted share one, and so does a way
-    and clearing it (#212): ``way`` names the way when the posted mode is "either". An admin
+    and clearing it (#212): ``way`` names the way when the posted mode is "either", and tells Go out
+    from Stay in. An admin
     button (``cls`` with admin, #317) starts with the key. -#}
 {% from "_buttons.html" import key_icon %}
 {% from "_places.html" import place_options %}
@@ -156,7 +157,7 @@
   <p class="event-when small">
     {%- if e.state.value == "scheduled" %}Posts {{ e.day|day }} at <strong>{{ e.opens_at|clock(tz) }}</strong>.
     {%- elif e.state.value == "collecting" %}Answer by <strong>{{ e.respond_deadline|clock(tz) }}</strong>{% if v.info.early %} {{ e.day|day }}{% endif %}.
-    {%- elif v.choosing_going_out %}{% if yours %}You're coordinating, so you choose{% elif v.info.coordinator %}{{ v.info.coordinator.name }} (coordinator) chooses{% else %}An admin chooses{% endif %} by <strong>{{ e.going_out_due_at|clock(tz) }}</strong>.
+    {%- elif v.choosing_going_out %}{% if yours %}You're coordinating, so you choose{% elif v.info.coordinator %}{{ v.info.coordinator.name }} (coordinator) chooses{% else %}An admin chooses{% endif %} by <strong>{{ e.going_out_settles_at|clock(tz) }}</strong>. Decision time: {{ e.vote_deadline|clock(tz) }}{% if v.info.early %} {{ e.day|day }}{% endif %}.
     {%- elif e.state.value == "voting" %}Vote by <strong>{{ e.vote_deadline|clock(tz) }}</strong>{% if v.info.early %} {{ e.day|day }}{% endif %}.
     {%- elif e.state.value in ("decided", "done") and e.meal_time %}Eating at <strong>{{ e.meal_time|clock(tz) }}</strong>.
     {%- elif e.state.value == "abandoned" and e.end_reason and e.end_reason.value == "missed" %}Missed: it got too late to decide this one.
@@ -257,7 +258,7 @@
   {% if not v.offer and e.state.value == "collecting" and (v.nominations or v.can.nominate) %}
   <h3>Going out?</h3>
   {% if v.nominations %}
-  {% set breaker = labels.YOU_BREAK if yours else (v.info.coordinator.name ~ " breaks a tie" if v.info.coordinator else labels.ANYONE_BREAKS) %}
+  {% set breaker = labels.ANYONE_BREAKS if not v.tie_breaker else labels.YOU_BREAK if yours else v.tie_breaker.name ~ " breaks a tie" %}
   <p class="small going-out-tally"><strong>So far, {{ labels.each_way(v.going_out_count) }}.</strong> {{ labels.going_out_rule(breaker) }}</p>
   {{ nominated(e, base) }}
   {% else %}
@@ -299,8 +300,8 @@
     {% if v.can.choose_going_out %}
     {% set chooser = "button small" if yours else "button small admin" %}
     <div class="button-row" role="group" aria-label="Home or out">
-      {{ act(e.id, base ~ "/going-out", labels.GO_OUT, chooser, {"way": "out", "run": e.run}) }}
-      {{ act(e.id, base ~ "/going-out", labels.STAY_IN, chooser, {"way": "home", "run": e.run}) }}
+      {{ act(e.id, base ~ "/going-out", labels.GO_OUT, chooser, {"way": "out", "run": e.run}, way="out") }}
+      {{ act(e.id, base ~ "/going-out", labels.STAY_IN, chooser, {"way": "home", "run": e.run}, way="home") }}
     </div>
     {% endif %}
   </div>
@@ -420,7 +421,7 @@
 
   {#- A called-off call says what the plan was in a line, so nothing about it reads as still on. -#}
   {% if v.decision and e.state.value == "cancelled" %}
-  <p class="small muted plan-was">The plan was {{ v.decision.proposal.item.name }}, {{ labels.PLAN_WAYS[v.decision.proposal.mode] }}.</p>
+  <p class="small muted plan-was">The plan was {{ v.decision.proposal.item.name }}, {{ labels.plan_way(v.decision.proposal.mode, way_open=v.way_pending) }}.</p>
   {% elif v.decision %}
   {% set d = v.decision %}
   <div class="decision">
@@ -635,8 +636,9 @@
   {% if v.can.move_vote and not v.can.move_window %}
   <p class="row-label small muted" id="event-{{ e.id }}-decision-time">{{ labels.MOVE_DECISION_TIME }}</p>
   <div class="button-row" role="group" aria-labelledby="event-{{ e.id }}-decision-time">
+    {% set earlier = labels.web_confirm(labels.EARLIER_TITLE_TIED, labels.EARLIER_SETTLES) if v.choosing_going_out else labels.web_confirm(labels.EARLIER_TITLE, labels.EARLIER_CLOSES) %}
     {% for shift, label in labels.SHIFT_LABELS.items() %}
-    {%- set confirm = labels.web_confirm(labels.EARLIER_TITLE, labels.EARLIER_CLOSES) if shift == "minus15" else None %}
+    {%- set confirm = earlier if shift == "minus15" else None %}
     {{ act(e.id, base ~ "/decision-time", label, "button small", {"shift": shift, "run": e.run}, confirm=confirm) }}
     {% endfor %}
   </div>

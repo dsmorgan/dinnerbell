@@ -282,6 +282,20 @@ def test_the_scheduler_settles_a_tie_when_the_wait_ends() -> None:
     assert due_step(replace(tie, going_out=GoingOut.OUT), due, stale_after=FAR) is None
 
 
+@pytest.mark.parametrize("moved", [-5, 0, 5, None])
+def test_a_tie_settles_at_the_wait_or_the_decision_time_whichever_is_first(moved: int | None) -> None:
+    """``going_out_settles_at`` is what every page and message shows, and when the scheduler acts."""
+    due = NOW + timedelta(minutes=15)
+    deadline = None if moved is None else due + timedelta(minutes=moved)
+    tie = event(EventState.VOTING, going_out=GoingOut.TIED, going_out_due_at=due, vote_deadline=deadline)
+    settles = due - timedelta(minutes=5) if moved == -5 else due
+    assert tie.going_out_settles_at == settles
+    assert due_step(tie, settles - timedelta(seconds=1), stale_after=FAR) is None
+    assert due_step(tie, settles, stale_after=FAR) is Step.SETTLE_GOING_OUT
+    for over in (replace(tie, going_out=GoingOut.OUT), replace(tie, state=EventState.CANCELLED)):
+        assert over.going_out_settles_at is None
+
+
 def test_picks_match_the_way_the_household_eats() -> None:
     check_pick_mode(event(EventState.VOTING), Mode.PICKUP)
     check_pick_mode(event(EventState.VOTING, going_out=GoingOut.OUT), Mode.DINE_IN)

@@ -21,13 +21,14 @@ import json
 from collections.abc import AsyncIterator
 from datetime import date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from dinnerbell.config import Settings
 from dinnerbell.db.models import AssistantDraftRow
 from dinnerbell.domain.assistant import AssistantSettings, Pseudonyms, slack_key
-from dinnerbell.domain.assistant_coordinating import BACK_IN_TELLS
+from dinnerbell.domain.assistant_coordinating import BACK_IN_TELLS, clock
 from dinnerbell.domain.assistant_drafts import (
     BACK,
     FIRST_PLACE_TELLS,
@@ -50,6 +51,7 @@ from dinnerbell.domain.labels import DINNERBELL_PICKS, ILL_GO_OUT
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.preferences import Stance, TargetType
 from dinnerbell.services import call_admin, calls, going_out, guests, offers
+from dinnerbell.services import coordinator as call_coordinator
 from dinnerbell.services.assistant import admin, call_drafts, coordinating, drafts, going_out_drafts, tools
 from dinnerbell.services.assistant.call_drafts import FREE_TEXT_PICK
 from dinnerbell.services.assistant.runtime import AssistantConfig
@@ -249,6 +251,13 @@ async def test_a_tie_says_who_chooses_and_by_when(house: House) -> None:
         assert found["result"].startswith("The answers tied.") and found["you_can_choose_here"] is here
         assert found["choose_by"] and found["if_nobody_chooses"] == "the household goes out"
         assert found["coordinator"].startswith("Member ")
+    # Moved before the wait ends, the decision time is when the tie settles.
+    vote_by = (await house.event(event_id)).vote_deadline
+    assert vote_by is not None
+    minutes = int((due - vote_by).total_seconds() // 60) - 5
+    await act(house, call_coordinator.move_decision_time, house["Kim"], event_id, minutes)
+    settles = (due - timedelta(minutes=5)).astimezone(ZoneInfo("America/Chicago")).time()
+    assert (await looked_up(house))["going_out"]["choose_by"] == clock(settles)
 
 
 @pytest.mark.parametrize("ended", [EventState.CANCELLED, EventState.ABANDONED])

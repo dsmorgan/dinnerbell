@@ -12,7 +12,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dinnerbell.config import Settings
-from dinnerbell.db.models import AssignmentRow, CatalogItemRow, EventRow, OutboxRow, ProposalRow, TagRow, VoteRow
+from dinnerbell.db.models import (
+    AssignmentRow,
+    CatalogItemRow,
+    EventRow,
+    MemberRow,
+    OutboxRow,
+    ProposalRow,
+    TagRow,
+    VoteRow,
+)
 from dinnerbell.domain import labels
 from dinnerbell.services import lifecycle
 from tests.conftest import invite, page, sign_in
@@ -201,6 +210,30 @@ def test_a_called_off_card_reads_as_off(call: Call) -> None:
     assert call.state == "cancelled"  # only the words changed
 
 
+@pytest.mark.parametrize("chosen", [None, "delivery", "waited"])
+def test_the_plan_that_was_names_a_way_only_once_it_stood(call: Call, chosen: str | None) -> None:
+    """Noodle Bar does pickup and delivery. Called off while Kim could still choose, the plan was
+    either; once she chose, or her time to choose ran out, it was that one."""
+    call.as_("admin")
+    add_item(call.client, "Noodle Bar", modes=["pickup", "delivery"])
+    for who in (SAM, KIM):
+        call.do(who, "offer", {"role": "order", "offered": "1"})
+    call.voting()
+    noodle = next(i.id for i in rows(call.settings, CatalogItemRow) if i.name == "Noodle Bar")
+    proposal = next(p.id for p in rows(call.settings, ProposalRow) if p.item_id == noodle)
+    if chosen == "delivery":
+        call.do(KIM, f"proposals/{proposal}/way", {"mode": "delivery"})
+    call.do(KIM, f"proposals/{proposal}/lock")
+    stood = rows(call.settings, EventRow)[0].decided_mode
+    if chosen == "waited":
+        call.clock.advance(timedelta(minutes=20))
+        tick(call.client, call.clock)
+        assert rows(call.settings, AssignmentRow)
+    call.do(KIM, "cancel")
+    way = "pickup or delivery" if chosen is None else stood
+    assert f"The plan was Noodle Bar, {way}." in words(call.see(SAM))
+
+
 def test_a_call_called_off_before_a_decision_has_no_plan(call: Call) -> None:
     call.answers(SAM, KIM)
     call.do(KIM, "cancel")
@@ -309,6 +342,23 @@ def test_the_card_counts_each_way_so_far_and_says_who_breaks_a_tie(call: Call) -
     assert tally(call.see("admin")).endswith(rule.format("Kim breaks a tie"))
 
 
+def test_a_coordinator_who_might_not_come_isnt_named_to_break_a_tie(call: Call) -> None:
+    """A maybe is out when answers close, and stops coordinating, so someone else breaks the tie."""
+    call.answers(SAM, KIM)
+    call.nominate(SAM)
+    call.do(KIM, "respond", {"status": "maybe"})
+    for who in (SAM, KIM, "admin"):
+        html = call.see(who)
+        assert "and whoever coordinates breaks a tie." in tally(html)
+        assert ("You're coordinating." if who == KIM else "Coordinator: Kim.") in words(html)
+    assert "and you break a tie." in tally(call.do(KIM, "respond", {"status": "in"}))
+    call.do(KIM, "respond", {"status": "maybe"})
+    call.do("admin", "respond", {"status": "in"})
+    kim = rows(call.settings, EventRow)[0].coordinator_id
+    call.close_answers()
+    assert kim is not None and rows(call.settings, EventRow)[0].coordinator_id != kim
+
+
 def test_the_count_is_the_call_messages_and_leaves_out_maybes_and_guests(call: Call) -> None:
     call.answers(SAM, KIM)
     call.nominate(SAM)
@@ -338,9 +388,9 @@ def test_a_tie_says_whats_happening(call: Call) -> None:
     """Nobody's voting yet, so the badge and the header say who chooses, and by when."""
     tied(call)
     for who, chooser in (
-        (KIM, "You're coordinating, so you choose by 2:45 PM."),
-        (SAM, "Kim (coordinator) chooses by 2:45 PM."),
-        ("admin", "Kim (coordinator) chooses by 2:45 PM."),
+        (KIM, "You're coordinating, so you choose by 2:45 PM. Decision time: 3:15 PM."),
+        (SAM, "Kim (coordinator) chooses by 2:45 PM. Decision time: 3:15 PM."),
+        ("admin", "Kim (coordinator) chooses by 2:45 PM. Decision time: 3:15 PM."),
     ):
         html = call.see(who)
         text = words(html)
@@ -359,7 +409,75 @@ def test_a_tie_says_whats_happening(call: Call) -> None:
 def test_a_tie_with_nobody_coordinating(call: Call) -> None:
     tied(call)
     call.do("admin", "admin/coordinator", {"member_id": ""})
-    assert "An admin chooses by 2:45 PM. No coordinator yet." in words(call.see(SAM))
+    assert "An admin chooses by 2:45 PM. Decision time: 3:15 PM. No coordinator yet." in words(call.see(SAM))
+
+
+def test_moving_the_decision_time_during_a_tie_shows_and_is_true(call: Call) -> None:
+    """The tie settles when the wait ends or at the decision time, whichever comes first. So the
+    time to choose stays while the decision time moves after it, and moves with it before."""
+    call.answers(SAM, KIM)
+    call.nominate(SAM)
+    call.nominate(SAM, "Siam Garden")
+    call.clock.advance(timedelta(minutes=82))
+    call.do(KIM, "close", {"window": "respond"})  # at 2:22, so the wait ends at 2:37
+    for shift, choose, decide in (
+        ("plus15", "2:37 PM", "3:30 PM"),
+        ("minus15", "2:37 PM", "3:15 PM"),
+        ("minus15", "2:37 PM", "3:00 PM"),
+        ("minus15", "2:37 PM", "2:45 PM"),
+        ("minus15", "2:30 PM", "2:30 PM"),
+        ("plus15", "2:37 PM", "2:45 PM"),
+        ("minus15", "2:30 PM", "2:30 PM"),
+    ):
+        mine = words(call.do(KIM, "decision-time", {"shift": shift}))
+        assert f"You're coordinating, so you choose by {choose}. Decision time: {decide}." in mine
+        assert f"Kim (coordinator) chooses by {choose}. Decision time: {decide}." in words(call.see(SAM))
+    for minutes, going_out in ((7, "tied"), (1, "out")):  # 2:29, then 2:30
+        call.clock.advance(timedelta(minutes=minutes))
+        tick(call.client, call.clock)
+        assert rows(call.settings, EventRow)[0].going_out == going_out
+
+
+def earlier_asks(html: str) -> str:
+    """What the coordinator's **-15 min** asks first."""
+    (asks,) = re.findall(r'action="/events/\d+/decision-time"[^>]*hx-confirm="([^"]+)"', unescape(html))
+    return asks
+
+
+def test_moving_the_decision_time_into_the_past_during_a_tie_does_what_it_asks(call: Call) -> None:
+    tied(call)
+    asks = "Move the decision time 15 minutes earlier? If the new time has already passed, nobody can choose any more,"
+    assert earlier_asks(call.see(KIM)) == f"{asks} and the household goes out."
+    call.do(KIM, "decision-time", {"shift": "minus15"})
+    call.do(KIM, "decision-time", {"shift": "minus15"})
+    call.clock.advance(timedelta(minutes=10))
+    gone = call.do(KIM, "decision-time", {"shift": "minus15"})  # from 2:45 to 2:30, at 2:40
+    assert rows(call.settings, EventRow)[0].going_out == "out" and "Places to eat out" in gone
+    assert earlier_asks(gone) == labels.web_confirm(labels.EARLIER_TITLE, labels.EARLIER_CLOSES)  # a vote again
+
+
+def test_every_control_on_the_tie_card_has_its_own_id(call: Call) -> None:
+    """HTMX puts focus back by ID, so **Go out** and **Stay in** can't share one."""
+    tied(call)
+    for who in (KIM, SAM, "admin"):
+        for path in (f"/events/{call.id}", "/", f"/events/{call.id}/card?from=today"):
+            ids = re.findall(r'\sid="([^"]+)"', call.see(who, path))
+            assert len(ids) == len(set(ids)), sorted(i for i in ids if ids.count(i) > 1)
+    html = call.see(KIM)
+    for way, label in (("out", "Go out"), ("home", "Stay in")):
+        assert re.search(rf'id="event-{call.id}-going-out-{way}"[^>]*>{label}<', html)
+
+
+def test_a_count_that_no_longer_ties_isnt_shown_as_the_tie(call: Call) -> None:
+    """Sam's account is deactivated while Kim chooses. The tie stands, but the count is now 0 to 1,
+    which the card can't call a tie."""
+    tied(call)
+    assert "The answers tied: 1 would go out, and 1 would eat at home." in words(call.see(KIM))
+    sam = next(m.id for m in rows(call.settings, MemberRow) if m.email == SAM)
+    call.as_("admin")
+    assert submit(call.client, f"/admin/members/{sam}/deactivate", {}).status_code == 303
+    text = words(call.see(KIM))
+    assert "The answers tied. If nobody chooses in time" in text and "would eat at home" not in text
 
 
 def test_a_tie_lists_a_place_that_no_longer_fits(call: Call) -> None:

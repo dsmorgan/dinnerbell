@@ -117,7 +117,7 @@ def state(ctx: CallContext, actor: Member, *, label: Labeler) -> dict[str, Any] 
     if event.going_out is None:
         return None
     if event.choosing_going_out:
-        due = event.going_out_due_at
+        due = event.going_out_settles_at
         chooser = event.coordinator_id
         return {
             "result": f"The answers tied. The household waits for a choice: {GO_OUT} or {STAY_IN}.",
