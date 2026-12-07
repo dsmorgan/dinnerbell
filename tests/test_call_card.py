@@ -446,8 +446,11 @@ def earlier_asks(html: str) -> str:
 
 def test_moving_the_decision_time_into_the_past_during_a_tie_does_what_it_asks(call: Call) -> None:
     tied(call)
-    asks = "Move the decision time 15 minutes earlier? If the new time has already passed, nobody can choose any more,"
-    assert earlier_asks(call.see(KIM)) == f"{asks} and the household goes out."
+    assert earlier_asks(call.see(KIM)) == (
+        "Move the decision time 15 minutes earlier? If the new time has already passed, nobody can choose any more, "
+        "and the household goes out. If voting has started by then, voting closes instead, and the votes so far "
+        "decide the plan."
+    )
     call.do(KIM, "decision-time", {"shift": "minus15"})
     call.do(KIM, "decision-time", {"shift": "minus15"})
     call.clock.advance(timedelta(minutes=10))
@@ -482,6 +485,17 @@ def test_moving_the_decision_time_during_a_tie_is_heard_as_what_it_did(call: Cal
     assert move("minus15") == OUT_NOW  # to 2:30, at 2:40
     assert rows(call.settings, EventRow)[0].going_out == "out" and call.state == "voting"
     assert move("plus15") == "Voting closes 15 minutes later."  # a vote among the places now
+
+
+def test_a_card_left_open_across_the_choice_warns_of_what_the_move_does(call: Call) -> None:
+    """An admin chooses before Kim's card refreshes. Her -15 min still works, and closes the vote."""
+    tied(call)
+    asked = earlier_asks(call.see(KIM))
+    call.do("admin", "going-out", {"way": "home"})
+    call.clock.advance(timedelta(minutes=35))  # 3:05, ten minutes before the vote closes
+    assert "voting closes instead, and the votes so far decide the plan." in asked
+    assert heard(call.do(KIM, "decision-time", {"shift": "minus15"})) == "Voting closed."
+    assert call.state == "decided"
 
 
 def test_an_admin_closing_a_tie_now_is_heard_as_going_out(call: Call) -> None:
