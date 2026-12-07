@@ -56,6 +56,8 @@ CI runs the suite on every CPU with [pytest-xdist](https://pytest-xdist.readthed
 - **Keep tests xdist-safe.** Each worker is a separate process with its own temporary directories. Write files only under `tmp_path`, never bind a fixed port, and never rely on another test's leftovers or on running in a particular order.
 - **Take a database from the `migrated` fixture.** It copies a database that was migrated once per worker, which is much faster than migrating per test. Call `run_migrations` yourself only when the test is about migrations.
 
+A few tests run `app.js` itself, in [Node](https://nodejs.org/) with a small stand-in for a browser (`tests/support/browser.py`). They need no packages, and without Node on your path, they're skipped.
+
 CI splits the suite into eight shards that run in parallel jobs, then merges their coverage in `check`. To run one shard yourself, run `uv run pytest $(uv run python -m tests.support.shard 2/8)` (shard 2 of 8); the coverage floor applies only to the merged total, so add `--cov-fail-under=0` to a single shard with `--cov`. To re-run CI, use "Re-run all jobs": re-running only a failed shard replaces that shard's coverage file, and `check` has to run again to merge it.
 
 To debug a single test with `breakpoint()` or `--pdb`, run it without workers: `uv run pytest -n 0 tests/test_x.py::test_y`. To find slow tests, add `--durations=20`.

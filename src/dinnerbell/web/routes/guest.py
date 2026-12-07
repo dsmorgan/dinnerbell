@@ -66,14 +66,16 @@ async def change_need(
         return Response("Reload the page and try again.", status_code=400)
     try:
         if member.id == actor.id:
-            updated = await guests.change_my_need(db, actor, tag_id, on, now=context.clock())
+            updated, did = await guests.change_my_need(db, actor, tag_id, on, now=context.clock())
         else:
-            updated = await guests.change_member_need(db, actor, member.id, tag_id, on, now=context.clock())
+            updated, did = await guests.change_member_need(db, actor, member.id, tag_id, on, now=context.clock())
     except (InvalidMemberInput, EventRuleViolation) as exc:
         activity.refused(exc, str(exc), actor, path=request.url.path)
-        voting = guests.needs_wait_for_vote(actor, member)
+        voting = guests.needs_wait_for_vote(actor, member, adding=int(on))
         return autosave.refused(autosave.needs_checked(member), exc, TOO_MANY_NEEDS, NOT_DIETARY_TAGS, voting)
-    if tag_id not in names:  # taken off after the tag itself was removed
+    # Nothing to undo when it was so already, as when someone else did it on another page. A need
+    # whose tag is gone has no name to say, and can't come back.
+    if not did or tag_id not in names:
         return autosave.saved(autosave.needs_checked(updated))
     return autosave.saved(autosave.needs_checked(updated), autosave.need_text(names[tag_id], on), undo=True)
 

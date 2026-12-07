@@ -380,10 +380,13 @@ async def set_member_needs(
     return await _set_needs(db, actor, member, needs, "member.needs_updated", now=now)
 
 
-async def change_my_need(db: AsyncSession, actor: Member, tag_id: int, on: bool, *, now: datetime) -> Member:
+async def change_my_need(
+    db: AsyncSession, actor: Member, tag_id: int, on: bool, *, now: datetime
+) -> tuple[Member, bool]:
     """Add one dietary need to the actor's own, or take it off, as a tap on Preferences or a
     guest's page does. Their other needs stay as they're stored, whatever the page they tapped on
-    showed. Checked and audited as ``set_my_needs`` is, but a need that's already so writes nothing."""
+    showed. Checked and audited as ``set_my_needs`` is, but a need that's already so writes nothing.
+    Returns them as stored, and whether this changed anything."""
     async with write_transaction(db):
         me = await MemberRepository(db).get(actor.household_id, actor.id)
         if me is None or not me.active:
@@ -393,7 +396,7 @@ async def change_my_need(db: AsyncSession, actor: Member, tag_id: int, on: bool,
 
 async def change_member_need(
     db: AsyncSession, actor: Member, member_id: int, tag_id: int, on: bool, *, now: datetime
-) -> Member:
+) -> tuple[Member, bool]:
     """``change_my_need`` of another member, for an admin (#181), audited as ``set_member_needs`` is."""
     async with write_transaction(db):
         member = await member_for_admin(db, actor, member_id)
@@ -402,15 +405,15 @@ async def change_member_need(
 
 async def _change_need(
     db: AsyncSession, actor: Member, member: Member, tag_id: int, on: bool, action: str, *, now: datetime
-) -> Member:
+) -> tuple[Member, bool]:
     """In the caller's write transaction, with ``member`` read inside it. A stored ID that's no
     longer a dietary tag shows nowhere and would fail the check, so a change drops it, as saving
     the whole form does."""
     live = member.dietary_needs & frozenset(await _dietary_tag_ids(db, member.household_id))
     needs = live | {tag_id} if on else live - {tag_id}
     if needs == live:
-        return member
-    return await _set_needs(db, actor, member, needs, action, now=now)
+        return member, False
+    return await _set_needs(db, actor, member, needs, action, now=now), True
 
 
 async def set_invited_guest_needs(
@@ -471,12 +474,21 @@ async def check_my_needs(db: AsyncSession, actor: Member, needs: frozenset[int])
     await _check_needs(db, actor, actor, needs)
 
 
-def needs_wait_for_vote(actor: Member, member: Member) -> str:
-    """Why ``actor`` can't change ``member``'s needs while a call ``member`` is in votes."""
-    whose = ("you're", "your") if actor.id == member.id else (f"{member.display_name} is", "their")
+def needs_wait_for_vote(actor: Member, member: Member, *, adding: int) -> str:
+    """Why ``actor`` can't change ``member``'s needs while a call ``member`` is in votes. The
+    proposals fit the needs stored when they were drawn, so they might not fit one of the
+    ``adding`` needs this would add. It says "might" whatever the proposals are: the words come
+    only from who's asking and how many needs they add (FR-29)."""
+    who, their = ("you're", "your") if actor.id == member.id else (f"{member.display_name} is", "their")
+    if not adding:
+        return (
+            f"A call {who} in is voting now, and its proposals already fit {their} needs as they were. "
+            "Change them once it's decided."
+        )
+    off, them = ("This need is", "it") if adding == 1 else ("These needs are", "them")
     return (
-        f"A call {whose[0]} in is voting now, and its proposals already fit {whose[1]} needs as they "
-        "were. Change them once it's decided."
+        f"A call {who} in is voting now, so {their} needs can't change yet. {off} still off, and the proposals "
+        f"might not fit {them}. Tell the coordinator, and try again once it's decided."
     )
 
 
@@ -494,7 +506,8 @@ async def _check_needs(db: AsyncSession, actor: Member, member: Member, needs: f
             answer = next((r for r in responses if r.member_id == member.id), None)
             if answer is None or answer.status is Status.OUT:
                 continue
-            raise EventRuleViolation(needs_wait_for_vote(actor, member), code="voting_needs")
+            adding = len(needs - member.dietary_needs)
+            raise EventRuleViolation(needs_wait_for_vote(actor, member, adding=adding), code="voting_needs")
 
 
 async def _set_needs(

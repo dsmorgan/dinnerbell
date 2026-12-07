@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The real ``app.js`` on a page the app drew, for tests of what the page does.
+
+Node runs the script with a small stand-in for a browser (``browser.js``); nothing is installed.
+Each request the script makes waits here until the test lets it through to the app (``reach``),
+answers it (``answer``), or loses it (``drop``), so a test can lose an answer the server already
+acted on. Time moves only when the test says so (``wait``).
+
+A test that uses this needs ``needs_node``: without Node, it's skipped."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from html.parser import HTMLParser
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Self
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(NODE is None, reason="runs app.js, so it needs Node")
+VOID = frozenset(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"])
+
+
+class _Tree(HTMLParser):
+    """HTML as nested ``[tag, attributes, children]`` lists."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.root: list[Any] = []
+        self.open: list[tuple[str, list[Any]]] = [("", self.root)]
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        children: list[Any] = []
+        self.open[-1][1].append([tag, {name: value or "" for name, value in attrs}, children])
+        if tag not in VOID:
+            self.open.append((tag, children))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        if tag not in VOID:
+            self.open.pop()
+
+    def handle_endtag(self, tag: str) -> None:
+        if any(name == tag for name, _ in self.open):
+            while self.open.pop()[0] != tag:
+                pass
+
+    def handle_data(self, data: str) -> None:
+        self.open[-1][1].append(data)
+
+
+def _tree(html: str) -> list[Any]:
+    parser = _Tree()
+    parser.feed(html)
+    parser.close()
+    return parser.root
+
+
+class Browser:
+    """One page, open at ``path`` as whoever ``client`` is signed in as."""
+
+    def __init__(self, client: TestClient, path: str) -> None:
+        assert NODE is not None
+        self.client = client
+        page = client.get(path)
+        assert page.status_code == 200, path
+        self.node = subprocess.Popen(  # noqa: S603  (Node, and a file of ours)
+            [NODE, str(Path(__file__).with_name("browser.js"))],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        self.state: dict[str, Any] = {}
+        self.done: set[int] = set()
+        self._do("open", page=_tree(page.text), script=client.get("/static/app.js").text, path=path)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, exc: BaseException | None, at: TracebackType | None) -> None:
+        self.node.kill()
+        self.node.communicate()
+
+    def _do(self, command: str, **values: Any) -> None:
+        assert self.node.stdin is not None and self.node.stdout is not None
+        self.node.stdin.write(json.dumps({"do": command} | values) + "\n")
+        self.node.stdin.flush()
+        self.state = json.loads(self.node.stdout.readline())
+        assert "error" not in self.state, self.state["error"]
+
+    # What the person does
+
+    def tap(self, control: str) -> None:
+        """Tap a box or a radio, such as ``needs=3``."""
+        self._do("tap", control=control)
+
+    def undo(self) -> None:
+        self._do("undo")
+
+    def leave(self) -> None:
+        self._do("leave")
+
+    def wait(self, seconds: float) -> None:
+        self._do("wait", ms=int(seconds * 1000))
+
+    # What the page shows
+
+    @property
+    def on(self) -> list[str]:
+        return list(self.state["on"])
+
+    @property
+    def mixed(self) -> list[str]:
+        """The boxes that show neither on nor off."""
+        return list(self.state["mixed"])
+
+    @property
+    def notes(self) -> list[str]:
+        """What the lines beside the settings say, with `` | Undo`` after what can be undone."""
+        return list(self.state["notes"])
+
+    @property
+    def banner(self) -> str:
+        return str(self.state["banner"])
+
+    # What the network does
+
+    @property
+    def requests(self) -> list[dict[str, Any]]:
+        return list(self.state["requests"])
+
+    @property
+    def waiting(self) -> list[int]:
+        """The requests nobody has answered, dropped, or given up on, oldest first."""
+        return [i for i, r in enumerate(self.requests) if i not in self.done and not r["aborted"]]
+
+    def reach(self, request: int) -> httpx.Response:
+        """Let the app act on a request. The page hears nothing until ``answer``."""
+        sent = self.requests[request]
+        headers = dict(sent["headers"])
+        if sent["method"] == "POST":
+            headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8"
+        return self.client.request(sent["method"], urlsplit(sent["url"]).path, content=sent["body"], headers=headers)
+
+    def answer(self, request: int, response: httpx.Response) -> None:
+        self.done.add(request)
+        kind = response.headers.get("content-type", "")
+        body = json.dumps(_tree(response.text)) if kind.startswith("text/html") else response.text
+        self._do("answer", id=request, status=response.status_code, type=kind, body=body)
+
+    def drop(self, request: int) -> None:
+        """The connection fails. Whether the app acted on it first is up to the test."""
+        self.done.add(request)
+        self._do("drop", id=request)
+
+    def serve(self) -> None:
+        """Let everything through, in order, until the page asks for nothing more."""
+        while self.waiting:
+            first = self.waiting[0]
+            self.answer(first, self.reach(first))
