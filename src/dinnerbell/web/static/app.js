@@ -1010,11 +1010,20 @@
   //
   // A form's changes go one at a time, in order, so the last one tapped is the one stored. A second
   // tap on a control whose first is still waiting replaces it. A control with a change on its way
-  // keeps what was tapped until that change is answered. One whose change fails goes back to what
-  // was last stored, with "Not saved." beside it and the banner, which stays until it saves.
+  // keeps what was tapped until that change is answered. Leaving the page is the exception: what's
+  // waiting goes out at once, beside a change already on its way, and the server may take two of the
+  // same setting in either order.
+  //
+  // No answer (the connection dropped, it took too long, or a server or proxy error) doesn't mean it
+  // wasn't saved. The next answer says what's stored, or with nothing else to send, this page read
+  // again does. If that fails too, the control shows neither on nor off until something says.
   var AUTOSAVE = "form[data-autosave]";
   var AUTOSAVE_MS = 15000; // as HTMX's timeout in base.html
   var BAR_COLORS = { light: "#faf6f0", dark: "#1c1714" }; // as base.html's theme-color
+  var CHECKING = "No answer yet. Checking what's saved\u2026";
+  var NOT_STORED = "Not saved. Try again.";
+  var UNSURE = "This might not have saved.";
+  var UNSURE_BANNER = "This might not have saved. Check your connection, then reload the page to see.";
   var savers = new WeakMap();
 
   function choices(form) {
@@ -1036,16 +1045,27 @@
       var stored = choices(form).filter(function (input) {
         return input.defaultChecked; // as the server drew it
       });
-      saver = { stored: stored.map(valueOf), sending: [], waiting: [] };
+      saver = {
+        stored: stored.map(valueOf), // what's on, as the server last said
+        sending: [],
+        waiting: [],
+        unsure: [], // changes that got no answer, so they may be stored or not
+        look: false, // whether `stored` may be out of date, since a change got no answer
+        looking: null, // the AbortController of the page being read again
+      };
       savers.set(form, saver);
     }
     return saver;
   }
 
-  function isPending(saver, control) {
-    return saver.sending.concat(saver.waiting).some(function (change) {
+  function has(changes, control) {
+    return changes.some(function (change) {
       return change.control === control;
     });
+  }
+
+  function isPending(saver, control) {
+    return has(saver.sending.concat(saver.waiting), control);
   }
 
   // Light or dark, on the page it's chosen on: what base.html draws for the choice.
@@ -1078,7 +1098,9 @@
   function showStored(form) {
     var saver = saverOf(form);
     choices(form).forEach(function (input) {
-      if (!isPending(saver, controlOf(input))) {
+      var control = controlOf(input);
+      if (!isPending(saver, control) && !has(saver.unsure, control)) {
+        input.indeterminate = false;
         input.checked = saver.stored.indexOf(valueOf(input)) >= 0;
       }
     });
@@ -1090,85 +1112,213 @@
     }
   }
 
-  // The line beside a setting. "Saved" fades, as a rating's does; anything longer stays until the
-  // next change there.
-  function sayBeside(input, text, kind) {
-    var line = (input.closest("fieldset") || input.form).querySelector("[data-save-note]");
-    line.textContent = "";
-    if (!text) {
-      return line;
-    }
-    var words = document.createElement("span");
-    words.textContent = text;
-    words.className = kind || (text === "Saved" ? "saved" : "saved-stays");
-    line.appendChild(words);
-    return line;
+  function lineOf(input) {
+    return (input.closest("fieldset") || input.form).querySelector("[data-save-note]");
   }
 
-  function offerUndo(change, line) {
+  // Say how a change went, on the line beside its setting. "Saved" fades, as a rating's does;
+  // anything longer stays. Each tap empties its line, so a refusal or failure that's there appeared
+  // since the last tap, and it stays above what the changes after it say.
+  function sayBeside(change, text, kind) {
+    var line = lineOf(change.input);
+    Array.prototype.slice.call(line.children).forEach(function (part) {
+      var words = part.firstElementChild;
+      var repeats = part.children.length === 1 && words.textContent === text;
+      if (words.className !== "save-error" || part.control === change.control || repeats) {
+        part.remove();
+      }
+    });
+    var part = document.createElement("span");
+    var words = document.createElement("span");
+    part.className = "save-part";
+    part.control = change.control;
+    words.className = kind || (text === "Saved" ? "saved" : "saved-stays");
+    words.textContent = text;
+    part.appendChild(words);
+    line.appendChild(part);
+    return part;
+  }
+
+  // Undo sets the control to `on` and saves that.
+  function offerUndo(part, input, on) {
     var button = document.createElement("button");
     button.type = "button";
     button.className = "link";
     button.textContent = "Undo";
     button.addEventListener("click", function () {
-      change.input.checked = !change.on;
-      change.input.focus({ preventScroll: true }); // the button goes
-      autosave(change.input, true);
+      input.indeterminate = false;
+      input.checked = on;
+      input.focus({ preventScroll: true }); // the button goes
+      autosave(input, true);
     });
-    line.appendChild(button);
+    part.appendChild(button);
   }
 
-  function saveAnswered(change, status, answer) {
-    var saver = saverOf(change.form);
-    saver.stored = answer.checked;
-    showStored(change.form);
+  // A refusal or failure. An Undo that didn't work can be tapped again.
+  function sayError(change, text) {
+    var part = sayBeside(change, text, "save-error");
+    if (change.undo) {
+      offerUndo(part, change.input, change.on);
+    }
+    return part;
+  }
+
+  function saidSaved(change) {
     delete unsaved[change.id];
     if (Object.keys(unsaved).length === 0) {
       setBanner("");
     }
-    if (isPending(saver, change.control)) {
+  }
+
+  function notSaved(change, beside, banner) {
+    unsaved[change.id] = true;
+    sayError(change, beside);
+    setBanner(banner);
+  }
+
+  // The server said what's stored. Show it, and say how each change that got no answer went. There's
+  // no Undo for those: this page can't tell whether the tap changed anything.
+  function showAnswer(form, stored) {
+    var saver = saverOf(form);
+    var unsure = saver.unsure;
+    saver.stored = stored;
+    saver.unsure = [];
+    saver.look = false;
+    showStored(form);
+    unsure.forEach(function (change) {
+      if ((stored.indexOf(valueOf(change.input)) >= 0) !== change.on) {
+        notSaved(change, NOT_STORED, NOT_STORED);
+        return;
+      }
+      saidSaved(change);
+      sayBeside(change, "Saved");
+      announce("Saved");
+    });
+  }
+
+  function saveAnswered(change, status, answer) {
+    showAnswer(change.form, answer.checked);
+    saidSaved(change);
+    if (isPending(saverOf(change.form), change.control)) {
       return; // a newer tap on it will say how it went
     }
     if (status === 409) {
-      sayBeside(change.input, answer.text, "save-error").firstChild.setAttribute("role", "alert");
+      sayError(change, answer.text).firstElementChild.setAttribute("role", "alert");
       return;
     }
-    var text = change.undo ? "Undone." : answer.text;
-    var line = sayBeside(change.input, text);
-    if (answer.undo && !change.undo) {
-      offerUndo(change, line);
+    var undone = change.undo && answer.undo; // the server offers Undo only for a change it made
+    var text = undone ? "Undone." : answer.text;
+    var part = sayBeside(change, text);
+    if (answer.undo && !undone) {
+      offerUndo(part, change.input, !change.on);
     }
     announce(text);
   }
 
-  function notSaved(change, text) {
+  // The server answered, but didn't take it: an expired form or session.
+  function turnedAway(change) {
     showStored(change.form);
-    if (isPending(saverOf(change.form), change.control)) {
-      return;
+    if (!isPending(saverOf(change.form), change.control)) {
+      notSaved(change, "Not saved.", RELOAD);
     }
-    unsaved[change.id] = true;
-    sayBeside(change.input, text === SLOW ? "This might not have saved." : "Not saved.", "save-error");
-    setBanner(text);
+  }
+
+  function unanswered(change) {
+    var saver = saverOf(change.form);
+    saver.look = true;
+    if (!isPending(saver, change.control)) {
+      saver.unsure.push(change);
+      sayBeside(change, CHECKING, "save-checking");
+      announce(CHECKING);
+    }
+  }
+
+  // Nothing says what's stored, so claim neither: a box shows mixed, and radios show none chosen. The
+  // next tap on a box sends the same change again.
+  function showUnsure(form) {
+    saverOf(form).unsure.forEach(function (change) {
+      choices(form).forEach(function (input) {
+        if (controlOf(input) === change.control) {
+          input.indeterminate = input.type === "checkbox";
+          input.checked = input.type === "checkbox" && !change.on;
+        }
+      });
+      notSaved(change, UNSURE, UNSURE_BANNER);
+    });
+    announce(""); // no longer checking; the banner speaks
+  }
+
+  function showSaving(form) {
+    var saver = saverOf(form);
+    form.classList.toggle("saving", Boolean(saver.sending.length || saver.looking));
+  }
+
+  // What `html`, this page as the server has it now, shows as on in `form`; null without the form,
+  // as on the sign-in page.
+  function storedIn(html, form) {
+    var page = new DOMParser().parseFromString(html, "text/html");
+    var same = Array.prototype.slice.call(page.querySelectorAll(AUTOSAVE)).filter(function (other) {
+      return other.getAttribute("action") === form.getAttribute("action");
+    })[0];
+    if (!same) {
+      return null;
+    }
+    return choices(same)
+      .filter(function (input) {
+        return input.defaultChecked;
+      })
+      .map(valueOf);
+  }
+
+  function lookUp(form) {
+    var saver = saverOf(form);
+    var controller = new AbortController();
+    var timer = window.setTimeout(function () {
+      controller.abort();
+    }, AUTOSAVE_MS);
+    saver.look = false;
+    saver.looking = controller;
+    showSaving(form);
+    window
+      .fetch(window.location.pathname, {
+        headers: { Accept: "text/html" },
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "manual",
+        signal: controller.signal,
+      })
+      .then(function (response) {
+        return response.ok ? response.text() : "";
+      })
+      .then(function (html) {
+        return storedIn(html, form);
+      })
+      .catch(function () {
+        return null;
+      })
+      .then(function (stored) {
+        window.clearTimeout(timer);
+        if (saver.looking !== controller) {
+          return; // a newer change went out, and its answer says
+        }
+        saver.looking = null;
+        showSaving(form);
+        if (stored) {
+          showAnswer(form, stored);
+        } else {
+          showUnsure(form);
+        }
+      });
   }
 
   function sendChange(change) {
     var saver = saverOf(change.form);
     var controller = new AbortController();
-    var timedOut = false;
     var timer = window.setTimeout(function () {
-      timedOut = true;
       controller.abort();
     }, AUTOSAVE_MS);
     saver.sending.push(change);
-    change.form.classList.add("saving");
-
-    function end() {
-      window.clearTimeout(timer);
-      saver.sending.splice(saver.sending.indexOf(change), 1);
-      if (!saver.sending.length) {
-        change.form.classList.remove("saving");
-      }
-    }
+    showSaving(change.form);
 
     window
       .fetch(change.form.action, {
@@ -1193,13 +1343,15 @@
         return { status: 0 };
       })
       .then(function (result) {
-        end();
+        window.clearTimeout(timer);
+        saver.sending.splice(saver.sending.indexOf(change), 1);
+        showSaving(change.form);
         if (result.answer) {
           saveAnswered(change, result.status, result.answer);
-        } else if (!result.status) {
-          notSaved(change, timedOut ? SLOW : OFFLINE);
+        } else if (!result.status || result.status >= 500 || saver.look) {
+          unanswered(change);
         } else {
-          notSaved(change, result.status >= 500 ? SERVER : RELOAD);
+          turnedAway(change);
         }
         if (result.status === 401) {
           window.location.assign("/"); // signed out: sign in again, as HTMX's HX-Redirect does
@@ -1211,8 +1363,18 @@
 
   function sendNext(form) {
     var saver = saverOf(form);
-    if (!saver.sending.length && saver.waiting.length) {
+    if (saver.sending.length) {
+      return;
+    }
+    if (saver.waiting.length) {
+      if (saver.looking) {
+        saver.looking.abort();
+        saver.looking = null;
+        saver.look = true; // still to do, unless this change is answered
+      }
       sendChange(saver.waiting.shift());
+    } else if (saver.look) {
+      lookUp(form);
     }
   }
 
@@ -1226,9 +1388,11 @@
     if (input.checked) {
       body.set(input.name, input.value);
     }
-    saver.waiting = saver.waiting.filter(function (change) {
+    function another(change) {
       return change.control !== control;
-    });
+    }
+    saver.waiting = saver.waiting.filter(another);
+    saver.unsure = saver.unsure.filter(another);
     saver.waiting.push({
       form: form,
       input: input,
@@ -1238,7 +1402,7 @@
       undo: Boolean(undo),
       body: body,
     });
-    sayBeside(input, "");
+    lineOf(input).textContent = "";
     showMode(form);
     sendNext(form);
   }

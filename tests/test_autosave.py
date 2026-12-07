@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Preferences and a guest's page save each setting as it's changed: one change at a time, so
-nothing is saved back as an old page showed it. Without scripts, each form keeps its button. The
-browser side (app.js) was checked in Chrome; these check what the server renders and answers, and
-what app.js asks for."""
+nothing is saved back as an old page showed it. Without scripts, each form keeps its button.
+These check what the server renders and answers; ``test_autosave_page`` runs app.js on it."""
 
 from __future__ import annotations
 
@@ -141,7 +140,8 @@ def test_a_need_says_what_changed_and_offers_undo(
     before = len(actions(migrated, "guest.needs_updated"))
     removed = tap_need(client, "/me", nuts, False)
     assert removed.json()["text"] == "Saved. Removed nut-free."
-    assert tap_need(client, "/me", nuts, False).status_code == 200  # already off
+    already = tap_need(client, "/me", nuts, False)  # off already, so there's nothing to undo
+    assert already.json() == {"text": "Saved", "undo": False, "checked": [f"needs={t}" for t in sorted((veg, dairy))]}
     assert member(migrated, ADMIN_EMAIL).dietary_needs == sorted((veg, dairy))
     tap_need(client, "/me", nuts, True)  # Undo
     assert member(migrated, ADMIN_EMAIL).dietary_needs == sorted((nuts, veg, dairy))
@@ -177,8 +177,8 @@ def test_a_need_is_refused_while_a_call_votes(
     response = tap_need(admin, "/me", veg, True)
     assert response.status_code == 409 and response.json()["checked"] == []
     assert response.json()["text"] == (
-        "Not saved. A call you're in is voting now, and its proposals already fit your needs as they were. "
-        "Change them once it's decided."
+        "Not saved. A call you're in is voting now, so your needs can't change yet. This need is still off, and the "
+        "proposals might not fit it. Tell the coordinator, and try again once it's decided."
     )
     assert member(migrated, ADMIN_EMAIL).dietary_needs == []
 
@@ -244,7 +244,8 @@ def test_an_admins_taps_are_audited_and_change_only_the_member(
             "send_reminders=on",
         ]
         assert tap(client, f"{base}/settings", "send_reminders", False).status_code == 200
-        assert tap_need(client, f"{base}/needs", veg, True).json()["text"] == "Saved. Added vegetarian."
+        added = tap_need(client, f"{base}/needs", veg, True).json()  # the second time, it's on already
+        assert (added["text"], added["undo"]) == (("Saved. Added vegetarian.", True) if first else ("Saved", False))
         assert htmx(client, f"{base}/fun", {"changed": "fun"}).json()["text"] == "Saved"
         assert htmx(client, f"{base}/color-mode", {"mode": "dark"}).json()["checked"] == ["mode=dark"]
         if first:
@@ -322,19 +323,10 @@ def test_every_setting_saves_itself_and_keeps_a_button_without_scripts(
         assert ("data-page-mode" in html) is (path == "/preferences")
 
 
-def test_app_js_sends_one_change_at_a_time_and_shows_what_is_stored(client: TestClient) -> None:
+def test_app_js_never_posts_the_whole_form_and_knows_the_pages_colors(client: TestClient) -> None:
     script = re.sub(r"\s+", " ", client.get("/static/app.js").text)
-    assert 'body.set("changed", input.getAttribute("data-changed") || input.name);' in script
-    assert "new FormData(form)" not in script[script.index("function saverOf") :]  # never the whole form
-    # In order, the last tap on a control winning, and even a tap just before leaving.
-    assert "if (!saver.sending.length && saver.waiting.length) { sendChange(saver.waiting.shift()); }" in script
-    assert "return change.control !== control;" in script
-    assert 'window.addEventListener("pagehide"' in script and "keepalive: true" in script
-    # An answer or a failure puts every control without a change on its way back to what's stored.
-    assert "saver.stored = answer.checked; showStored(change.form);" in script
-    assert "function notSaved(change, text) { showStored(change.form);" in script
-    # Enter on a box would post the whole form.
-    assert "if (form.matches(AUTOSAVE)) {" in script
+    assert "new FormData(form)" not in script[script.index("function saverOf") :]
+    assert "if (form.matches(AUTOSAVE)) {" in script  # Enter on a box would post it
     bg = backgrounds()
     assert f'var BAR_COLORS = {{ light: "{bg["light"]}", dark: "{bg["dark"]}" }};' in script
 

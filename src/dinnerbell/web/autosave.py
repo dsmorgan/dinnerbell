@@ -9,7 +9,7 @@ names the one that changed, and the route changes only that one. The answer is J
 - ``checked``: every box and radio of the form that's on as stored now, as ``name=value``. The page
   shows those, so it never shows something that isn't saved.
 - ``text``: what to say beside the setting.
-- ``undo``: whether to offer **Undo** with it.
+- ``undo``: whether to offer **Undo** with it: only for a change this tap made.
 
 A refusal is a 409 with the same body. Without scripts, the browser posts the whole form and gets
 a page, as before.

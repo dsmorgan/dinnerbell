@@ -1106,8 +1106,8 @@ async def test_needs_while_a_call_she_is_in_votes_get_save_needs_words(house: Ho
     await vote(house)
     refused = await tool(house, "draft_dietary_needs", SAMPLES["draft_dietary_needs"])
     assert refused == ToolResult(
-        "A call you're in is voting now, and its proposals already fit your needs as they were. Change them once "
-        "it's decided.",
+        "A call you're in is voting now, so your needs can't change yet. This need is still off, and the proposals "
+        "might not fit it. Tell the coordinator, and try again once it's decided.",
         is_error=True,
     )
 

@@ -7,12 +7,15 @@ removal, sign-in by Slack user, and scrubbing guests on a test instance."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from dinnerbell.config import Settings
 from dinnerbell.db.models import MemberRow, PreferenceRow, SessionRow
@@ -728,10 +731,53 @@ async def test_a_guests_needs_hold_still_while_their_call_votes(house: House) ->
     with pytest.raises(EventRuleViolation, match="voting now"):
         await act(house, guests.set_my_needs, pat, frozenset())
     await act(house, guests.set_my_needs, pat, frozenset({veg}))  # the same needs again is no change
+    # Adding is refused in other words: the proposals fit the needs as stored, not the one to add.
+    nuts, halal = [(await house.tag(name, TagKind.DIETARY)).id for name in ("Nut free", "Halal")]
+    for wanted, words in (
+        (frozenset({veg, nuts}), "This need is still off, and the proposals might not fit it."),
+        (frozenset({nuts}), "This need is still off, and the proposals might not fit it."),
+        (frozenset({nuts, halal}), "These needs are still off, and the proposals might not fit them."),
+        (frozenset(), "its proposals already fit your needs as they were."),
+    ):
+        with pytest.raises(EventRuleViolation, match=words):
+            await act(house, guests.set_my_needs, pat, wanted)
     house.clock.now = OPENS + timedelta(days=1)  # still voting the next day: still held
     assert (await house.event(event_id)).state is EventState.VOTING
     with pytest.raises(EventRuleViolation, match="voting now"):
         await act(house, guests.set_my_needs, pat, frozenset())
+
+
+async def test_a_tap_on_a_need_reads_and_writes_under_the_write_lock(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So of two taps at once, the second starts from what the first stored, and both count. The
+    page's own idea of who Kim is may be old: here it never has any needs."""
+    veg, *more = [(await house.tag(name, TagKind.DIETARY)).id for name in ("Vegan", "Nut free", "Halal")]
+    kim, locked = house["Kim"], []
+    tag_ids = guests._dietary_tag_ids
+
+    async def while_changing(db: AsyncSession, household_id: int) -> list[int]:
+        """Kim's needs are read by now, and not written yet. Could anyone else write?"""
+        path = (await db.connection()).engine.url.database
+        assert path is not None
+        with contextlib.closing(sqlite3.connect(path, timeout=0)) as other:
+            try:
+                other.execute("BEGIN IMMEDIATE")
+                locked.append(False)
+            except sqlite3.OperationalError:
+                locked.append(True)
+        return list(await tag_ids(db, household_id))
+
+    monkeypatch.setattr(guests, "_dietary_tag_ids", while_changing)
+    _, mine = await act(house, guests.change_my_need, kim, veg, True)
+    assert mine and locked and all(locked)
+    locked.clear()
+    _, admins = await act(house, guests.change_member_need, house["Alex"], kim.id, more[0], True)
+    assert admins and locked and all(locked)
+    _, mine = await act(house, guests.change_my_need, kim, more[1], True)
+    assert mine and (await house.refresh("Kim")).dietary_needs == {veg, *more}
+    _, again = await act(house, guests.change_my_need, kim, more[0], True)  # the admin did it already
+    assert not again
 
 
 async def test_an_admin_cant_change_a_members_needs_while_their_call_votes(house: House) -> None:
@@ -744,8 +790,12 @@ async def test_an_admin_cant_change_a_members_needs_while_their_call_votes(house
     await act(house, calls.offer_role, house["Alex"], event_id, RoleOffer.PICKUP, True)
     house.clock.now = RESPOND_BY
     await house.tick()
-    with pytest.raises(EventRuleViolation, match="A call Sam is in is voting now, and its proposals already fit their"):
+    with pytest.raises(EventRuleViolation) as refused:
         await act(house, guests.set_member_needs, house["Alex"], house["Sam"].id, frozenset({veg}))
+    assert str(refused.value) == (
+        "A call Sam is in is voting now, so their needs can't change yet. This need is still off, and the proposals "
+        "might not fit it. Tell the coordinator, and try again once it's decided."
+    )
     with pytest.raises(Forbidden):
         await act(house, guests.set_member_needs, house["Sam"], house["Alex"].id, frozenset({veg}))
     with pytest.raises(NotFound):  # a guest's needs are on their row, not a Preferences page
