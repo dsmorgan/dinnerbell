@@ -67,8 +67,8 @@ from dinnerbell.domain.events import (
     meal_time,
     needs_reminder,
     pick_coordinator,
-    posted_before_its_day,
     resolve_maybes,
+    restarts_scheduled,
     roles_unclear,
     shifted_deadline,
     should_open_today,
@@ -314,7 +314,7 @@ async def reopen(
     await ResponseRepository(db).restore_maybes(household_id, event.id, now)
     schedule = ctx.schedule
     due = schedule.opens_at(event.day, ctx.zone) if event.day > today else now
-    scheduled = event.day > today and not posted_before_its_day(event, ctx.zone)
+    scheduled = restarts_scheduled(event, today, ctx.zone)
     opens_at = due if scheduled else now
     stays = started_by is None and event.coordinator_id is not None and not ctx.is_guest(event.coordinator_id)
     fresh = replace(

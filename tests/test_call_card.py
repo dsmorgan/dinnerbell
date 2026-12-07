@@ -12,11 +12,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dinnerbell.config import Settings
-from dinnerbell.db.models import EventRow
+from dinnerbell.db.models import AssignmentRow, CatalogItemRow, EventRow, ProposalRow
+from dinnerbell.domain import labels
 from tests.conftest import invite, page, sign_in
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
-from tests.support.web import add_item, htmx
+from tests.support.web import add_item, htmx, submit
 from tests.test_auth_flow import rows
 from tests.test_events_web import proposal_ids, sign_in_as, start, tick
 
@@ -112,6 +113,18 @@ class Call:
         self.do(KIM, f"proposals/{proposal_ids(self.settings)[0]}/lock")
         assert self.state == "decided"
 
+    def nominate(self, who: str, place: str = "Taco Place") -> str:
+        item = next(i.id for i in rows(self.settings, CatalogItemRow) if i.name == place)
+        return self.do(who, "nominate", {"item_id": str(item)})
+
+    def going_out_decided(self) -> None:
+        """Kim and Sam would both go out to the one place nominated, so it's decided at once."""
+        self.answers(SAM, KIM)
+        self.nominate(SAM)
+        self.do(KIM, "go-out", {"offered": "1"})
+        self.close_answers()
+        assert self.state == "decided"
+
     @property
     def state(self) -> str:
         return rows(self.settings, EventRow)[0].state
@@ -165,3 +178,108 @@ def test_a_vote_keeps_its_buttons_id_so_focus_survives_the_swap(call: Call) -> N
     first = proposal_ids(call.settings)[0]
     button = f'id="event-{call.id}-proposals-{first}-vote"'
     assert button in call.see(SAM) and button in call.do(SAM, f"proposals/{first}/vote")
+
+
+# Called off --------------------------------------------------------------------------------------
+
+
+def test_a_called_off_card_reads_as_off(call: Call) -> None:
+    """The badge says so, the plan is one line, and nothing says who does what or how many eat."""
+    call.decided()
+    plan = words(call.see(SAM))
+    assert "Picking up:" in plan and "eating" in plan
+    call.do(KIM, "cancel", {"reason": "Snow day"})
+    for who in (SAM, KIM, "admin"):
+        html = call.see(who)
+        text = words(html)
+        assert '<span class="badge state state-cancelled">Called off</span>' in html
+        assert "Called off by Kim." in text and "Snow day" in text
+        assert re.search(r"The plan was (Siam Garden|Taco Place), pickup\.", text)
+        assert 'class="decision"' not in html and "chip role" not in html
+        assert "eating" not in text and "Who was in" in text and "Cancelled" not in text
+    assert call.state == "cancelled"  # only the words changed
+
+
+def test_a_call_called_off_before_a_decision_has_no_plan(call: Call) -> None:
+    call.answers(SAM, KIM)
+    call.do(KIM, "cancel")
+    text = words(call.see(SAM))
+    assert "The plan was" not in text and "Who was in" in text
+
+
+def restart_button(html: str) -> tuple[str, str]:
+    """The classes of **Start dinner again**, and what it asks first."""
+    found = re.search(
+        r'action="/events/\d+/restart"[^>]*hx-confirm="([^"]+)".*?<button[^>]*class="([^"]+)"', unescape(html), re.S
+    )
+    assert found is not None
+    return found.group(2), found.group(1)
+
+
+def test_starting_again_asks_first_and_does_what_it_says(call: Call) -> None:
+    call.decided()
+    call.do(KIM, "cancel")
+    classes, asks = restart_button(call.see(SAM))
+    assert classes == "button small" and asks == f"Start dinner again? {labels.RESTART_NOW}"
+    again = call.do(SAM, "restart")
+    assert call.state == "collecting"  # a new call to answer now
+    assert not rows(call.settings, ProposalRow) and not rows(call.settings, AssignmentRow)  # the plan is cleared
+    assert order(again)[:2] == ["header", "answer"] and "2 eating" in words(again)  # the answers stay
+
+
+def test_starting_a_later_days_call_again_says_when_it_posts(call: Call) -> None:
+    call.as_("admin")
+    response = submit(call.client, "/events", {"slot": "lunch", "day": "2026-10-24"})
+    call.id = int(response.headers["location"].rsplit("/", 1)[1])
+    call.do("admin", "cancel")
+    asks = restart_button(call.see("admin"))[1]
+    assert asks == "Start lunch again? The call posts at its usual time on Sat Oct 24."
+    assert "state-scheduled" in call.do("admin", "restart")
+
+
+# Nothing with nothing in it ----------------------------------------------------------------------
+
+
+def test_a_scheduled_call_has_no_empty_roster_or_admin_box(call: Call) -> None:
+    call.as_("admin")
+    response = submit(call.client, "/events", {"slot": "lunch", "day": "2026-10-24"})
+    call.id = int(response.headers["location"].rsplit("/", 1)[1])
+    assert order(call.see("admin")) == ["header", "close or call off"]
+
+
+def test_an_on_your_own_card_shows_who_was_in_only_if_someone_was(call: Call) -> None:
+    for who in ("admin", KIM, SAM):
+        call.do(who, "respond", {"status": "out"})
+    assert "who's in" in order(call.see(SAM))  # everyone's out, but answers are still open
+    tick(call.client, call.clock)
+    assert call.state == "abandoned" and order(call.see(SAM)) == ["header"]
+    again = call.do("admin", "admin/rerun")
+    assert "who's in" in order(again) and "Out" in words(again)
+
+
+def test_one_person_in_still_shows_on_an_on_your_own_card(call: Call) -> None:
+    call.do(SAM, "respond", {"status": "in"})
+    call.close_answers()
+    assert call.state == "abandoned" and "Who's in · 1 eating" in words(call.see(KIM))
+
+
+def test_open_answers_show_outs_and_who_were_waiting_on(call: Call) -> None:
+    call.do(SAM, "respond", {"status": "out"})
+    text = words(call.see(SAM))
+    assert "Who's in · 0 eating Sam Out" in text and "Waiting on admin, Kim." in text
+
+
+def test_a_go_out_decision_has_no_role_form(call: Call) -> None:
+    call.going_out_decided()
+    html = call.see(KIM)
+    assert "Change the plan" in html and 'name="at"' in html  # the time and the place still change
+    assert f'action="/events/{call.id}/assignments"' not in html
+    call.clock.advance(timedelta(hours=8))
+    call.do(KIM, "done")
+    assert "Change the plan" not in call.see(KIM)  # nothing left in it for her
+    assert "Change the plan" in call.see("admin")  # an admin still corrects the place
+
+
+def test_a_home_decision_keeps_its_role_form(call: Call) -> None:
+    call.decided()
+    assert f'action="/events/{call.id}/assignments"' in call.see(KIM)

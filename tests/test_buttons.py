@@ -349,7 +349,6 @@ EXPECTED = {
     "Count me in",
     "Save details",
     "I'm in (late)",
-    "Start dinner again",
     "Invite",
     "Add tag",
     "Add to catalog",

@@ -257,7 +257,7 @@ def test_a_call_cancelled_before_it_said_who_reads_plainly(
     with engine.begin() as c:  # a call cancelled before migration 0006 recorded who did it
         c.execute(text("UPDATE event SET state = 'cancelled' WHERE id = :e"), {"e": event_id})
     engine.dispose()
-    assert "This call was cancelled." in house.get(f"/events/{event_id}").text
+    assert "This call was called off." in house.get(f"/events/{event_id}").text
 
 
 # Close now ---------------------------------------------------------------------------------------

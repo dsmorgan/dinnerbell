@@ -63,6 +63,13 @@ OFFER_VERBS = {
 """What an offer's offerer is doing, before the item's name (FR-4)."""
 OFFER_WAYS = {Mode.PICKUP: "Pickup", Mode.DELIVERY: "Delivery", Mode.COOK: "Cook", Mode.DINE_IN: "Go out"}
 """**How** on the offer form."""
+PLAN_WAYS = {
+    Mode.COOK: "cooked at home",
+    Mode.PICKUP: "pickup",
+    Mode.DELIVERY: "delivery",
+    Mode.DINE_IN: "eating out",
+}
+"""How a called-off call would have eaten, after the place: "The plan was Taco Place, pickup." """
 OFFER_SPARE = "Spare servings, or seats if you're going out"
 OFFER_EXPLAINED = (
     "Others join until your spare servings, or seats, are taken. If that meal's call is open already, an offer to eat "
@@ -218,6 +225,21 @@ MARK_DONE_EFFECT = "This ends the meal and adds it to the history."
 
 def mark_done_title(slot: str) -> str:
     return f"Mark {slot} done?"
+
+
+def restart_title(slot: str) -> str:
+    return f"Start {slot} again?"
+
+
+RESTART_NOW = (
+    "The household gets a new call to answer now. Answers so far stay, but any proposals, votes, and plan are cleared."
+)
+"""What starting a called-off call again does (``lifecycle.reopen``)."""
+
+
+def restart_later(day: str) -> str:
+    """The same for a later day's call that was never posted."""
+    return f"The call posts at its usual time on {day}."
 
 
 def web_confirm(title: str, effect: str) -> str:

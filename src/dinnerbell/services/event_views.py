@@ -269,6 +269,9 @@ class EventView:
     going_out_count: going_out_rules.GoingOutCount | None = None
     """While answers are open on a call with a nomination, members in on time each way so far
     (#57): at home against going out. None otherwise."""
+    restarts_scheduled: bool = False
+    """Starting this called-off call again schedules it for its day, instead of opening it now
+    (``lifecycle.reopen``)."""
 
     @property
     def going_out(self) -> bool:
@@ -604,6 +607,7 @@ def view(ctx: CallContext, actor: Member, today: date, now: datetime, *, any_tim
         nominations=_nominations(ctx, actor) if not ctx.event.is_offer else (),
         places=going_out_rules.places_to_eat(active),
         going_out_count=_going_out_count(ctx),
+        restarts_scheduled=rules.restarts_scheduled(ctx.event, today, ctx.zone),
         # The viewer as the call read them, so a window they just set or ended shows (FR-63).
         **_away(ctx.members.get(actor.id, actor), today),
     )
