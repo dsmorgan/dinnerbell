@@ -806,6 +806,8 @@ async def confirm(
             ended = choosing_ended(after, f" for {when}'s {slot.value}") if moved.during_tie and after else None
             if ended is not None:  # nobody can choose any more, and the vote has a time of its own (#57)
                 return ActionConfirmed(event.id, f"Confirmed. {ended}")
+            if after is not None and after.state is not EventState.VOTING:  # the new time had passed
+                return ActionConfirmed(event.id, f"Confirmed. Voting is closed for {when}'s {slot.value} call.")
             at = _wall(await load(db, event), moved.to)
             return ActionConfirmed(
                 event.id, f"Confirmed. The decision time for {when}'s {slot.value} call is {clock(at)}."

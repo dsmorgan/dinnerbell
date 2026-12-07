@@ -516,6 +516,21 @@ async def test_moving_the_decision_time_says_what_it_does_in_a_tie_and_after(sla
     assert labels.EARLIER_SETTLES not in shown
 
 
+@pytest.mark.parametrize("out", [True, False])
+async def test_a_modal_left_open_across_the_choice_warned_that_it_closes_the_vote(
+    slack: Slack, house: House, out: bool
+) -> None:
+    event_id = await tied(house)
+    shown = await modal_text(slack, event_id)
+    assert "If voting has started by then, voting closes instead, and the votes so far decide the plan." in shown
+    await act(house, going_out.choose, house["Alex"], event_id, out=out)
+    vote_by = (await house.event(event_id)).vote_deadline
+    assert vote_by is not None
+    house.clock.now = vote_by - timedelta(minutes=10)
+    assert await move_time(slack, event_id, "minus15") == "Voting is closed for dinner."
+    assert (await house.event(event_id)).state is EventState.DECIDED
+
+
 @pytest.mark.parametrize("fits", [True, False])
 async def test_a_decision_time_moved_into_the_past_in_a_tie_says_where_the_household_eats(
     slack: Slack, house: House, fits: bool

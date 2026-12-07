@@ -239,9 +239,13 @@ EARLIER_TITLE = "Move voting 15 minutes earlier?"
 EARLIER_CLOSES = "If the new time has already passed, voting closes now, and the votes so far decide the plan."
 """What moving the decision time earlier can do, on the web's confirmation and Slack's modal."""
 EARLIER_TITLE_TIED = "Move the decision time 15 minutes earlier?"
-EARLIER_SETTLES = "If the new time has already passed, nobody can choose any more, and the household goes out."
+EARLIER_SETTLES = (
+    "If the new time has already passed, nobody can choose any more, and the household goes out. "
+    "If voting has started by then, voting closes instead, and the votes so far decide the plan."
+)
 """The same while someone chooses after a tie on going out (#57), on the web, in Slack's modal, and
-on the assistant's draft: nobody's voting yet."""
+on the assistant's draft. Each can be out of date when it's confirmed: someone chose, or the wait
+ran out, so a vote may be open. Going out to the one place left decides at once, with no vote."""
 
 
 def choosing_ended(event: Event, where: str = "") -> str | None:

@@ -273,7 +273,7 @@ async def test_moving_the_decision_time_in_a_tie_drafts_and_confirms_in_the_ties
     ).text == "Confirmed. The decision time for today's dinner call is 5:30 PM."
 
     earlier = await tool(house, "draft_decision_time", moving("minus15"), who="Kim")
-    assert EARLIER_SETTLES in earlier.content and "voting closes" not in earlier.content  # what the model is told
+    assert EARLIER_SETTLES in earlier.content and EARLIER_CLOSES not in earlier.content  # what the model is told
     due = (await house.event(event_id)).going_out_due_at
     vote_by = (await house.event(event_id)).vote_deadline
     assert due is not None and vote_by is not None
@@ -300,6 +300,47 @@ async def test_a_move_drafted_in_a_tie_and_confirmed_after_the_choice_says_what_
         "The decision time moves from 5:00 PM to 4:45 PM, and the call's messages show it.",
         EARLIER_CLOSES,
     ]
+
+
+@pytest.mark.parametrize("choice", ["stay in", "go out", "nobody"])
+async def test_a_move_drafted_in_a_tie_warns_that_it_can_close_the_vote_by_confirm(house: House, choice: str) -> None:
+    """Kim drafts -15 at 4:43, and confirms at 5:05. By then she chose, or the wait ran out, so a
+    vote is open: Confirm closes it, and the votes decide, as the card said."""
+    event_id = await tied(house)
+    house.clock.now = RESPOND_BY + timedelta(minutes=13)
+    draft = await drafted(house, "draft_decision_time", moving("minus15"), who="Kim")
+    assert draft.lines[-1].endswith(
+        "If voting has started by then, voting closes instead, and the votes so far decide the plan."
+    )
+    house.clock.now += timedelta(minutes=1 if choice != "nobody" else 2)
+    if choice == "nobody":
+        await house.tick()
+    else:
+        await act(house, going_out.choose, house["Kim"], event_id, out=choice == "go out")
+    pick = (await house.context(event_id)).proposals[-1]
+    await act(house, calls.vote, house["Kim"], event_id, pick.id)
+    house.clock.now = RESPOND_BY + timedelta(minutes=35)
+    assert (await confirm(house, "Kim", draft)).text == "Confirmed. Voting is closed for today's dinner call."
+    event = await house.event(event_id)
+    assert (event.state, event.decided_item_id) == (EventState.DECIDED, pick.item_id)
+    assert (event.decided_mode is Mode.DINE_IN) is (choice != "stay in")
+
+
+async def test_a_move_drafted_in_a_tie_does_nothing_once_going_out_to_one_place_is_decided(house: House) -> None:
+    """Going out to the only place decides at once, so no vote ever starts for Confirm to close."""
+    event_id = await collecting(house, "Alex", "Sam", "Kim", "Lee")
+    await nominate(house, "Sam", event_id)
+    await act(house, calls.offer_going_out, house["Lee"], event_id, True)
+    await closed(house, event_id, GoingOut.TIED)
+    await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house["Kim"].id)
+    draft = await drafted(house, "draft_decision_time", moving("minus15"), who="Kim")
+    assert draft.lines[-1] == EARLIER_SETTLES  # the same as with two places (FR-29)
+    await act(house, going_out.choose, house["Kim"], event_id, out=True)
+    decided = await house.event(event_id)
+    assert decided.state is EventState.DECIDED
+    told = await stale(house, "Kim", draft, code="voting_closed")
+    assert told == "You can move the decision time only while voting is open."
+    assert await house.event(event_id) == decided
 
 
 async def test_a_move_cant_be_drafted_before_a_tie(house: House) -> None:

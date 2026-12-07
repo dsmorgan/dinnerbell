@@ -221,6 +221,16 @@ async def test_an_earlier_decision_time_says_it_can_close_voting(house: House) -
     assert (await row(house, draft)).lines[-1].startswith("If the new time has already passed, voting closes now")
 
 
+async def test_a_decision_time_moved_into_the_past_says_voting_is_closed(house: House) -> None:
+    event_id = await voting(house)
+    vote_by = (await house.event(event_id)).vote_deadline
+    assert vote_by is not None
+    house.clock.now = vote_by - timedelta(minutes=10)
+    draft = draft_id(await tool(house, "draft_decision_time", DINNER | {"move": "minus15"}, who="Kim"))
+    assert (await confirm(house, "Kim", draft)).text == "Confirmed. Voting is closed for today's dinner call."
+    assert (await house.event(event_id)).state is EventState.DECIDED
+
+
 @pytest.mark.parametrize("who", ["Sam", "Alex"])
 async def test_only_the_coordinator_moves_the_decision_time(house: House, who: str) -> None:
     await voting(house)
