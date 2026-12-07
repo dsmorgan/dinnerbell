@@ -522,7 +522,7 @@ async def test_a_modal_left_open_across_the_choice_warned_that_it_closes_the_vot
 ) -> None:
     event_id = await tied(house)
     shown = await modal_text(slack, event_id)
-    assert "If voting has started by then, voting closes instead, and the votes so far decide the plan." in shown
+    assert "If voting has already started, it closes instead, and the votes so far decide the plan." in shown
     await act(house, going_out.choose, house["Alex"], event_id, out=out)
     vote_by = (await house.event(event_id)).vote_deadline
     assert vote_by is not None
