@@ -1,4 +1,5 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
+{%- from "_buttons.html" import key_icon -%}
 <!doctype html>
 {#- Light, dark, or auto (#231): a viewer who chose Light or Dark gets data-theme, which app.css
     keys on, and one theme-color; Auto, and every signed-out page, follows the device. #}
@@ -59,30 +60,53 @@
       <span>Dinnerbell</span>
     </a>
     {% if principal %}
-    <form method="post" action="/auth/logout" class="inline signout">
+    {#- One ranked list (spec 11, "The top bar"). The first three links a member has stay in the bar,
+        and the rest go in Menu, in the same order; where they all fit, app.css lays Menu's links
+        out in the bar. A guest's three short links need no menu. Each link is on the page once.
+        nav_path: the page a form posted elsewhere shows, such as Skip a day's errors on Schedule. #}
+    {%- set path = nav_path or request.url.path %}
+    {%- if principal.member.is_guest %}
+    {%- set links = [("/", "Today"), ("/me", "Dietary needs"), ("/stats", "Badges")] %}
+    {%- else %}
+    {%- set links = [("/", "Today"), ("/history", "History")]
+      + ([("/assistant", "Assistant")] if assistant_link else [])
+      + [("/catalog", "Catalog"), ("/preferences", "Preferences"), ("/schedule", "Schedule"), ("/stats", "Stats")] %}
+    {%- endif %}
+    {%- set in_bar, in_menu = links[:3], links[3:] %}
+    {%- set current = namespace(href="") %}
+    {%- for href, _ in links + ([("/admin", "Admin")] if principal.member.is_admin else []) %}
+    {%- if path == href or (href != "/" and path.startswith(href)) %}{% set current.href = href %}{% endif %}
+    {%- endfor %}
+    {%- macro sign_out() %}
+    <form method="post" action="/auth/logout" class="signout">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="link">Sign out</button>
     </form>
-    {#- nav_path: the page a form posted elsewhere shows, such as Skip a day's errors on Schedule. -#}
-    {% set path = nav_path or request.url.path %}
+    {%- endmacro %}
     <nav class="nav" aria-label="Main">
-      <a href="/"{% if path == "/" %} aria-current="page"{% endif %}>Today</a>
-      {% if principal.member.is_guest %}
-      <a href="/me"{% if path.startswith("/me") %} aria-current="page"{% endif %}>Your dietary needs</a>
-      <a href="/stats"{% if path.startswith("/stats") %} aria-current="page"{% endif %}>Your badges</a>
-      {% else %}
-      <a href="/catalog"{% if path.startswith("/catalog") %} aria-current="page"{% endif %}>Catalog</a>
-      <a href="/preferences"{% if path.startswith("/preferences") %} aria-current="page"{% endif %}>Preferences</a>
-      <a href="/history"{% if path.startswith("/history") %} aria-current="page"{% endif %}>History</a>
-      <a href="/stats"{% if path.startswith("/stats") %} aria-current="page"{% endif %}>Stats</a>
-      <a href="/schedule"{% if path.startswith("/schedule") %} aria-current="page"{% endif %}>Schedule</a>
-      {% if assistant_link %}
-      <a href="/assistant"{% if path.startswith("/assistant") %} aria-current="page"{% endif %}>Assistant</a>
-      {% endif %}
-      {% if principal.member.is_admin %}
-      <a href="/admin/members"{% if path.startswith("/admin") %} aria-current="page"{% endif %}>Admin</a>
-      {% endif %}
-      {% endif %}
+      {%- for href, label in in_bar %}
+      <a href="{{ href }}"{% if href == current.href %} aria-current="page"{% endif %}>{{ label }}</a>
+      {%- endfor %}
+      {%- if principal.member.is_guest %}
+      {{- sign_out() }}
+      {%- else %}
+      {#- A <details>, so it opens without scripts. app.js closes it on Escape, on a tap outside,
+          and on Back. Its summary is current too while it holds the page you're on. #}
+      <details class="menu">
+        <summary{% if current.href and current.href not in in_bar|map(attribute=0) %} aria-current="true"{% endif %}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</summary>
+        <div class="menu-panel">
+          {%- for href, label in in_menu %}
+          <a href="{{ href }}"{% if href == current.href %} aria-current="page"{% endif %}>{{ label }}</a>
+          {%- endfor %}
+          <div class="menu-end">
+            {%- if principal.member.is_admin %}
+            <a class="menu-admin" href="/admin/members"{% if current.href == "/admin" %} aria-current="page"{% endif %}>{{ key_icon() }}Admin</a>
+            {%- endif %}
+            {{- sign_out() }}
+          </div>
+        </div>
+      </details>
+      {%- endif %}
     </nav>
     {% endif %}
   </header>

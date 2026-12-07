@@ -202,7 +202,7 @@ To turn it off, clear **Show local weather** and select **Save**. Dinnerbell sto
 
 ## The Assistant page
 
-When the household's [assistant](configuration.md#the-assistant) is on, each member and admin has an **Assistant** link in the menu. Guests and deactivated members don't, and the page answers only the member who's signed in.
+When the household's [assistant](configuration.md#the-assistant) is on, each member and admin has an **Assistant** link in the top bar. Guests and deactivated members don't, and the page answers only the member who's signed in.
 
 1. Select **Assistant**.
 2. In **Message**, ask in plain words, such as "something we haven't had in a month" or "tacos at 7, I'll cook," and select **Send**, or press Enter. Shift+Enter starts a new line.

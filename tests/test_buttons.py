@@ -209,7 +209,7 @@ def test_a_calls_admin_section_uses_the_admin_style(admin: TestClient, voting: i
         assert any(b.endswith("</svg>Assign</button>") for b in keyed)
         # Outside it, the coordinator's own actions are plain secondary buttons.
         assert re.search(r'class="button small"[^>]*>Lock this<', html)
-        assert html.count(KEY) == len(keyed) + 1
+        assert html.split("<main", 1)[1].count(KEY) == len(keyed) + 1  # past the top bar's Admin link
 
 
 def test_an_admin_editing_someones_preferences_saves_with_the_admin_style(
@@ -231,7 +231,8 @@ def test_an_admin_editing_someones_preferences_saves_with_the_admin_style(
 def test_a_plain_member_never_sees_the_admin_style(
     admin: TestClient, provider: FakeProvider, voting: int, migrated: Settings
 ) -> None:
-    own = page(admin.get("/preferences"))  # the admin's own preferences are their own
+    # The admin's own preferences are their own. The top bar's Admin link has the key.
+    own = page(admin.get("/preferences")).split("<main", 1)[1]
     assert KEY not in own and not re.search(r'class="button[^"]*\badmin\b', own)
     sign_in_as(admin, provider, "sam@example.com")
     for path in ("/", f"/events/{voting}", "/preferences", "/catalog", "/catalog/tags", "/schedule"):

@@ -8,6 +8,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Changed
 
+- **The top bar is one row, with a menu.** On a phone it was 161 px tall, in three rows; now it's 57 px. **Today**, **History**, and **Assistant** stay in the bar, and **Menu** has **Catalog**, **Preferences**, **Schedule**, and **Stats**, then **Admin** for admins, and **Sign out**. Without the assistant, **Catalog** takes its place in the bar. Guests have no menu: their links are **Today**, **Dietary needs**, **Badges**, and **Sign out**. A screen at least 960 px wide shows every link in the same order, with no menu. The menu works without JavaScript.
 - **A call's card leads with what its state needs.** While voting, the proposals come before who's in, and once it's decided, so does the decision, so on a phone you vote, or see what's for dinner, without scrolling past the roster. **Hand off coordinating** moved down beside **Move the decision time** and **Decide now**. Nothing changes while answers are open.
 - **How was it? is on Today.** Once a call or an offer you ate is done, its card on Today has the feedback button, and saving brings you back to Today. Before, you found it on the call's own page, in History, or in Slack.
 - **A called-off call reads as off.** Its badge says **Called off**, on the web and on Slack's Home, instead of **Cancelled**. On its card, one line says what the plan was, without the roles or how many are eating. **Start dinner again** is no longer the card's main button, and on the web it asks first and says what happens: the household gets a new call, and answers so far stay.
@@ -22,6 +23,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 ### Fixed
 
 - **After a tie on going out, the time to choose by is right once the decision time moves.** Moved before the wait to choose ended, the decision time settled the tie, but the web, Slack's call message and Home, and the assistant still showed the end of the wait. They now show whichever comes first.
+- **The "Not saved" banner no longer covers the top bar.** On a scrolled page, it sticks just below the bar.
 
 ## [0.22.0] - 2026-12-06
 
