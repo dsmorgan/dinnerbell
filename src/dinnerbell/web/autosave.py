@@ -28,6 +28,7 @@ from dinnerbell.services.preferences import settings_on
 
 Changed = Annotated[str, Form(max_length=20)]
 SAVED = "Saved"
+RELOAD = "Reload the page and try again."
 NEXT_PAGE = "Saved. Your next page shows the change."
 """Fun mode's files load with a page, so the page it's changed on stays as it is."""
 
@@ -36,7 +37,11 @@ def saved(checked: Iterable[str], text: str = SAVED, *, undo: bool = False) -> J
     return JSONResponse({"text": text, "undo": undo, "checked": list(checked)})
 
 
-def refused(checked: Iterable[str], why: str) -> JSONResponse:
+def refused(checked: Iterable[str], exc: Exception, *sentences: str) -> JSONResponse:
+    """Not saved, and why: the one of ``sentences`` that ``exc`` says, or to reload. The answer is
+    always a sentence the route named, never the exception's own text (CodeQL
+    py/stack-trace-exposure)."""
+    why = next((s for s in sentences if s == str(exc)), RELOAD)
     return JSONResponse({"text": f"Not saved. {why}", "undo": False, "checked": list(checked)}, status_code=409)
 
 

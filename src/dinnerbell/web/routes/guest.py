@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
 from dinnerbell.domain.events import EventRuleViolation
+from dinnerbell.domain.guests import NOT_DIETARY_TAGS, TOO_MANY_NEEDS
 from dinnerbell.domain.members import ColorMode, InvalidMemberInput, Member
 from dinnerbell.services import activity, guests
 from dinnerbell.services.appearance import set_my_color_mode
@@ -70,7 +71,8 @@ async def change_need(
             updated = await guests.change_member_need(db, actor, member.id, tag_id, on, now=context.clock())
     except (InvalidMemberInput, EventRuleViolation) as exc:
         activity.refused(exc, str(exc), actor, path=request.url.path)
-        return autosave.refused(autosave.needs_checked(member), str(exc))
+        voting = guests.needs_wait_for_vote(actor, member)
+        return autosave.refused(autosave.needs_checked(member), exc, TOO_MANY_NEEDS, NOT_DIETARY_TAGS, voting)
     if tag_id not in names:  # taken off after the tag itself was removed
         return autosave.saved(autosave.needs_checked(updated))
     return autosave.saved(autosave.needs_checked(updated), autosave.need_text(names[tag_id], on), undo=True)

@@ -183,9 +183,13 @@ def check_guest_input(data: GuestInput, *, dietary_tag_ids: Iterable[int]) -> Gu
     return GuestInput(name, data.dietary_needs)
 
 
+TOO_MANY_NEEDS = f"Pick up to {MAX_GUEST_DIETARY_NEEDS} dietary needs."
+NOT_DIETARY_TAGS = "Dietary needs must be dietary tags. Reload the page and try again."
+
+
 def check_dietary_needs(needs: frozenset[int], *, dietary_tag_ids: Iterable[int]) -> frozenset[int]:
     if len(needs) > MAX_GUEST_DIETARY_NEEDS:
-        raise InvalidMemberInput(f"Pick up to {MAX_GUEST_DIETARY_NEEDS} dietary needs.")
+        raise InvalidMemberInput(TOO_MANY_NEEDS)
     if not needs <= set(dietary_tag_ids):
-        raise InvalidMemberInput("Dietary needs must be dietary tags. Reload the page and try again.")
+        raise InvalidMemberInput(NOT_DIETARY_TAGS)
     return needs

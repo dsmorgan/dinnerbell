@@ -6,6 +6,7 @@ what app.js asks for."""
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import timedelta
 from typing import Any
@@ -16,6 +17,8 @@ from fastapi.testclient import TestClient
 
 from dinnerbell.config import Settings
 from dinnerbell.db.models import AuditRow, EventRow, MemberRow, OutboxRow, TagRow
+from dinnerbell.domain.members import SLACK_LESS_CHOICE
+from dinnerbell.web import autosave
 from tests.conftest import ADMIN_EMAIL, BASE_URL, csrf_from, invite, page, sign_in
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
@@ -155,7 +158,12 @@ def test_a_need_that_cant_be_saved_says_why_and_what_is_stored(
     sixth = tap_need(client, "/me", tags[5], True)
     assert sixth.status_code == 409 and sixth.json()["text"] == "Not saved. Pick up to 5 dietary needs."
     assert sixth.json()["checked"] == [f"needs={t}" for t in sorted(tags[:5])] and not sixth.json()["undo"]
-    assert tap_need(client, "/me", 99999, True).status_code == 409  # not a dietary tag
+    gone = tap_need(client, "/me", 99999, True)  # with five on already, the limit is what it hits
+    assert gone.status_code == 409 and gone.json()["text"] == "Not saved. Pick up to 5 dietary needs."
+    tap_need(client, "/me", tags[4], False)
+    gone = tap_need(client, "/me", 99999, True)  # not a dietary tag
+    assert gone.status_code == 409 and gone.json()["text"].startswith("Not saved. Dietary needs must be dietary tags.")
+    tap_need(client, "/me", tags[4], True)
     assert member(migrated, ADMIN_EMAIL).dietary_needs == sorted(tags[:5])
 
 
@@ -168,7 +176,10 @@ def test_a_need_is_refused_while_a_call_votes(
     to_voting(admin, clock, start(admin))
     response = tap_need(admin, "/me", veg, True)
     assert response.status_code == 409 and response.json()["checked"] == []
-    assert response.json()["text"].startswith("Not saved. A call you're in is voting now")
+    assert response.json()["text"] == (
+        "Not saved. A call you're in is voting now, and its proposals already fit your needs as they were. "
+        "Change them once it's decided."
+    )
     assert member(migrated, ADMIN_EMAIL).dietary_needs == []
 
 
@@ -196,7 +207,16 @@ def test_single_choices_answer_with_what_is_stored(
     submit(client, "/admin/web-app", {"on": "on"})
     refused = htmx(client, "/preferences/notify", {"via": "slack"})  # no Slack account linked
     assert refused.status_code == 409 and refused.json()["checked"] == ["via=web"]
-    assert refused.json()["text"].startswith("Not saved. ")
+    assert refused.json()["text"] == f"Not saved. {SLACK_LESS_CHOICE}"
+    unknown = htmx(client, "/preferences/notify", {"via": "fax"})
+    assert unknown.status_code == 409 and unknown.json()["text"] == "Not saved. Choose Slack, Web app, or Both."
+
+
+def test_a_refusal_never_sends_an_exceptions_own_text() -> None:
+    known = json.loads(bytes(autosave.refused([], ValueError("Pick one."), "Pick two.", "Pick one.").body))
+    assert known["text"] == "Not saved. Pick one."
+    other = json.loads(bytes(autosave.refused([], ValueError("row 7 of members"), "Pick one.").body))
+    assert other["text"] == "Not saved. Reload the page and try again."
 
 
 def test_reach_me_in_saves(client: TestClient, provider: FakeProvider, migrated: Settings) -> None:
