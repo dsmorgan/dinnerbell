@@ -28,6 +28,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **After a tie on going out, the time to choose by is right once the decision time moves.** Moved before the wait to choose ended, the decision time settled the tie, but the web, Slack's call message and Home, and the assistant still showed the end of the wait. They now show whichever comes first.
 - **The "Not saved" banner no longer covers the top bar.** On a scrolled page, it sticks just below the bar, and what you reach with Tab stops below the banner, not behind it.
 - **Moving the decision time during a tie on going out says what it does.** Slack's **Move the decision time** and the assistant's draft said that the votes so far would decide the plan, but nobody votes until someone chooses. They now say what the web does: if the new time has already passed, nobody can choose any more, and the household goes out, or, if voting has already started, it closes and the votes decide. The assistant also says that voting is closed when a move closes it, instead of giving a time. The replies, and what a screen reader hears on the web, say what happened. When a tie settles hasn't changed.
+- **The assistant turns on a usual offer you've only now set.** If one message said both "I can usually order" and "I'm in tonight", it saved both but left **I'll order** off for that call. Now it's on, and if that lets the call's answers close early, the assistant asks you to confirm, as it does for any such answer.
+- **A form that Preferences refuses shows why once** (#419). With away days that can't be saved, for example, the reason also showed on every rating.
 
 ## [0.22.0] - 2026-12-06
 

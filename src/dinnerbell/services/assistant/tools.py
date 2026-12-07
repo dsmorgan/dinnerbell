@@ -789,8 +789,8 @@ DRAFT_ANSWER = Tool(
         "Answer a call for the member: in, out, or maybe, while answers are open. While the call is voting, in "
         "means joining late; out and maybe aren't possible then."
         + at_once(
-            "joining late, an out that ends their coordinating, one that lets the call's answers close early, or one "
-            "that ends the last nomination or brings back the only one"
+            "joining late, an out that ends their coordinating, any answer that lets the call's answers close early, "
+            "or any that ends the last nomination or brings back the only one"
         )
     ),
     input_schema={
@@ -2270,19 +2270,21 @@ async def run_tool(
     session: ToolSession | None = None,
     memory: bool = False,
 ) -> ToolResult:
-    """Run the tool ``name`` for the model, as ``tool_actor(member)``. A tool this conversation
-    isn't offered, bad input, and a refusal from a service come back as error results for the
-    model to read, never as exceptions. ``session`` is the message's; a lone call gets one for
-    the member's web conversation. ``memory`` is whether **Memory** is on (#367), for the tools
-    only it offers."""
+    """Run the tool ``name`` for the model, as ``tool_actor(member)``, with the member as stored
+    now: an earlier call in the same message can have changed them, such as the **I can usually**
+    that an In turns into offers. A tool this conversation isn't offered, bad input, and a refusal
+    from a service come back as error results for the model to read, never as exceptions.
+    ``session`` is the message's; a lone call gets one for the member's web conversation.
+    ``memory`` is whether **Memory** is on (#367), for the tools only it offers."""
     tool = next((t for t in tools_for(private, memory=memory) if t.name == name), None)
     if tool is None:
         return ToolResult(f"There's no tool named {name[:40]!r} here.", is_error=True)
     if not isinstance(raw, Mapping):
         return ToolResult("Send the tool's input as an object.", is_error=True)
     shared = session or ToolSession(key=web_key(member.id), pseudonyms=Pseudonyms().with_member(member.id))
-    ctx = ToolContext(db=db, actor=tool_actor(member), private=private, now=now, session=shared)
     try:
+        actor = await own_drafts.fresh(db, member)
+        ctx = ToolContext(db=db, actor=actor, private=private, now=now, session=shared)
         return ToolResult(await tool.run(ctx, raw))
     except REFUSALS as exc:
         return ToolResult(str(exc) or "That isn't allowed.", is_error=True)

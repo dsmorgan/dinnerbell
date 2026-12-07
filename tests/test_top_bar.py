@@ -244,7 +244,8 @@ def test_an_anchor_or_focus_stops_below_the_save_error_banner_while_it_shows() -
     shown = "html:has(.save-banner:not([hidden])) {"
     tall = CSS.index(shown + " scroll-padding-top: calc(var(--topbar-height) + 7rem); }")
     small = CSS.index("@media (max-height: 30rem), (max-width: 19.99rem) { " + shown + " scroll-padding-top: 7rem; } }")
-    assert tall < small  # or the small screen's wouldn't apply
+    zoomed = CSS.index("@media (max-width: 15.99rem) { " + shown + " scroll-padding-top: 10rem; } }")
+    assert tall < small < zoomed  # or the smaller screen's wouldn't apply
 
 
 def test_a_wide_screen_shows_the_menus_links_only_where_the_browser_can() -> None:

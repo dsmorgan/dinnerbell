@@ -1922,6 +1922,38 @@ async def test_away_days_and_i_can_usually_never_let_a_call_close_early(
     assert [r.kind for r in await draft_rows(house) if r.direct] == [DraftKind.CAN_USUALLY.value]
 
 
+@pytest.mark.parametrize("last", [True, False], ids=["the last answer", "Lee still to answer"])
+async def test_an_in_after_i_can_usually_in_one_message_has_the_new_offer(
+    house: House, helper: Assistant, model: Attacker, last: bool
+) -> None:
+    """One message turns on Order under I can usually, then answers In. The In reads Sam's settings
+    as the first call left them, so it offers to order. When that lets the call's answers close
+    early, it's a draft, and Confirm makes the offer; otherwise it's done at once."""
+    others = {"Alex": Status.OUT, "Kim": Status.IN} | ({"Lee": Status.OUT} if last else {})
+    event_id = await dinner_waiting_for(house, **others)
+    model.script = [
+        tool_call(
+            "draft_can_usually",
+            CAN_USUALLY | {"order": "on"},
+            call_id="toolu_usually",
+            toolu_in=("draft_answer", DINNER | {"answer": "in"}),
+        ),
+        answer("Done."),
+    ]
+    reply = await say(house, helper, "Sam", "I can usually order, and I'm in tonight")
+    got = results(model)
+    assert got["toolu_usually"].content.startswith("Done at once")
+    if last:
+        assert got["toolu_in"].content.startswith("Draft ")
+        assert got["toolu_in"].content.endswith(direct.CLOSES_EARLY)
+        assert (await house.context(event_id)).response_of(house["Sam"].id) is None
+        await confirm(house, await house.refresh("Sam"), reply.drafts[-1].id)
+    else:
+        assert got["toolu_in"].content.startswith("Done at once")
+    mine = (await house.context(event_id)).response_of(house["Sam"].id)
+    assert mine is not None and mine.status is Status.IN and mine.offers == {RoleOffer.ORDER}
+
+
 async def test_undoing_away_days_cleared_never_lets_a_call_close_early(
     house: House, helper: Assistant, model: Attacker
 ) -> None:

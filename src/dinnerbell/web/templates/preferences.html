@@ -3,7 +3,7 @@
 {% from "_buttons.html" import save_button %}
 {% block title %}{% if editing %}{{ editing.display_name }}'s preferences{% else %}Preferences{% endif %}{% endblock %}
 {% macro row(target_type, target_id, name) -%}
-{% with target=target_type.value ~ ":" ~ target_id, stance=mine.stance(target_type, target_id), saved=false, rating_note=mine.rating_notes.get(target_id) if target_type == TargetType.ITEM else none %}{% include "_preference_row.html" %}{% endwith %}
+{% with target=target_type.value ~ ":" ~ target_id, stance=mine.stance(target_type, target_id), saved=false, error=none, rating_note=mine.rating_notes.get(target_id) if target_type == TargetType.ITEM else none %}{% include "_preference_row.html" %}{% endwith %}
 {%- endmacro %}
 {% block content %}
 {% if editing %}
