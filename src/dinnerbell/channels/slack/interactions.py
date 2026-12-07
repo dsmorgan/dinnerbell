@@ -226,6 +226,9 @@ CALLED_OFF = "You called off {slot} for {day}."
 CLOSED = {Window.RESPOND: "Responses are closed for {slot}.", Window.VOTE: "Voting is closed for {slot}."}
 MOVED = "Voting now closes at {at}."
 """The reply to moving the decision time (#198); one moved into the past says ``CLOSED`` instead."""
+MOVED_IN_TIE = "The decision time is now {at}."
+"""The same while someone chooses after a tie on going out (#57); one moved into the past says
+``labels.choosing_ended`` instead."""
 VOTED = "Vote counted. Tap Vote again to take it back."
 SHUFFLED = "Shuffled: {replaced} replaced. Everyone sees the new set."
 ASSIGNED = "Assigned. {name} is told."
@@ -1764,14 +1767,20 @@ class Interactions:
 
     async def _move_decision_time(self, member: Member, event_id: int, minutes: int, run: int | None) -> str:
         """Move the decision time ``minutes`` on ``run``, the run the modal was opened for. One
-        moved into the past closes voting, as **Decide now** does."""
+        moved into the past closes voting, as **Decide now** does, or, after a tie on going out
+        (#57), ends the time to choose."""
         async with self.sessionmaker() as db:
             moved = await coordinator.move_decision_time(db, member, event_id, minutes, run=run, now=self.clock())
             view = await event_views.event_view(db, member, event_id, now=self.clock())
+        ended = labels.choosing_ended(view.event) if moved.during_tie else None
+        if ended is not None:
+            return ended
         if view.event.state is not EventState.VOTING:
             return CLOSED[Window.VOTE].format(slot=view.event.slot.value)
-        at = local_clock(moved, view.info.timezone)
-        return MOVED.format(at=f"{at} on {day_label(view.event.day)}" if view.info.early else at)
+        at = local_clock(moved.to, view.info.timezone)
+        return (MOVED_IN_TIE if moved.during_tie else MOVED).format(
+            at=f"{at} on {day_label(view.event.day)}" if view.info.early else at
+        )
 
     async def _cancel(self, member: Member, event_id: int, reason: str | None, run: int | None) -> str:
         """Call off ``event_id``; ``run`` is the run the member saw, or None from the slash

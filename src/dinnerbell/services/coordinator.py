@@ -324,11 +324,12 @@ async def set_way(
 
 async def move_decision_time(
     db: AsyncSession, actor: Member, event_id: int, minutes: int, *, run: int | None = None, now: datetime
-) -> datetime:
+) -> lifecycle.DeadlineMoved:
     """Move the decision time ``minutes`` later (negative is earlier) while voting
     (``check_can_move_decision_time``): the coordinator or an admin. It is the admin's vote-window
     move (``call_admin.move_deadline``), with its limits and updated messages: a time that lands
-    in the past closes voting at once. Returns the new decision time. Audited as
+    in the past closes voting at once, or ends a tie on going out (#57). Returns the new decision
+    time, and whether it moved during a tie. Audited as
     ``event.deadline_moved``, with the capacity; logged as ``move_deadline``."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, GuestAction.COORDINATE)
@@ -340,7 +341,7 @@ async def move_decision_time(
         await audit(db, actor.household_id, actor, "event.deadline_moved", _target(event.id), payload, now)
         activity.action(db, "move_deadline", event, actor, window=window, to=moved.isoformat(), capacity=capacity.value)
     await lifecycle.advance(db, actor.household_id, event_id, now)
-    return moved
+    return lifecycle.DeadlineMoved(moved, event.choosing_going_out)
 
 
 # Choose the mode and assign the roles (FR-61) ---------------------------------------------------

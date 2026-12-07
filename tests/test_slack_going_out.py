@@ -52,7 +52,9 @@ from dinnerbell.domain.events import (
     Status,
     check_can_offer_role,
 )
-from dinnerbell.services import call_admin, calls, coordinator, event_views
+from dinnerbell.domain.preferences import Stance, TargetType
+from dinnerbell.services import call_admin, calls, coordinator, event_views, going_out
+from dinnerbell.services.preferences import set_my_preference
 from tests.support.calls import OPENS, House
 from tests.support.fake_slack import CHANNEL, state
 from tests.support.slack import SLACK_IDS, Slack, wire
@@ -482,6 +484,58 @@ async def test_a_decision_time_moved_before_the_wait_ends_is_when_the_choice_is_
     assert f"chooses by *{by}*" in updates[-1]
     await slack.open_home("Alex")
     assert f"chooses by {by}." in text_of(slack.last_home("Alex"))
+
+
+async def move_time(slack: Slack, event_id: int, shift: str) -> str:
+    """Alex, an admin, submits **Move the decision time**; the private reply."""
+    values = state(shift={"type": "radio_buttons", "selected_option": {"value": shift}})
+    origin = ids.ViewOrigin(event_id, CHANNEL, run=1)
+    await slack.submit("Alex", ids.DECISION_TIME_VIEW, values, event_id, origin=origin)
+    return slack.ephemerals("Alex")[-1]
+
+
+async def modal_text(slack: Slack, event_id: int) -> str:
+    slack.fake.clear()
+    await slack.choose("Alex", ids.menu_value(ids.MenuChoice.MOVE, event_id, 1))
+    (opened,) = slack.fake.of("views.open")
+    return text_of(opened.args["view"])
+
+
+async def test_moving_the_decision_time_says_what_it_does_in_a_tie_and_after(slack: Slack, house: House) -> None:
+    event_id = await tied(house)
+    shown = await modal_text(slack, event_id)
+    assert "The decision time is *5:15 PM*." in shown and labels.EARLIER_SETTLES in shown
+    assert "Voting closes" not in shown and labels.EARLIER_CLOSES not in shown
+    assert await move_time(slack, event_id, "plus15") == "The decision time is now 5:30 PM."
+    assert await move_time(slack, event_id, "minus15") == "The decision time is now 5:15 PM."
+    # Alex chooses with the modal still open: it moves a vote now, and the reply says so.
+    await act(house, going_out.choose, house["Alex"], event_id, out=True)
+    assert await move_time(slack, event_id, "plus15") == "Voting now closes at 5:30 PM."
+    shown = await modal_text(slack, event_id)
+    assert "Voting closes at *5:30 PM*." in shown and labels.EARLIER_CLOSES in shown
+    assert labels.EARLIER_SETTLES not in shown
+
+
+@pytest.mark.parametrize("fits", [True, False])
+async def test_a_decision_time_moved_into_the_past_in_a_tie_says_where_the_household_eats(
+    slack: Slack, house: House, fits: bool
+) -> None:
+    """Going out, or at home when no place fits any more. The modal reads the same either way (FR-29)."""
+    event_id = await tied(house)
+    before = await modal_text(slack, event_id)
+    if not fits:
+        for place in ("Noodle Bar", "Taco Place"):
+            veto = Stance(veto=True)
+            await act(house, set_my_preference, house["Kim"], TargetType.ITEM, house.items[place].id, veto)
+    assert await modal_text(slack, event_id) == before
+    event = await house.event(event_id)
+    assert event.vote_deadline is not None and event.going_out_due_at is not None
+    early = event.going_out_due_at - timedelta(minutes=5)
+    minutes = int((early - event.vote_deadline).total_seconds() // 60)
+    await act(house, coordinator.move_decision_time, house["Alex"], event_id, minutes)
+    where = "going out" if fits else "eating at home"
+    assert await move_time(slack, event_id, "minus15") == f"The time to choose is up, and the household is {where}."
+    assert (await house.event(event_id)).going_out is (GoingOut.OUT if fits else GoingOut.NO_PLACE)
 
 
 async def test_an_admin_chooses_from_the_call_menu_after_confirming(slack: Slack, house: House) -> None:

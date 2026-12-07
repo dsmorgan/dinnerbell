@@ -19,7 +19,7 @@ from datetime import time
 
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import AssignmentRole, EventState, Window
-from dinnerbell.domain.labels import CLOSE_EFFECT, CLOSE_LABELS, EARLIER_CLOSES, GO_OUT, STAY_IN
+from dinnerbell.domain.labels import CLOSE_EFFECT, CLOSE_LABELS, EARLIER_CLOSES, EARLIER_SETTLES, GO_OUT, STAY_IN
 from dinnerbell.domain.meals import Slot
 
 ROLE_DOES = {AssignmentRole.COOK: "cooks it", AssignmentRole.ORDER: "orders it", AssignmentRole.PICKUP: "picks it up"}
@@ -251,12 +251,15 @@ def decision_time_title(shift: str, *, slot: Slot, when: str) -> str:
     return f"Move the decision time for {when}'s {slot.value} {shift}"
 
 
-def decision_time_lines(was: time, to: time, *, earlier: bool) -> tuple[str, ...]:
+def decision_time_lines(was: time, to: time, *, earlier: bool, tied: bool) -> tuple[str, ...]:
     """What ``coordinator.move_decision_time`` does: the Vote by time moves, on every message
-    that shows it. Earlier can land in the past, which closes voting at once."""
-    lines = [f"The decision time moves from {clock(was)} to {clock(to)}, and the call's messages show it."]
+    that shows it. Earlier can land in the past, which closes voting at once. ``tied`` while
+    someone chooses after a tie on going out (#57): no message shows a Vote by time yet, and a time
+    in the past ends the choice instead."""
+    shown = "" if tied else ", and the call's messages show it"
+    lines = [f"The decision time moves from {clock(was)} to {clock(to)}{shown}."]
     if earlier:
-        lines.append(EARLIER_CLOSES)
+        lines.append(EARLIER_SETTLES if tied else EARLIER_CLOSES)
     return tuple(lines)
 
 

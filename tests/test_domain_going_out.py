@@ -57,6 +57,7 @@ from dinnerbell.domain.going_out import (
     live,
     places_to_eat,
 )
+from dinnerbell.domain.labels import choosing_ended
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Capabilities, Member, Role
 from dinnerbell.domain.offers import OfferPath, check_capacity, offer_path, replaces_call, spare_word
@@ -294,6 +295,22 @@ def test_a_tie_settles_at_the_wait_or_the_decision_time_whichever_is_first(moved
     assert due_step(tie, settles, stale_after=FAR) is Step.SETTLE_GOING_OUT
     for over in (replace(tie, going_out=GoingOut.OUT), replace(tie, state=EventState.CANCELLED)):
         assert over.going_out_settles_at is None
+
+
+@pytest.mark.parametrize(
+    ("state", "way", "eating"),
+    [
+        (EventState.VOTING, GoingOut.OUT, "going out"),
+        (EventState.DECIDED, GoingOut.OUT, "going out"),  # one place, decided at once
+        (EventState.VOTING, GoingOut.NO_PLACE, "eating at home"),
+        (EventState.VOTING, GoingOut.TIED, None),  # someone can still choose
+        (EventState.ABANDONED, GoingOut.NO_PLACE, None),  # no meal, so nowhere to eat it
+        (EventState.CANCELLED, GoingOut.OUT, None),
+    ],
+)
+def test_what_a_move_that_ended_the_choice_says(state: EventState, way: GoingOut, eating: str | None) -> None:
+    said = choosing_ended(event(state, going_out=way), " tonight")
+    assert said == (f"The time to choose is up, and the household is {eating} tonight." if eating else None)
 
 
 def test_picks_match_the_way_the_household_eats() -> None:

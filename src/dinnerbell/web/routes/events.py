@@ -48,6 +48,7 @@ from dinnerbell.domain.labels import (
     MAYBE_GO_OUT,
     OFFER_WORDS,
     SHIFT_WORDS,
+    choosing_ended,
     short_day,
 )
 from dinnerbell.domain.meals import PICK_SLOT, Slot
@@ -159,19 +160,23 @@ STILL_OPEN = {
 """The states in which each window hasn't closed yet."""
 
 
-def _moved(window: str, shift: str) -> Said:
+def _moved(window: str, shift: str, *, tied: bool = False) -> Callable[[event_views.EventView], str]:
     """A deadline moved: "Voting closes 15 minutes later.", or "Voting closed." once the call is
     past it: an admin's close now, or an earlier time that has already passed, which closes the
-    window at once."""
+    window at once. ``tied`` when it moved while someone chose after a tie on going out (#57), with
+    nobody voting: "The decision time is 15 minutes later.", or where the household is eating once
+    an earlier time ends the choice."""
 
     def words(view: event_views.EventView) -> str:
         if window not in STILL_OPEN:
             return SAVED  # the action refuses it, so this is never heard
+        if tied and (ended := choosing_ended(view.event)) is not None:
+            return ended
         if shift == "close" or view.event.state not in STILL_OPEN[window]:
             return WINDOW_CLOSED[window]
         if shift not in SHIFT_WORDS:
             return SAVED
-        return f"{WINDOW_CLOSES[window]} {SHIFT_WORDS[shift]}."
+        return f"{'The decision time is' if tied else WINDOW_CLOSES[window]} {SHIFT_WORDS[shift]}."
 
     return words
 
@@ -890,13 +895,21 @@ async def move_decision_time(
     if seen is None:
         return await _malformed(request, principal, context, db, event_id, came_from)
 
+    tied = False
+
     async def action() -> None:
+        nonlocal tied
         minutes = DECISION_TIME_SHIFTS.get(shift)
         if minutes is None:
             raise BadFormValue("Pick how to move the decision time.")
-        await coordinator.move_decision_time(db, principal.member, event_id, minutes, run=seen, now=context.clock())
+        moved = await coordinator.move_decision_time(
+            db, principal.member, event_id, minutes, run=seen, now=context.clock()
+        )
+        tied = moved.during_tie
 
-    said = _moved(Window.VOTE.value, shift)
+    def said(view: event_views.EventView) -> str:
+        return _moved(Window.VOTE.value, shift, tied=tied)(view)
+
     return await _run(request, principal, context, db, event_id, came_from, action, said=said)
 
 
@@ -1442,15 +1455,22 @@ async def move_deadline(
     shift: Field = "",
     came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
 ) -> Response:
+    tied = False
+
     async def action() -> None:
+        nonlocal tied
         chosen = choice(Window, window)
         if chosen is None or shift not in DEADLINE_SHIFTS:
             raise BadFormValue("Pick a window and how to move it.")
-        await call_admin.move_deadline(
+        moved = await call_admin.move_deadline(
             db, principal.member, event_id, chosen, DEADLINE_SHIFTS[shift], now=context.clock()
         )
+        tied = moved.during_tie
 
-    return await _run(request, principal, context, db, event_id, came_from, action, said=_moved(window, shift))
+    def said(view: event_views.EventView) -> str:
+        return _moved(window, shift, tied=tied)(view)
+
+    return await _run(request, principal, context, db, event_id, came_from, action, said=said)
 
 
 @router.post("/events/{event_id}/admin/rerun")

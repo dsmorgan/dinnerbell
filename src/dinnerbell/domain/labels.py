@@ -13,7 +13,7 @@ from datetime import date
 from dinnerbell.domain.away import Away
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.catalog import Status as ItemStatus
-from dinnerbell.domain.events import AssignmentRole, EventState, RoleOffer, Status, Window
+from dinnerbell.domain.events import AssignmentRole, Event, EventState, GoingOut, RoleOffer, Status, Window
 from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL, GoingOutCount
 
 ANSWER_ORDER = (Status.IN, Status.MAYBE, Status.OUT)
@@ -240,7 +240,19 @@ EARLIER_CLOSES = "If the new time has already passed, voting closes now, and the
 """What moving the decision time earlier can do, on the web's confirmation and Slack's modal."""
 EARLIER_TITLE_TIED = "Move the decision time 15 minutes earlier?"
 EARLIER_SETTLES = "If the new time has already passed, nobody can choose any more, and the household goes out."
-"""The same on the web while someone chooses after a tie on going out (#57): nobody's voting yet."""
+"""The same while someone chooses after a tie on going out (#57), on the web, in Slack's modal, and
+on the assistant's draft: nobody's voting yet."""
+
+
+def choosing_ended(event: Event, where: str = "") -> str | None:
+    """What a decision time moved into the past did to a tie on going out (#57), from ``event`` as
+    the move left it: "The time to choose is up, and the household is going out." ``where`` ends
+    the sentence, such as " for today's dinner". None while someone can still choose, or if the
+    call ended without a meal."""
+    if event.choosing_going_out or event.state not in (EventState.VOTING, EventState.DECIDED):
+        return None
+    eating = "going out" if event.going_out is GoingOut.OUT else "eating at home"
+    return f"The time to choose is up, and the household is {eating}{where}."
 
 
 def decides_now(item: str) -> str:
