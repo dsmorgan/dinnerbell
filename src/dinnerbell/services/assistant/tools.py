@@ -390,10 +390,10 @@ async def _today(ctx: ToolContext) -> date:
     return household_today(household, ctx.now)
 
 
-async def _call(ctx: ToolContext, raw: Mapping[str, Any], today: date) -> Any:
+async def _call(ctx: ToolContext, raw: Mapping[str, Any], today: date, *, looking: bool = False) -> Any:
     slot = _enum(raw, "slot", CALL_SLOTS)
     ref = CallRef(slot=Slot(slot) if slot else None, day=_day(raw, "day", today, required=False))
-    return await resolve_call(ctx.db, ctx.actor, ref, default_call_id=ctx.session.call_id, today=today)
+    return await resolve_call(ctx.db, ctx.actor, ref, default_call_id=ctx.session.call_id, today=today, looking=looking)
 
 
 CALL_PROPERTIES: dict[str, Any] = {
@@ -695,7 +695,7 @@ async def look_up_call_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     label, the count each way so far, and after a tie, who chooses (``going_out_drafts.state``)."""
     _fields(raw, "slot", "day")
     today = await _today(ctx)
-    loaded = await load(ctx.db, await _call(ctx, raw, today))
+    loaded = await load(ctx.db, await _call(ctx, raw, today, looking=True))
     mine = loaded.response_of(ctx.actor.id)
     suggested = [
         loaded.items[s.item_id].name

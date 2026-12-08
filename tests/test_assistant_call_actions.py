@@ -35,8 +35,8 @@ from dinnerbell.domain.events import (
 from dinnerbell.domain.guests import GuestInput
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
-from dinnerbell.services import call_admin, calls, coordinator, guests, offers
-from dinnerbell.services.assistant import admin, call_drafts, drafts, tools
+from dinnerbell.services import away, call_admin, calls, coordinator, guests, members, offers
+from dinnerbell.services.assistant import admin, call_drafts, candidates, drafts, tools
 from dinnerbell.services.assistant.call_drafts import ActionConfirmed
 from dinnerbell.services.assistant.conversation import Assistant, converse
 from dinnerbell.services.assistant.drafts import USED, DraftUnavailable
@@ -46,7 +46,17 @@ from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import Forbidden, NotFound
 from dinnerbell.services.offers import OfferInput
 from tests.support.assistant import drafting
-from tests.support.calls import DONE_AT, OPENS, RESPOND_BY, House, dinner_id, furnish, make_house, nobody_coordinates
+from tests.support.calls import (
+    DONE_AT,
+    MEAL,
+    OPENS,
+    RESPOND_BY,
+    House,
+    dinner_id,
+    furnish,
+    make_house,
+    nobody_coordinates,
+)
 from tests.support.clock import FakeClock
 from tests.support.fake_model import FakeModel, answer, tool_call
 
@@ -698,9 +708,91 @@ async def test_look_up_call_marks_who_joined_late_and_who_was_taken_off(house: H
     assert everyone["eating"] == 2 and everyone["out"] == [] and len(everyone["in"]) == 2
 
 
-async def test_look_up_call_counts_guests_saved_on_an_answer_and_leaves_out_a_call_that_is_over(house: House) -> None:
+async def decided(house: House) -> int:
+    """``to_voting``, then Sam coordinates and locks Taqueria."""
+    event_id = await to_voting(house)
+    await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house["Sam"].id)
+    taqueria = next(p for p in (await house.context(event_id)).picks if p.item_id == house.items["Taqueria"].id)
+    await act(house, calls.lock, house["Sam"], event_id, taqueria.id)
+    assert (await house.event(event_id)).state is EventState.DECIDED
+    return event_id
+
+
+async def looked_up(house: House, args: dict[str, Any], who: str = "Kim") -> dict[str, Any]:
+    result = await tool(house, "look_up_call", args, who=who)
+    assert not result.is_error, result.content
+    found: dict[str, Any] = json.loads(result.content)
+    return found
+
+
+async def test_look_up_call_finds_a_decided_call_and_asks_when_there_is_another(house: House) -> None:
+    """ "Who's in tonight?" after the decision, when the model names no meal. With tomorrow's call
+    posted too, the refusal lists both, so neither answers for the other. Drafting tools still
+    pick only a call open for answers or votes."""
+    await decided(house)
+    for args in (CALL, {"slot": "", "day": "today"}):
+        found = await looked_up(house, args)
+        assert found["call"]["when"] == "today" and len(found["everyone"]["in"]) == 2
+    refused = await tool(house, "draft_suggestion", CALL | {"name": "Taqueria"}, who="Kim")
+    assert refused == ToolResult(candidates.NO_OPEN_CALL, is_error=True)
+    tomorrow = await act(house, calls.start_call, house["Kim"], Slot.DINNER, DAY + timedelta(days=1))
+    await act(house, calls.post_now, house["Kim"], tomorrow.id)
+    several = await tool(house, "look_up_call", CALL, who="Kim")
+    assert several.is_error and "Several calls are in progress" in several.content
+    assert "(today, decided)" in several.content and "(tomorrow, collecting answers)" in several.content
+    assert (await looked_up(house, {"slot": "", "day": "today"}))["call"]["when"] == "today"
+    assert (await looked_up(house, {"slot": "", "day": "tomorrow"}))["everyone"]["eating"] == 0
+
+
+async def test_look_up_call_under_an_offers_post_never_answers_for_another_meal(house: House) -> None:
+    await open_dinner(house, "Sam", "Kim")
+    session = fresh(house["Lee"])
+    session.call_id = await post(house, "Sam")
+    for args, refused in ((CALL, True), ({"slot": "dinner", "day": "today"}, False)):
+        async with house.sessionmaker() as db:
+            result = await tools.run_tool(
+                "look_up_call", args, db=db, member=house["Lee"], private=False, now=house.clock(), session=session
+            )
+        assert (result == ToolResult(candidates.ABOUT_AN_OFFER, is_error=True)) is refused, result.content
+        assert result.is_error is refused
+
+
+async def test_look_up_call_says_out_but_not_away_days(house: House) -> None:
+    event_id = await open_dinner(house, "Sam")
+    await act(house, away.set_my_away, house["Kim"], DAY, DAY + timedelta(days=8))
+    mine = (await house.context(event_id)).response_of(house["Kim"].id)
+    assert mine is not None and mine.away_until is not None
+    result = await tool(house, "look_up_call", CALL, who="Sam")
+    assert json.loads(result.content)["everyone"]["out"] == ["Member 3"]
+    assert "away" not in result.content and mine.away_until.isoformat() not in result.content
+
+
+async def test_look_up_call_keeps_a_member_deactivated_after_the_meal_time(house: House) -> None:
+    """The call keeps them (#331), so they're in by label and the names add up to the head count."""
+    event_id = await decided(house)
+    house.clock.now = MEAL + timedelta(minutes=10)
+    await act(house, members.set_member_active, house["Alex"], house["Kim"].id, False)
+    assert (await house.event(event_id)).state is EventState.DECIDED
+    everyone = (await looked_up(house, CALL, "Sam"))["everyone"]
+    assert [p["who"] for p in everyone["in"]] == ["Member 1", "Member 3"]
+    assert (everyone["guests_in"], everyone["eating"]) == (0, 2)
+    assert everyone["maybe"] == everyone["out"] == []
+
+
+async def test_look_up_call_gives_nobody_elses_answer_once_the_meal_is_done(house: House) -> None:
+    event_id = await decided(house)
+    house.clock.now = DONE_AT
+    await house.tick()
+    assert (await house.event(event_id)).state is EventState.DONE
+    nothing = await tool(house, "look_up_call", CALL, who="Kim")
+    assert nothing == ToolResult(candidates.NO_CALL_TO_LOOK_UP, is_error=True)
+    over = await looked_up(house, {"slot": "dinner", "day": DAY.isoformat()})
+    assert over["you"]["answer"] == "in" and not {"everyone", "coordinator"} & set(over)
+
+
+async def test_look_up_call_counts_guests_saved_on_an_answer_and_leaves_out_a_call_called_off(house: House) -> None:
     """A head count of guests saved before #240 still counts. Once a call is over, it says nobody's
-    answer but the asker's, because the meal log never says who ate."""
+    answer but the asker's."""
     event_id = await open_dinner(house, "Sam", "Kim")
     await house.legacy_guests(event_id, "Kim", 2)
     everyone = json.loads((await tool(house, "look_up_call", CALL, who="Sam")).content)["everyone"]

@@ -99,8 +99,9 @@ class TestAdminAssistant:
         shown = " ".join(page(client.get("/admin/assistant")).split())
         assert (
             "The assistant answers members with Anthropic's claude-sonnet-5-5 model, acting only as the member who "
-            "asks. Anthropic gets members' display names, and everyone's answers to a call in progress when a member "
-            "asks about it. It gets a member's own preferences and dietary needs only when they ask in private: see"
+            "asks. Anthropic gets members' display names, and everyone's answers to a call in progress when the "
+            "assistant looks it up. It gets a member's own preferences and dietary needs only when they ask in "
+            "private: see"
         ) in shown
         # A new tab, as the other external links open, so an unsaved edit to the form isn't lost.
         link = f'<a href="{SENT_DOCS}" rel="noopener noreferrer" target="_blank">what Dinnerbell sends Anthropic</a>.'
