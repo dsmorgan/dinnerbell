@@ -437,7 +437,7 @@ Cooks and who ate are named only by the conversation's labels, from the roster o
 
 A message that asks for several changes gets a draft, or a direct action, for each, and each confirms or undoes on its own, in any order.
 
-The call is the one the member names, then the thread's call, then the only open one. With several open, the assistant asks. **Look up a call** also counts a decided call, because people ask who's in after the decision, and in a thread under an offer's post it refuses unless the member names a call, so it never gives another meal's answers as the offer's.
+The call is the one the member names, then the thread's call, then the only open one. With several open, the assistant asks. **Look up a call** also counts a decided call, because people ask who's in after the decision, and in a thread under an offer's post it refuses unless the member names a call's meal, so it never gives another meal's answers as the offer's.
 
 **Drafts.** Dinnerbell stores a draft for 30 minutes, for its member only, and confirms it at most once. The draft says what **Confirm** does:
 

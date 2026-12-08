@@ -111,12 +111,12 @@ async def resolve_call(
         if call is None:
             raise ToolRefusal(f"There's no {ref.slot.value} call on {day.isoformat()} ({day_words(day, today)}).")
         return call
-    if ref.day is None and default_call_id is not None:
-        call = await events.get(household_id, default_call_id)
-        if call is not None and call.kind is EventKind.CALL:
-            return call
-        if call is not None and looking:
-            raise ToolRefusal(ABOUT_AN_OFFER)
+    if default_call_id is not None and (ref.day is None or looking):
+        about = await events.get(household_id, default_call_id)
+        if about is not None and about.kind is not EventKind.CALL and looking:
+            raise ToolRefusal(ABOUT_AN_OFFER)  # "who's in today?" too: only a meal says they mean a call
+        if about is not None and about.kind is EventKind.CALL and ref.day is None:
+            return about
     states = LOOK_UP_STATES if looking else TOOL_STATES
     found = [
         e
