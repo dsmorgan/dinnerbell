@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Security
+
+- **The image installs Debian's newest glibc fixes** (DSA-6693-1, eight CVEs). No `python:3.12-slim` digest has them yet, so the image installs `libc6` and `libc-bin` 2.41-12+deb13u6 from Debian security until one does, beside the fixed OpenSSL (#236).
+
 ### Changed
 
 - **The top bar is one row, with a menu.** On a phone it was 161 px tall, in three rows; now it's 57 px. **Today**, **History**, and **Assistant** stay in the bar, and **Menu** has **Catalog**, **Preferences**, **Schedule**, and **Stats**, then **Admin** for admins, and **Sign out**. Without the assistant, **Catalog** takes its place in the bar. Guests have no menu: their links are **Today**, **Dietary needs**, **Badges**, and **Sign out**. A screen at least 960 px wide shows every link in the same order, with no menu. The menu works without JavaScript.
@@ -23,7 +27,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **A call closes its answers early only when someone has offered.** Once everyone has answered and two or more are in, answers close after 10 quiet minutes if someone in has offered to cook, pick up, or order on that call. Before, a member in with **Order** on under **I can usually** was enough, even with **I'll order** off for that call. Now, if nobody has offered, the call waits for its deadline or **Start the vote now**. **Order** still turns on **I'll order** when you answer In, and who can order a delivery hasn't changed. A call still closes early when everyone is out, when only one person is in and nobody is a maybe, and when everyone in would go out. A change to **I can usually** can't close a call now, so the assistant no longer asks you to confirm one for that reason.
 - **A dietary need refused during a vote says what that means.** Needs still can't change while a call you're in is voting, but the refusal said that the proposals already fit your needs, which isn't true of one you're adding, or if you joined late. Now it names the need and says whether it's still on or off. If it's still off, it says that the proposals might not fit it, and to tell whoever's deciding the meal. The same goes for an admin's change, a guest's, and the assistant's.
 - **The assistant can say who's in.** Ask "Who's in tonight?" while a call is in progress, in private or in a channel thread, and it says who's in, maybe, or out, who hasn't answered yet, what each person who's in offered to do, who joined late, who's coordinating, and how many are eating. Before, it saw only your own answer, or, for a call you coordinate, who's in. It reads what the call already shows every member: never a guest's name or dietary needs, the note or times on an answer, or anyone's vote, and nobody else's answer once the call is over. ADR 0009 is amended for it. See [What the assistant can draft](docs/members.md#what-the-assistant-can-draft).
-- **The image uses uv 0.13.13 and a newer Python 3.12 slim build.** The new base has Debian's fixed zlib and glibc, so the image no longer installs them itself (#236). It still installs the fixed OpenSSL, which the base doesn't have yet.
+- **The image uses uv 0.13.13 and a newer Python 3.12 slim build.** The new base has Debian's fixed zlib, so the image no longer installs it itself (#236).
 
 ### Fixed
 
