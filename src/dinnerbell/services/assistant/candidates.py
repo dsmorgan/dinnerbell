@@ -55,6 +55,8 @@ from dinnerbell.services.preferences import group_preferences
 
 TOOL_STATES = frozenset({EventState.COLLECTING, EventState.VOTING})
 """The calls a tool picks when the member names none: open for answers or votes."""
+LOOK_UP_STATES = TOOL_STATES | {EventState.DECIDED}
+"""Those ``look_up_call`` picks from: "who's in tonight?" is asked after the decision too."""
 NOT_VOTING = (
     "That call isn't voting yet, and candidates come only once voting opens. "
     "Tell the member to ask again then. Don't guess at what will fit."
@@ -63,6 +65,11 @@ CALL_ENDED = (
     "That call is past voting, so there's nothing to propose for it. Say so, and don't guess at what would have fit."
 )
 NO_OPEN_CALL = "No call is open for answers or votes right now. Say so, and don't guess at one."
+NO_CALL_TO_LOOK_UP = "No posted call is in progress. Say so, and don't guess at one."
+ABOUT_AN_OFFER = (
+    "This conversation is about an offer, not a call, and no tool looks up who joined an offer. Say that its message "
+    "and its page show who joined. If the member means a call, call again with its slot and day."
+)
 STATE_WORDS = {EventState.COLLECTING: "collecting answers", EventState.VOTING: "voting"}
 ROLE_WORDS = (("cook", RoleOffer.COOK), ("pick up", RoleOffer.PICKUP), ("order", RoleOffer.ORDER))
 
@@ -84,11 +91,18 @@ def _describe(event: Event, today: date) -> str:
 
 
 async def resolve_call(
-    db: AsyncSession, actor: Member, ref: CallRef, *, default_call_id: int | None, today: date
+    db: AsyncSession,
+    actor: Member,
+    ref: CallRef,
+    *,
+    default_call_id: int | None,
+    today: date,
+    looking: bool = False,
 ) -> Event:
     """The call a tool means (spec 6.14): the one the member names, then the conversation's
     call, then the only call open for answers or votes. With several open, ``ToolRefusal`` asks
-    the model to ask which, listing them."""
+    the model to ask which, listing them. ``looking`` is for ``look_up_call``: a decided call counts
+    too, and under an offer's post it refuses, so nobody reads another meal's answers as the offer's."""
     events = EventRepository(db)
     household_id = actor.household_id
     if ref.slot is not None:
@@ -101,16 +115,24 @@ async def resolve_call(
         call = await events.get(household_id, default_call_id)
         if call is not None and call.kind is EventKind.CALL:
             return call
+        if call is not None and looking:
+            raise ToolRefusal(ABOUT_AN_OFFER)
+    states = LOOK_UP_STATES if looking else TOOL_STATES
     found = [
         e
         for e in await events.for_today(household_id, today)
-        if e.kind is EventKind.CALL and e.state in TOOL_STATES and (ref.day is None or e.day == ref.day)
+        if e.kind is EventKind.CALL and e.state in states and (ref.day is None or e.day == ref.day)
     ]
     if len(found) == 1:
         return found[0]
     if not found:
-        raise ToolRefusal(NO_OPEN_CALL)
+        raise ToolRefusal(NO_CALL_TO_LOOK_UP if looking else NO_OPEN_CALL)
     listed = "; ".join(_describe(e, today) for e in found)
+    if looking:
+        raise ToolRefusal(
+            f"Several calls are in progress: {listed}. If what the member said fits only one, such as a vote for the "
+            "one that's voting, call again with its slot and day. Otherwise ask which one they mean."
+        )
     raise ToolRefusal(
         f"Several calls are open: {listed}. Ask the member which one they mean, then call again with its slot and day."
     )
@@ -136,12 +158,14 @@ def everyones_answers(ctx: CallContext, *, label: Labeler) -> dict[str, Any] | N
     """Who's in, maybe, and out on a call in progress, who hasn't answered while answers are open,
     and how many are eating, as its page and its Slack message show every member (ADR 0009 as
     amended). Members go by label, and guests only as a count. No notes, eating times, away days,
-    dietary needs, suggestions, or votes. None once the call is over, since the meal log never says
-    who ate, and, as on the page, for a call that isn't posted yet with nobody in."""
+    dietary needs, suggestions, or votes. None once the call is over, since ``look_up_history`` never
+    says who ate, and, as on the page, for a call that isn't posted yet with nobody in. A member
+    deactivated after the meal time, whom the call keeps (#331), is still in."""
     event = ctx.event
     if not event.state.is_open or (event.state is EventState.SCHEDULED and not ctx.head_count):
         return None
-    labels = {m: label(m) for m in sorted(m.id for m in ctx.active_members)}
+    kept = {r.member_id for r in ctx.participants if r.member_id in ctx.members and not ctx.is_guest(r.member_id)}
+    labels = {m: label(m) for m in sorted(kept | {m.id for m in ctx.active_members})}
     members = sorted(labels, key=lambda m: int(labels[m].split()[-1]))  # by label, as the model reads them
     given = {r.member_id: r for r in ctx.responses}
     answered = [given[m] for m in members if m in given]

@@ -37,7 +37,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Upgrade notes
 
-- If the assistant is on, Dinnerbell also sends Anthropic, when a member asks about a call in progress, every member's answer to it, as "Member 2", with the roles offered, who's coordinating, and the head count. See [What Dinnerbell sends Anthropic](docs/configuration.md#what-dinnerbell-sends-anthropic).
+- If the assistant is on, Dinnerbell also sends Anthropic, whenever the assistant looks up a call in progress, such as when a member asks about it or votes, every member's answer to it, as "Member 2", with the roles offered, who's coordinating, and the head count. See [What Dinnerbell sends Anthropic](docs/configuration.md#what-dinnerbell-sends-anthropic).
 
 ## [0.22.0] - 2026-12-06
 
