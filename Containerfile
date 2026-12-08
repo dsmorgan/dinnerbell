@@ -33,14 +33,12 @@ LABEL org.opencontainers.image.title="Dinnerbell" \
       org.opencontainers.image.description="Household meal coordination" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/dsmorgan/dinnerbell"
-# Debian's security fixes for zlib (CVE-2026-85091, CVE-2026-76844), glibc (CVE-2026-5435,
-# CVE-2026-19499), and OpenSSL (CVE-2026-107493, DSA-6682-1), which this base digest predates.
+# Debian's security fix for OpenSSL (CVE-2026-107493, DSA-6682-1), which this base digest predates.
 # Pinned so every build gets the same packages.
 # When Debian replaces a version, the build fails: update the pin, or remove it once
 # python:3.12-slim has the fix.
 RUN apt-get update \
- && apt-get install --yes --no-install-recommends zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
-      libc6=2.41-12+deb13u5 libc-bin=2.41-12+deb13u5 \
+ && apt-get install --yes --no-install-recommends \
       openssl=3.5.10-1~deb13u1 libssl3t64=3.5.10-1~deb13u1 openssl-provider-legacy=3.5.10-1~deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 # Remove pip and ensurepip's bundled pip wheel: the app runs from /app/.venv, which has none, and
