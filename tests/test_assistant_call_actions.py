@@ -745,16 +745,25 @@ async def test_look_up_call_finds_a_decided_call_and_asks_when_there_is_another(
 
 
 async def test_look_up_call_under_an_offers_post_never_answers_for_another_meal(house: House) -> None:
+    """Not for a day alone either. Naming a call's meal looks it up, and a drafting tool still
+    picks the only open call."""
     await open_dinner(house, "Sam", "Kim")
     session = fresh(house["Lee"])
     session.call_id = await post(house, "Sam")
-    for args, refused in ((CALL, True), ({"slot": "dinner", "day": "today"}, False)):
+    today = {"slot": "", "day": "today"}
+    for args, refused in ((CALL, True), (today, True), ({"slot": "dinner", "day": "today"}, False)):
         async with house.sessionmaker() as db:
             result = await tools.run_tool(
                 "look_up_call", args, db=db, member=house["Lee"], private=False, now=house.clock(), session=session
             )
         assert (result == ToolResult(candidates.ABOUT_AN_OFFER, is_error=True)) is refused, result.content
         assert result.is_error is refused
+    async with house.sessionmaker() as db:
+        args = answer_args("maybe")
+        drafted = await tools.run_tool(
+            "draft_answer", args, db=db, member=house["Lee"], private=False, now=house.clock(), session=session
+        )
+    assert "today's dinner call" in drafted.content and not drafted.is_error
 
 
 async def test_look_up_call_says_out_but_not_away_days(house: House) -> None:
