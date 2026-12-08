@@ -31,6 +31,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **The assistant turns on a usual offer you've only now set.** If one message said both "I can usually order" and "I'm in tonight", it saved both but left **I'll order** off for that call. Now it's on, and if that lets the call's answers close early, the assistant asks you to confirm, as it does for any such answer.
 - **A form that Preferences refuses shows why once** (#419). With away days that can't be saved, for example, the reason also showed on every rating.
 - **Change the plan switches pickup and delivery without changing the place.** On the web, keeping the place and choosing another way under **How** was refused with "That's the place already", so you had to change to another place and back. Now it switches only the way: people keep their roles if the new way has them, and only whoever gains or loses a role is told. An admin can correct it the same way after the meal is done.
+- **Whoever nominated a place keeps the credit when a meal out is corrected to takeout.** If the household went out and an admin later corrected the finished meal to pickup or delivery from a place that was nominated, nobody got the credit for suggesting it. Now whoever nominated it does, also after a correction to somewhere else in between. Meals corrected before this release keep the counts they have.
 
 ## [0.22.0] - 2026-12-06
 

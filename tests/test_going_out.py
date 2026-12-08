@@ -699,26 +699,77 @@ async def test_call_off_keeps_the_nominations_for_a_restart(house: House) -> Non
     assert kept == [event_id]
 
 
-async def test_correcting_a_meal_out_to_takeout_from_the_same_place_keeps_the_nominators_credit(house: House) -> None:
-    event_id, taco = await open_dinner(house), house.items["Taco Place"].id
-    await nominate(house, "Sam", event_id, item_id=taco)
-    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
+async def suggesters(house: House, event_id: int) -> tuple[set[int], set[int]]:
+    """Who has credit for suggesting the call's place, and for its being new."""
+    async with house.sessionmaker() as db:
+        counts, home = ContributionRepository(db), house.household.id
+        return (
+            await counts.credited(home, event_id, Kind.SUGGESTED),
+            await counts.credited(home, event_id, Kind.EXPLORED),
+        )
+
+
+async def ate_at_taco_place(house: House, **kims: Any) -> int:
+    """A done call that went out to Taco Place, Sam's nomination, over Kim's, if there is one."""
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Taco Place"].id)
+    if kims:
+        await nominate(house, "Kim", event_id, **kims)
+    else:
+        await act(house, calls.offer_going_out, house["Kim"], event_id, True)
     await close_answers(house, event_id)
+    if kims:
+        (taco,) = [p.id for p in (await house.context(event_id)).proposals if p.proposed_by == house["Sam"].id]
+        await act(house, calls.vote, house["Sam"], event_id, taco)
     house.clock.now = VOTE_BY
+    await house.tick()
     await act(house, calls.mark_done, house["Alex"], event_id)
+    event, sam = await house.event(event_id), {house["Sam"].id}
+    assert (event.decided_item_id, event.decided_mode) == (house.items["Taco Place"].id, Mode.DINE_IN)
+    assert await suggesters(house, event_id) == (sam, sam)
+    return event_id
 
-    async def credited() -> dict[Kind, set[int]]:
-        async with house.sessionmaker() as db:
-            counts = ContributionRepository(db)
-            return {k: await counts.credited(house.household.id, event_id, k) for k in (Kind.SUGGESTED, Kind.EXPLORED)}
 
-    before, winner = await credited(), (await house.context(event_id)).winner
-    assert house["Sam"].id in before[Kind.SUGGESTED] and winner is not None and winner.mode is Mode.DINE_IN
+async def correct(house: House, event_id: int, **kwargs: Any) -> None:
+    shown = (await house.event(event_id)).decided_item_id
+    await act(house, coordinator.correct_place, house["Alex"], event_id, opened_item_id=shown, **kwargs)
 
-    fix = {"opened_item_id": taco, "opened_mode": Mode.DINE_IN}
-    await act(house, coordinator.correct_place, house["Alex"], event_id, mode=Mode.PICKUP, **fix)
 
+async def test_correcting_a_meal_out_to_takeout_from_the_same_place_keeps_the_nominators_credit(house: House) -> None:
+    event_id = await ate_at_taco_place(house)
+    winner, credit = (await house.context(event_id)).winner, await suggesters(house, event_id)
+    await correct(house, event_id, mode=Mode.PICKUP, opened_mode=Mode.DINE_IN)
     ctx = await house.context(event_id)
-    assert (ctx.event.decided_item_id, ctx.event.decided_mode) == (taco, Mode.PICKUP)
-    assert ctx.winner is not None and (ctx.winner.id, ctx.winner.proposed_by) == (winner.id, house["Sam"].id)
-    assert await credited() == before
+    assert (ctx.event.decided_item_id, ctx.event.decided_mode) == (house.items["Taco Place"].id, Mode.PICKUP)
+    assert winner is not None and ctx.winner is not None and ctx.winner.id == winner.id
+    assert await suggesters(house, event_id) == credit
+
+
+async def test_correcting_a_meal_out_by_way_of_another_place_gives_the_nominators_credit_back(house: House) -> None:
+    event_id = await ate_at_taco_place(house)
+    rows, credit = len((await house.context(event_id)).proposals), await suggesters(house, event_id)
+    await correct(house, event_id, item_id=house.items["Siam Garden"].id, mode=Mode.PICKUP)
+    assert await suggesters(house, event_id) == (set(), set())
+    await correct(house, event_id, item_id=house.items["Taco Place"].id, mode=Mode.PICKUP)
+    ctx = await house.context(event_id)
+    assert ctx.winner is not None and ctx.winner.proposed_by == house["Sam"].id and len(ctx.proposals) == rows
+    assert await suggesters(house, event_id) == credit
+
+
+@pytest.mark.parametrize("typed", [False, True], ids=["catalog", "typed"])
+async def test_correcting_a_meal_out_to_another_nominated_place_credits_its_nominator(
+    house: House, typed: bool
+) -> None:
+    if typed:
+        kims: dict[str, Any] = {"free_text": "Pho Corner", "cuisine_id": house.tags["Thai"].id}
+        asked: dict[str, Any] = {"name": "pho corner"}
+    else:
+        await house.add_item("Pho Corner", Mode.DELIVERY, Mode.DINE_IN, cuisine="Thai")
+        kims = asked = {"item_id": house.items["Pho Corner"].id}
+    event_id = await ate_at_taco_place(house, **kims)
+    rows = len((await house.context(event_id)).proposals)
+    await correct(house, event_id, mode=Mode.DELIVERY, **asked)
+    ctx, kim = await house.context(event_id), {house["Kim"].id}
+    assert ctx.winner is not None and ctx.winner.proposed_by == house["Kim"].id and len(ctx.proposals) == rows
+    assert ctx.event.decided_item_id is not None and ctx.items[ctx.event.decided_item_id].name == "Pho Corner"
+    assert await suggesters(house, event_id) == (kim, kim)

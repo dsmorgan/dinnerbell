@@ -1097,9 +1097,9 @@ async def _make_it_the_winner(
     (``AFTER_DECISION_RANK``) that names nobody, so it earns nobody credit for suggesting it, or
     for adding it to the catalog. A change of place from such a row removes it, so a call has at
     most one, and the free-text path is the one a pick that wins takes. A change can keep the place
-    the call already has, in another way, and then the row stays. That includes a meal out
-    corrected to a home way, which ``picks.picked`` keeps apart from home picks: whoever nominated
-    the place did suggest where the food came from."""
+    the call already has, in another way, and then the row stays. A meal out corrected to a home
+    way keeps the row of a place nominated to go out to, whether or not it won: whoever nominated
+    it did suggest where the food came from."""
     household_id = ctx.event.household_id
     proposals = ProposalRepository(db)
     target = Proposal(
@@ -1113,10 +1113,8 @@ async def _make_it_the_winner(
         free_cuisine_id=cuisine_id,
         mode_chosen=True,
     )
-    existing = picks.picked(ctx, target)
+    existing = picks.picked(ctx, target, either_set=True)
     winner = ctx.winner
-    if existing is None and winner is not None and place.item is not None and winner.item_id == place.item.id:
-        existing = winner
     if winner is not None and winner.after_decision and (existing is None or existing.id != winner.id):
         await proposals.delete(household_id, winner.id)
     if existing is None:
