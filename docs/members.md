@@ -245,8 +245,9 @@ What the assistant sees:
 - Your own levels, ratings, feedback, away days, dietary needs, and **I can usually**, only when you ask in private, and with them nothing about anyone else.
 - For a meal you logged, who ate, as labels, only in private.
 - For a catalog edit, the item's name, kind, tags, ways, and meals; never its notes or links.
+- For a call in progress, who's in, maybe, or out, and who hasn't answered yet, as labels, with the roles offered, who joined late, who coordinates, and how many are eating, guests included, as the call shows everyone. So you can ask "Who's in tonight?", in a channel thread too. Never a guest's name, the note or times on an answer, or anyone else's vote.
 - For a call with places nominated to go out to, who nominated each, as labels, and how many would go out or eat at home, as the call shows everyone. A place someone typed shows only its cuisine.
-- For a call you coordinate, who's in, as labels, with the roles they offered, how many guests are in, which picks are tied, and the plan; never anyone's vote, maybe, or out.
+- For a call you coordinate, in private, also which picks are tied, and the plan; never anyone's vote.
 
 With [Memory](configuration.md#turn-on-memory) on, it also sees every active member's notes, and in private, housemates' levels, vetoes, dietary needs, and **I can usually** when you ask about their tastes. It answers taste questions from **Preferences** first, and when you tell it something **Preferences** can hold, such as a level for a place, it can set that for you instead.
 

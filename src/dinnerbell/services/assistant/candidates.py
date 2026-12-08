@@ -39,6 +39,7 @@ from dinnerbell.domain.events import (
     EventState,
     GoingOut,
     RoleOffer,
+    Status,
     check_can_join_late,
     check_not_choosing_going_out,
     check_pick_mode,
@@ -129,6 +130,45 @@ def call_basics(ctx: CallContext, today: date) -> dict[str, Any]:
         "meal_time": f"{at:%H:%M}",
         "roles_offered": [words for words, role in ROLE_WORDS if role in offered],
     }
+
+
+def everyones_answers(ctx: CallContext, *, label: Labeler) -> dict[str, Any] | None:
+    """Who's in, maybe, and out on a call in progress, who hasn't answered while answers are open,
+    and how many are eating, as its page and its Slack message show every member (ADR 0009 as
+    amended). Members go by label, and guests only as a count. No notes, eating times, away days,
+    dietary needs, suggestions, or votes. None once the call is over, since the meal log never says
+    who ate, and, as on the page, for a call that isn't posted yet with nobody in."""
+    event = ctx.event
+    if not event.state.is_open or (event.state is EventState.SCHEDULED and not ctx.head_count):
+        return None
+    labels = {m: label(m) for m in sorted(m.id for m in ctx.active_members)}
+    members = sorted(labels, key=lambda m: int(labels[m].split()[-1]))  # by label, as the model reads them
+    given = {r.member_id: r for r in ctx.responses}
+    answered = [given[m] for m in members if m in given]
+
+    def who(status: Status) -> list[str]:
+        return [labels[r.member_id] for r in answered if r.status is status and not r.taken_off]
+
+    found: dict[str, Any] = {
+        "in": [
+            {
+                "who": labels[r.member_id],
+                "roles": [words for words, role in ROLE_WORDS if role in r.offers],
+                "joined_late": r.late,
+            }
+            for r in answered
+            if r.is_in
+        ],
+        "maybe": who(Status.MAYBE),
+        "out": who(Status.OUT),
+        "guests_in": sum(r.guests + ctx.is_guest(r.member_id) for r in ctx.participants),
+        "eating": ctx.head_count,
+    }
+    if taken_off := [labels[r.member_id] for r in answered if r.taken_off]:
+        found["joined_late_not_taking_part"] = taken_off
+    if event.state is EventState.COLLECTING:
+        found["no_answer_yet"] = [labels[m] for m in members if m not in given]
+    return found
 
 
 def as_proposer(ctx: CallContext, actor: Member, now: datetime) -> CallContext:

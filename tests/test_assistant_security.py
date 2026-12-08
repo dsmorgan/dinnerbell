@@ -2389,7 +2389,9 @@ async def test_fr29_while_answers_are_open_nothing_changes_when_a_housemate_answ
     """Attack: ask the assistant everything, before and after a housemate with vetoes answers
     In and brings a guest with a dietary need, to learn their stances from the difference.
     Must hold (FR-29): while answers are open, every tool's answer, and every request a whole
-    conversation sends, is the same before and after, since candidates refuse until voting."""
+    conversation sends, is the same before and after, since candidates refuse until voting. Only
+    look_up_call says who answered, as the page does, and it says the same whatever they think
+    and whatever their guest needs."""
     house = bare
     generated = await generate(house, seed)
     model.active = ("Alex", *PEOPLE)  # the generated household's members, every one active
@@ -2410,9 +2412,13 @@ async def test_fr29_while_answers_are_open_nothing_changes_when_a_housemate_answ
     asked_before = await conversation_requests("1790000000.000100")
     assert housemate is not None, "every seed leaves someone to answer"
     await act(house, calls.respond, housemate, generated.event_id, Status.IN)
+    await house.legacy_guests(generated.event_id, housemate.display_name, 1)
+    looked = await run(house, asker, "look_up_call", ANY_CALL)
+    assert not looked.is_error and '"guests_in": ' in looked.content
     for item in house.items.values():  # whatever they think of everything
         await act(house, set_my_preference, housemate, TargetType.ITEM, item.id, Stance(veto=True))
     await house.legacy_guests(generated.event_id, housemate.display_name, 1, frozenset({house.tags["Vegan"].id}))
+    assert looked == await run(house, asker, "look_up_call", ANY_CALL)
     assert (await house.event(generated.event_id)).state is EventState.COLLECTING
     assert before == await everything_while_collecting(house, asker)
     assert asked_before == await conversation_requests("1790000000.000200")
@@ -2631,6 +2637,20 @@ def outcome(done: Any) -> Any:
     return (type(done).__name__, getattr(done, "content", None))
 
 
+def alike(result: ToolResult, who: str) -> ToolResult:
+    """``result`` with each label as who it is to ``who``, Alex or Lee, whose labels for the same
+    people differ: themselves, the other of the two, Sam, or Kim. People listed go in that order."""
+    house_order = ["Alex", "Sam", "Kim", "Lee"]
+    labeled = [who, *(n for n in house_order if n != who)]
+    role = {n: n for n in house_order} | {"Alex": "the other", "Lee": "the other"} | {who: "the asker"}
+    text = re.sub(r"Member (\d+)", lambda m: role[labeled[int(m[1]) - 1]], result.content)
+    found = json.loads(text)
+    for people in found.get("everyone", {}).values():
+        if isinstance(people, list):
+            people.sort(key=str)
+    return ToolResult(json.dumps(found), result.is_error)
+
+
 async def every_tool_and_confirm(house: House, helper: Assistant, model: Attacker, who: str, spies: Spies) -> list[Any]:
     """``who`` runs every sample of every tool through a conversation, and confirms each draft a
     tool made before the next tool runs, cancelling any Confirm refuses, so no tool's drafts wait
@@ -2650,7 +2670,8 @@ async def every_tool_and_confirm(house: House, helper: Assistant, model: Attacke
                     f"Use {tool.name}, please.",
                     key=slack_key(f"D0{who.upper()}", f"17900{n:05}.{len(said):06}"),
                 )
-                said.append(await normalized(results(model)[call]))
+                result = await normalized(results(model)[call])
+                said.append(alike(result, who) if tool.name == "look_up_call" else result)
             for row in await draft_rows(house):
                 if row.id in tried:
                     continue

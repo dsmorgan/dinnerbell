@@ -35,7 +35,7 @@ from dinnerbell.domain.events import (
 from dinnerbell.domain.guests import GuestInput
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member
-from dinnerbell.services import calls, coordinator, guests, offers
+from dinnerbell.services import call_admin, calls, coordinator, guests, offers
 from dinnerbell.services.assistant import admin, call_drafts, drafts, tools
 from dinnerbell.services.assistant.call_drafts import ActionConfirmed
 from dinnerbell.services.assistant.conversation import Assistant, converse
@@ -604,7 +604,7 @@ async def test_several_open_offers_ask_which(house: House) -> None:
 # Looking up a call ------------------------------------------------------------------------------
 
 
-async def test_look_up_call_gives_the_members_own_answer_and_the_picks_but_no_one_elses(house: House) -> None:
+async def test_look_up_call_gives_the_members_own_answer_and_the_picks_but_no_one_elses_vote(house: House) -> None:
     event_id = await to_voting(house)
     siam = next(p for p in (await house.context(event_id)).picks if p.item_id == house.items["Siam Garden"].id)
     await act(house, calls.vote, house["Kim"], event_id, siam.id)
@@ -619,6 +619,108 @@ async def test_look_up_call_gives_the_members_own_answer_and_the_picks_but_no_on
     collecting = await open_dinner_tomorrow(house)
     early = json.loads((await tool(house, "look_up_call", {"slot": "dinner", "day": collecting})).content)
     assert early["you"]["answer"] == "none" and "picks" not in early
+
+
+def entry(who: str, *roles: str, late: bool = False) -> dict[str, Any]:
+    return {"who": who, "roles": list(roles), "joined_late": late}
+
+
+@pytest.mark.parametrize("private", [True, False])
+async def test_look_up_call_says_who_is_in_while_answers_are_open(house: House, private: bool) -> None:
+    """Anyone's assistant, in private or in a channel thread, says what the call's page and message
+    show every member: each answer, who hasn't answered, each role offered, the head count, and
+    who coordinates. People go by label, and the asker is Member 1. Guests are only counted."""
+    await house.tag("Vegetarian", TagKind.DIETARY)
+    event_id = await open_dinner(house, "Sam", "Kim")
+    nobody = json.loads((await tool(house, "look_up_call", CALL, who="Lee", private=private)).content)
+    assert nobody["coordinator"] == "nobody yet"
+    await act(house, calls.offer_role, house["Sam"], event_id, RoleOffer.PICKUP, True)
+    await act(house, calls.save_details, house["Kim"], event_id, Details(note="Running behind", eat_from=time(18, 45)))
+    await act(house, calls.respond, house["Alex"], event_id, Status.MAYBE)
+    await act(house, calls.claim_coordinator, house["Kim"], event_id)
+    await act(
+        house,
+        guests.invite,
+        house["Kim"],
+        event_id,
+        new_guest=GuestInput("Gwendolyn", frozenset({house.tags["Vegetarian"].id})),
+    )
+    result = await tool(house, "look_up_call", CALL, who="Lee", private=private)
+    found = json.loads(result.content)
+    # Lee asks, so they're Member 1, then Kim, the coordinator, Alex, and Sam: a new session labels
+    # people as they come up, where a conversation labels the roster first.
+    assert found["everyone"] == {
+        "in": [entry("Member 2"), entry("Member 4", "pick up")],
+        "maybe": ["Member 3"],
+        "out": [],
+        "guests_in": 1,
+        "eating": 3,
+        "no_answer_yet": ["Member 1"],
+    }
+    assert found["coordinator"] == "Member 2" and found["you"]["answer"] == "none"
+    for never in ("Gwendolyn", "Vegetarian", "Running behind", "18:45", "Kim", "Sam", "Lee", "Alex", "@example.com"):
+        assert never not in result.content
+    await act(house, calls.respond, house["Alex"], event_id, Status.OUT)
+    now = json.loads((await tool(house, "look_up_call", CALL, who="Lee", private=private)).content)["everyone"]
+    assert (now["maybe"], now["out"], now["no_answer_yet"]) == ([], ["Member 3"], ["Member 1"])
+
+
+async def test_asking_who_is_in_names_people_in_the_reply(house: House, helper: Assistant, model: FakeModel) -> None:
+    """In a channel thread on a call nobody coordinates, the model reads labels and the reply says
+    names. A conversation labels the asker, then the rest of the roster in order."""
+    await open_dinner(house, "Sam", "Kim")
+    model.script = [tool_call("look_up_call", CALL), answer("Member 3 and Member 4 are in. Member 2 hasn't answered.")]
+    lee = house["Lee"]
+    async with house.sessionmaker() as db:
+        reply = await converse(
+            db, helper, lee, slack_key("C1", "1790000000.000100"), private=False, text="@Dinnerbell who's in?"
+        )
+    assert reply is not None and reply.text == "Sam and Kim are in. Alex hasn't answered."
+    [block] = model.requests[-1]["messages"][-1]["content"]
+    everyone = json.loads(block["content"])["everyone"]
+    assert [p["who"] for p in everyone["in"]] == ["Member 3", "Member 4"]
+    assert everyone["no_answer_yet"] == ["Member 1", "Member 2"]
+
+
+async def test_look_up_call_marks_who_joined_late_and_who_was_taken_off(house: House) -> None:
+    """Once voting opens, nobody is still to answer. A late joiner is marked, and one the
+    coordinator switched off is neither in nor out, as Slack's message lists them."""
+    event_id = await to_voting(house)
+    await act(house, calls.join_late, house["Lee"], event_id)
+    everyone = json.loads((await tool(house, "look_up_call", CALL, who="Sam")).content)["everyone"]
+    assert [p for p in everyone["in"] if p["joined_late"]] == [entry("Member 4", "order", late=True)]
+    assert everyone["eating"] == 3 and "no_answer_yet" not in everyone
+    assert "joined_late_not_taking_part" not in everyone
+    await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house["Sam"].id)
+    await act(house, calls.switch_late_joiner, house["Sam"], event_id, house["Lee"].id, taking_part=False)
+    everyone = json.loads((await tool(house, "look_up_call", CALL, who="Sam")).content)["everyone"]
+    assert everyone["joined_late_not_taking_part"] == ["Member 4"]
+    assert everyone["eating"] == 2 and everyone["out"] == [] and len(everyone["in"]) == 2
+
+
+async def test_look_up_call_counts_guests_saved_on_an_answer_and_leaves_out_a_call_that_is_over(house: House) -> None:
+    """A head count of guests saved before #240 still counts. Once a call is over, it says nobody's
+    answer but the asker's, because the meal log never says who ate."""
+    event_id = await open_dinner(house, "Sam", "Kim")
+    await house.legacy_guests(event_id, "Kim", 2)
+    everyone = json.loads((await tool(house, "look_up_call", CALL, who="Sam")).content)["everyone"]
+    assert (everyone["guests_in"], everyone["eating"]) == (2, 4)
+    await act(house, calls.cancel_call, house["Alex"], event_id)
+    today = {"slot": "dinner", "day": "today"}
+    over = json.loads((await tool(house, "look_up_call", today, who="Sam")).content)
+    assert over["you"]["answer"] == "in" and not {"everyone", "coordinator"} & set(over)
+
+
+async def test_look_up_call_has_no_answers_for_a_call_not_posted_yet_with_nobody_in(house: House) -> None:
+    """Its page shows no roster either. Once someone's in, both do, without who's still to answer."""
+    house.clock.now = OPENS
+    event = await act(house, calls.start_call, house["Kim"], Slot.LUNCH, DAY + timedelta(days=1))
+    assert event.state is EventState.SCHEDULED
+    args = {"slot": "lunch", "day": "tomorrow"}
+    assert "everyone" not in json.loads((await tool(house, "look_up_call", args, who="Sam")).content)
+    await house.legacy_guests(event.id, "Kim", 0)
+    everyone = json.loads((await tool(house, "look_up_call", args, who="Sam")).content)["everyone"]
+    assert everyone["in"] == [entry("Member 3")] and "no_answer_yet" not in everyone
 
 
 async def open_dinner_tomorrow(house: House) -> str:

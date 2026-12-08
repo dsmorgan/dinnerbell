@@ -81,7 +81,13 @@ from dinnerbell.services.assistant import (
 )
 from dinnerbell.services.assistant.acting import ToolRefusal, tool_actor
 from dinnerbell.services.assistant.call_drafts import DraftSpec
-from dinnerbell.services.assistant.candidates import CallRef, call_basics, find_candidates, resolve_call
+from dinnerbell.services.assistant.candidates import (
+    CallRef,
+    call_basics,
+    everyones_answers,
+    find_candidates,
+    resolve_call,
+)
 from dinnerbell.services.assistant.drafts import DraftView, OfferRequest
 from dinnerbell.services.assistant.meal_history import HistoryQuery, Order, eaten_items
 from dinnerbell.services.assistant.menu_links import NOT_HERE, LinkCalls, draft_from_link
@@ -682,8 +688,9 @@ ROLE_NAMES = {"cook": RoleOffer.COOK, "pickup": RoleOffer.PICKUP, "order": RoleO
 
 
 async def look_up_call_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
-    """A call's basics, the member's own answer, and, once voting opens, its picks with whether
-    the member votes for each. Nobody else's answer or vote, and no tally of votes. A call with
+    """A call's basics, the member's own answer, while it's in progress who coordinates and
+    everyone's answers (``everyones_answers``), and, once voting opens, its picks with whether
+    the member votes for each. Nobody else's vote or suggestions, and no tally of votes. A call with
     places nominated to go out to (#57) says what its page shows everyone: who nominated what, by
     label, the count each way so far, and after a tie, who chooses (``going_out_drafts.state``)."""
     _fields(raw, "slot", "day")
@@ -703,6 +710,11 @@ async def look_up_call_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
         "suggestions": suggested,
     }
     found: dict[str, Any] = {"call": call_basics(loaded, today), "you": you}
+    if loaded.event.state.is_open:
+        coordinator = loaded.event.coordinator_id
+        found["coordinator"] = ctx.session.label(coordinator) if coordinator is not None else "nobody yet"
+    if (everyone := everyones_answers(loaded, label=ctx.session.label)) is not None:
+        found["everyone"] = everyone
     outing = going_out_drafts.state(loaded, ctx.actor, label=ctx.session.label)
     if outing is not None:
         found["going_out"] = outing
@@ -725,12 +737,15 @@ LOOK_UP_CALL = Tool(
     description=(
         "Look up a call: its meal, day, state, meal time, and the roles someone offered; the member's own answer "
         "(in, out, maybe, or none), whether they joined late, the roles they offered, go_out (their I'll go out), "
-        "and their suggestions; going_out: the places nominated, by whom (counts is false while its "
-        "nominator isn't in), and the count each way so far, then a tie with who chooses and by when, or what came "
-        "of it; and, once voting opens, its picks, each with a number for draft_vote, a name (one a member "
+        "and their suggestions; while the call is in progress, who coordinates, and everyone: which members, the one "
+        "asking included, are in, with the roles each offered, maybe, or out, who hasn't answered yet, how many "
+        "guests are in (never who), and how many are eating in all; going_out: the places "
+        "nominated, by whom (counts is false while its nominator isn't in), and the count "
+        "each way so far, then a tie with who chooses and by when, or what came of it; and, once voting opens, its "
+        "picks, each with a number for draft_vote, a name (one a member "
         "typed reads as a member's own idea), a mode, and whether the member votes for each. Call this before "
-        "draft_vote, and whenever the member asks where they stand. It never says how anyone else voted, or answered "
-        "beyond that."
+        "draft_vote, and whenever the member asks where they stand or who's in: answers change, so look again each "
+        "time. It never says how anyone else voted."
     ),
     input_schema={
         "type": "object",

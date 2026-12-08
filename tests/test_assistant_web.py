@@ -92,15 +92,15 @@ class TestAdminAssistant:
         assert audit.payload["assistant_enabled"] == {"from": False, "to": True}
 
     def test_the_page_says_what_goes_to_anthropic(self, client: TestClient, provider: FakeProvider) -> None:
-        """The page sums up docs/configuration.md's disclosure in two sentences (#389): members'
-        display names go (#277), and a member's own data only when they ask in private (#253),
+        """The page sums up docs/configuration.md's disclosure (#389): members' display names
+        go (#277), answers to a call in progress, and a member's own data only when they ask in private (#253),
         dietary needs named (#278). It links to the docs for the whole list."""
         sign_in(client, provider)
         shown = " ".join(page(client.get("/admin/assistant")).split())
         assert (
             "The assistant answers members with Anthropic's claude-sonnet-5-5 model, acting only as the member who "
-            "asks. Anthropic gets members' display names, and a member's own preferences and dietary needs only "
-            "when they ask in private: see"
+            "asks. Anthropic gets members' display names, and everyone's answers to a call in progress when a member "
+            "asks about it. It gets a member's own preferences and dietary needs only when they ask in private: see"
         ) in shown
         # A new tab, as the other external links open, so an unsaved edit to the form isn't lost.
         link = f'<a href="{SENT_DOCS}" rel="noopener noreferrer" target="_blank">what Dinnerbell sends Anthropic</a>.'
