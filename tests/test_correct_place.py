@@ -239,7 +239,7 @@ async def test_a_stale_page_a_stale_run_and_a_way_the_place_does_not_allow_are_r
         await correct(house, event_id, name="Noodle Bar")
     assert no_way.value.part == "place_mode"
     with pytest.raises(EventRuleViolation) as same:
-        await correct(house, event_id, item_id=siam, mode=Mode.DELIVERY)
+        await correct(house, event_id, item_id=siam, mode=Mode.PICKUP)
     assert same.value.code == "same_place"
     assert (await house.event(event_id)).decided_item_id == siam
     assert not [a for a in await house.audits() if a.action == "event.place_changed"]
@@ -582,6 +582,26 @@ async def test_delivery_drops_the_pickup_count_and_keeps_the_orderer(house: Hous
     await correct(house, event_id, item_id=house.items["Noodle Bar"].id, mode=Mode.DELIVERY)
     assert await credited(house, event_id, Kind.PICKED_UP) == set()
     assert await credited(house, event_id, Kind.ORDERED) == {house["Lee"].id}
+
+
+async def test_correcting_only_the_way_keeps_the_place_and_its_feedback_and_moves_the_counts(house: House) -> None:
+    event_id = await done_call(house)
+    siam = house.items["Siam Garden"].id
+    await give(house, "Lee", (await meal_row(house, event_id)).id, FeedbackInput(rating=Rating.LIKED))
+    quiet = len(await sent(house, "assignment_ended"))
+    await correct(house, event_id, mode=Mode.DELIVERY, opened_mode=Mode.PICKUP)
+    event = await house.event(event_id)
+    assert (event.decided_item_id, event.decided_mode) == (siam, Mode.DELIVERY)
+    assert (await meal_row(house, event_id)).item_id == siam
+    assert [f.item_id for f in await feedback_rows(house)] == [siam]
+    assert await credited(house, event_id, Kind.PICKED_UP) == set()
+    assert await credited(house, event_id, Kind.ORDERED) == {house["Lee"].id}
+    assert len(await sent(house, "assignment_ended")) == quiet
+    with pytest.raises(AdjustmentRefused) as stale:
+        await correct(house, event_id, mode=Mode.PICKUP, opened_mode=Mode.PICKUP)
+    assert str(stale.value) == PLAN_CHANGED
+    await correct(house, event_id, mode=Mode.PICKUP)
+    assert await credited(house, event_id, Kind.PICKED_UP) == {house["Alex"].id}
 
 
 async def test_a_new_cook_who_offered_earns_the_count_pending(house: House) -> None:

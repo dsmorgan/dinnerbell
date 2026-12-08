@@ -882,7 +882,7 @@ def test_web_change_the_plan_works_from_what_the_meal_says(
     html = page(admin.get(f"/events/{event_id}"))
     assert f'name="opened_item" value="{siam}"' in html and "this call still says" not in html
     same_again = submit(admin, url, {"opened_item": str(siam), "run": "1"})
-    assert same_again.status_code == 409 and "the place already" in same_again.text
+    assert same_again.status_code == 409 and "the plan already" in same_again.text
 
     # Left apart again, and kept: the call comes to the meal.
     set_meal(migrated, row.id, item_id=home)
