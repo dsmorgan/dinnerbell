@@ -6,6 +6,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-08
+
 ### Security
 
 - **The image installs Debian's newest glibc fixes** (DSA-6693-1, eight CVEs). No `python:3.12-slim` digest has them yet, so the image installs `libc6` and `libc-bin` 2.41-12+deb13u6 from Debian security until one does, beside the fixed OpenSSL (#236).
@@ -28,6 +30,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **A dietary need refused during a vote says what that means.** Needs still can't change while a call you're in is voting, but the refusal said that the proposals already fit your needs, which isn't true of one you're adding, or if you joined late. Now it names the need and says whether it's still on or off. If it's still off, it says that the proposals might not fit it, and to tell whoever's deciding the meal. The same goes for an admin's change, a guest's, and the assistant's.
 - **The assistant can say who's in.** Ask "Who's in tonight?" while a call is in progress, in private or in a channel thread, and it says who's in, maybe, or out, who hasn't answered yet, what each person who's in offered to do, who joined late, who's coordinating, and how many are eating. Before, it saw only your own answer, or, for a call you coordinate, who's in. It reads what the call already shows every member: never a guest's name or dietary needs, the note or times on an answer, or anyone's vote, and nobody else's answer once the call is over. ADR 0009 is amended for it. See [What the assistant can draft](docs/members.md#what-the-assistant-can-draft).
 - **The image uses uv 0.13.13 and a newer Python 3.12 slim build.** The new base has Debian's fixed zlib, so the image no longer installs it itself (#236).
+- **Updated Python packages:** anthropic 2.14.0, httpx 0.29.0, and uvicorn 0.55.0.
 
 ### Fixed
 
@@ -41,6 +44,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Upgrade notes
 
+- No migrations and no configuration changes. Back up and upgrade as usual.
 - If the assistant is on, Dinnerbell also sends Anthropic, whenever the assistant looks up a call in progress, such as when a member asks about it or votes, every member's answer to it, as "Member 2", with the roles offered, who's coordinating, and the head count. See [What Dinnerbell sends Anthropic](docs/configuration.md#what-dinnerbell-sends-anthropic).
 
 ## [0.22.0] - 2026-12-06
@@ -928,7 +932,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.23.0
 [0.22.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.22.0
 [0.21.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.21.0
 [0.20.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.20.0
