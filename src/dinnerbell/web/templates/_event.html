@@ -508,7 +508,7 @@
           <select name="mode"><option value="">{{ labels.WHICHEVER_WAY }}</option><option value="pickup">Pickup</option><option value="delivery">Delivery</option><option value="cook">Cook</option></select>
         </label>
         {% if v.can.correct_place %}
-        <p class="small muted">To correct only how you got it, keep the place and choose a way. This corrects the record and messages nobody. History, stats, and ranking use the new place, feedback on the meal moves to it, and the meal's counts and badges follow. People keep their roles if the new way still has them. Something new needs a way: Cook makes it a home meal, and Pickup or Delivery a restaurant.</p>
+        <p class="small muted">To correct only how you got it, keep the place and choose a way.{% if e.decided_mode.value == "dine_in" %} Once you correct a meal out to Pickup, Delivery, or Cook, you can't change it back to going out.{% endif %} This corrects the record and messages nobody. History, stats, and ranking use the new place, feedback on the meal moves to it, and the meal's counts and badges follow. People keep their roles if the new way still has them. Something new needs a way: Cook makes it a home meal, and Pickup or Delivery a restaurant.</p>
         <button type="submit" class="button small admin">{{ key_icon() }}Correct the place or way</button>
         {% else %}
         <p class="small muted">To switch only how you get it, keep the place and choose a way. Before the meal time, everyone who's in hears about a new place, and whoever gains or loses a role hears about that. People keep their roles if the new way still has them. Something new needs a way: Cook makes it a home meal, and Pickup or Delivery a restaurant.</p>

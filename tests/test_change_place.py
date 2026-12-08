@@ -362,6 +362,22 @@ async def test_switching_only_the_way_while_the_coordinator_chooses_leaves_the_c
     assert due is not None and (event.decided_mode, event.roles_due_at) == (other, due)
 
 
+async def test_choosing_the_way_it_has_settles_it_while_the_coordinator_is_asked(house: House) -> None:
+    event_id = await to_voting(house, "Sam", "Lee", pickups=("Alex",), coordinator_name="Sam")
+    await vote(house, "Alex", event_id, (await pick_ids(house, event_id))["Siam Garden"])
+    await at_deadline(house, event_id)
+    due, asked = (await house.event(event_id)).roles_due_at, cc.decision_info(await house.context(event_id))
+    assert due is not None and asked is not None and asked.proposal.way_open
+    way = asked.proposal.mode
+    await change(house, "Sam", event_id, mode=way, opened_mode=way)
+    settled = cc.decision_info(await house.context(event_id))
+    assert settled is not None and settled.proposal.mode is way and not settled.proposal.way_open
+    assert (await house.event(event_id)).roles_due_at == due  # who does it is still theirs to choose
+    with pytest.raises(EventRuleViolation) as caught:
+        await change(house, "Sam", event_id, mode=way, opened_mode=way)
+    assert caught.value.code == "same_place"
+
+
 async def test_switching_only_the_way_is_refused_if_the_place_lacks_it_or_the_plan_changed(house: House) -> None:
     event_id = await decided(house)
     siam = house.items["Siam Garden"].id

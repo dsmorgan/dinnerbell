@@ -1022,7 +1022,8 @@ async def _place_asked(
 
 def _another_way(ctx: CallContext, mode: Mode | None, opened_item_id: int | None, opened_mode: Mode | None) -> _Place:
     """A change that keeps the call's place: only the way is different, such as delivery for a
-    pickup. Without a way, or with the one it has, nothing would change, so it's refused. So is a
+    pickup. Without a way, or with the one it has, nothing would change, so it's refused, unless
+    the coordinator is still being asked about the way: then that settles it. Also refused is a
     place or a way changed elsewhere since it was shown; ``opened_mode`` is None from a page or
     modal that didn't say. The place may be out of the catalog by now: the call already has it."""
     event = ctx.event
@@ -1032,7 +1033,9 @@ def _another_way(ctx: CallContext, mode: Mode | None, opened_item_id: int | None
         raise _changed_since("place")
     if opened_mode is not None and event.decided_mode is not opened_mode:
         raise _changed_since("place_mode")
-    if mode is event.decided_mode:
+    decision = cc.decision_info(ctx)
+    asking = event.roles_due_at is not None and decision is not None and decision.proposal.way_open
+    if mode is event.decided_mode and not asking:
         raise EventRuleViolation(SAME_PLACE, code="same_place")
     item = ctx.items[event.decided_item_id]
     _part("place_mode", lambda: check_mode(item, mode))
@@ -1093,8 +1096,10 @@ async def _make_it_the_winner(
     and whoever added it did suggest where they ate. Any other place gets a row outside the picks
     (``AFTER_DECISION_RANK``) that names nobody, so it earns nobody credit for suggesting it, or
     for adding it to the catalog. A change of place from such a row removes it, so a call has at
-    most one, and the free-text path is the one a pick that wins takes. A correction can name the
-    place the call already has, in another way (#224), and then the row stays."""
+    most one, and the free-text path is the one a pick that wins takes. A change can keep the place
+    the call already has, in another way, and then the row stays. That includes a meal out
+    corrected to a home way, which ``picks.picked`` keeps apart from home picks: whoever nominated
+    the place did suggest where the food came from."""
     household_id = ctx.event.household_id
     proposals = ProposalRepository(db)
     target = Proposal(
@@ -1110,6 +1115,8 @@ async def _make_it_the_winner(
     )
     existing = picks.picked(ctx, target)
     winner = ctx.winner
+    if existing is None and winner is not None and place.item is not None and winner.item_id == place.item.id:
+        existing = winner
     if winner is not None and winner.after_decision and (existing is None or existing.id != winner.id):
         await proposals.delete(household_id, winner.id)
     if existing is None:
