@@ -296,7 +296,7 @@ async def test_the_place_it_has_is_refused_since_nothing_would_change(house: Hou
     event_id = await decided(house)
     item = house.items["Siam Garden"].id
     with pytest.raises(EventRuleViolation) as caught:
-        await change(house, "Sam", event_id, item_id=item, mode=Mode.DELIVERY)
+        await change(house, "Sam", event_id, item_id=item, mode=Mode.PICKUP)
     assert caught.value.code == "same_place"
     with pytest.raises(EventRuleViolation) as caught:
         await change(house, "Sam", event_id, name="siam garden", mode=Mode.PICKUP)
@@ -304,6 +304,79 @@ async def test_the_place_it_has_is_refused_since_nothing_would_change(house: Hou
     with pytest.raises(EventRuleViolation) as caught:
         await change(house, "Sam", event_id)
     assert caught.value.code == "same_place"
+
+
+@pytest.mark.parametrize("ask", [{}, {"name": "siam garden"}], ids=["keep", "name"])
+async def test_the_same_place_in_another_way_switches_only_the_way(house: House, ask: dict[str, Any]) -> None:
+    event_id = await decided(house)
+    before = await house.context(event_id)
+    assert before.winner is not None
+    votes, changed = before.votes, await told(house, "place_changed")
+
+    await change(house, "Sam", event_id, mode=Mode.DELIVERY, opened_mode=Mode.PICKUP, **ask)
+
+    event, ctx = await house.event(event_id), await house.context(event_id)
+    assert (event.decided_item_id, event.decided_mode) == (house.items["Siam Garden"].id, Mode.DELIVERY)
+    assert ctx.winner is not None and ctx.winner.id == before.winner.id and ctx.votes == votes
+    assert role_holders(ctx) == {AssignmentRole.ORDER: house["Lee"].id}  # the orderer stays
+    assert await told(house, "place_changed") == changed == set()  # the place didn't change
+    (ended,) = await sent(house, "assignment_ended")
+    assert ended.recipient_id == house["Alex"].id
+    (audit,) = [a for a in await house.audits() if a.action == "event.place_changed"]
+    assert (audit.payload["from_mode"], audit.payload["to_mode"]) == ("pickup", "delivery")
+    assert audit.payload["from_item_id"] == audit.payload["to_item_id"] and audit.payload["dropped"] == ["pickup"]
+
+    await change(house, "Sam", event_id, mode=Mode.PICKUP)  # and back: the first volunteer picks up
+    assert role_holders(await house.context(event_id)) == {
+        AssignmentRole.PICKUP: house["Alex"].id,
+        AssignmentRole.ORDER: house["Lee"].id,
+    }
+
+
+async def test_switching_only_the_way_works_after_a_change_to_a_place_that_was_not_a_pick(house: House) -> None:
+    event_id = await decided(house)
+    await house.add_item("Noodle Bar", Mode.PICKUP, Mode.DELIVERY)
+    noodles = house.items["Noodle Bar"].id
+    await change(house, "Sam", event_id, item_id=noodles, mode=Mode.PICKUP)
+    count = len((await house.context(event_id)).proposals)
+    await take_out_of_catalog(house, "Noodle Bar")  # the call has it already, so that doesn't matter
+    await change(house, "Sam", event_id, mode=Mode.DELIVERY)
+    event, ctx = await house.event(event_id), await house.context(event_id)
+    assert (event.decided_item_id, event.decided_mode) == (noodles, Mode.DELIVERY)
+    assert len(ctx.proposals) == count and ctx.winner is not None and ctx.winner.after_decision
+
+
+async def test_switching_only_the_way_keeps_how_the_place_won(house: House) -> None:
+    event_id = await to_voting(house, "Sam", "Lee", pickups=("Alex",), coordinator_name="Sam")
+    await act(house, calls.lock, house["Sam"], event_id, (await pick_ids(house, event_id))["Siam Garden"])
+    await change(house, "Sam", event_id, mode=Mode.DELIVERY)
+    assert (await house.event(event_id)).locked_by == house["Sam"].id
+
+
+async def test_switching_only_the_way_while_the_coordinator_chooses_leaves_the_choice_open(house: House) -> None:
+    event_id = await pending(house)
+    event = await house.event(event_id)
+    due, other = event.roles_due_at, Mode.DELIVERY if event.decided_mode is Mode.PICKUP else Mode.PICKUP
+    await change(house, "Sam", event_id, mode=other)
+    event = await house.event(event_id)
+    assert due is not None and (event.decided_mode, event.roles_due_at) == (other, due)
+
+
+async def test_switching_only_the_way_is_refused_if_the_place_lacks_it_or_the_plan_changed(house: House) -> None:
+    event_id = await decided(house)
+    siam = house.items["Siam Garden"].id
+    with pytest.raises(AdjustmentRefused) as caught:
+        await change(house, "Sam", event_id, mode=Mode.COOK)
+    assert (caught.value.part, caught.value.code) == ("place_mode", "unavailable")
+    await change(house, "Sam", event_id, mode=Mode.DELIVERY)
+    with pytest.raises(AdjustmentRefused) as caught:  # the page still showed pickup
+        await change(house, "Alex", event_id, mode=Mode.PICKUP, opened_mode=Mode.PICKUP)
+    assert (caught.value.part, str(caught.value)) == ("place_mode", PLAN_CHANGED)
+    await change(house, "Sam", event_id, item_id=tacos(house), mode=Mode.COOK)
+    with pytest.raises(AdjustmentRefused) as caught:  # the page still showed the old place
+        await change(house, "Alex", event_id, mode=Mode.PICKUP, opened_item_id=siam)
+    assert (caught.value.part, str(caught.value)) == ("place", PLAN_CHANGED)
+    assert (await house.event(event_id)).decided_mode is Mode.COOK
 
 
 async def take_out_of_catalog(house: House, name: str) -> None:
@@ -1032,6 +1105,25 @@ def test_web_saves_a_new_name_over_htmx(admin: TestClient, clock: FakeClock, mig
     assert item.kind == "restaurant"
 
 
+def test_web_switches_only_the_way_at_the_same_place(admin: TestClient, clock: FakeClock, migrated: Settings) -> None:
+    add_item(admin, "Noodle Bar", modes=["pickup", "delivery"])
+    event_id, first, _ = web_decided(admin, clock, migrated)
+    path = f"/events/{event_id}/place"
+    (noodles,) = [i.id for i in rows(migrated, CatalogItemRow) if i.name == "Noodle Bar"]
+    if first != noodles:
+        there = {"item_id": str(noodles), "mode": "pickup", "opened_item": str(first), "run": "1"}
+        assert submit(admin, path, there).status_code == 303
+    assert 'name="opened_way" value="pickup"' in page(admin.get(f"/events/{event_id}"))
+    # What the browser sends with the place kept and only How changed.
+    form_ = {"item_id": "", "new_place": "", "cuisine_id": "", "mode": "delivery", "run": "1"}
+    form_ |= {"opened_item": str(noodles), "opened_way": "pickup"}
+    assert submit(admin, path, form_).status_code == 303
+    (event,) = [e for e in rows(migrated, EventRow) if e.id == event_id]
+    assert (event.decided_item_id, event.decided_mode) == (noodles, "delivery")
+    again = submit(admin, path, form_ | {"mode": "pickup"})  # a page left open on the old way
+    assert again.status_code == 409 and "plan changed" in page(again)
+
+
 def test_web_refuses_a_way_the_place_does_not_allow_a_stale_page_and_no_change(
     admin: TestClient, clock: FakeClock, migrated: Settings
 ) -> None:
@@ -1040,7 +1132,7 @@ def test_web_refuses_a_way_the_place_does_not_allow_a_stale_page_and_no_change(
     bad = submit(admin, path, {"item_id": str(home), "mode": "pickup", "opened_item": str(shown), "run": "1"})
     assert bad.status_code == 409 and "available by pickup" in page(bad)
     same = submit(admin, path, {"mode": "pickup", "opened_item": str(shown), "run": "1"})
-    assert same.status_code == 409 and "the place already" in page(same)
+    assert same.status_code == 409 and "the plan already" in page(same)
     assert (
         submit(admin, path, {"item_id": str(home), "mode": "cook", "opened_item": str(shown), "run": "1"}).status_code
         == 303

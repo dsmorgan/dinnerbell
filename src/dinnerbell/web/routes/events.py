@@ -1052,11 +1052,14 @@ async def change_place(
     mode: Field = "",
     cuisine_id: Field = "",
     opened_item: Field = "",
+    opened_way: Field = "",
     run: Run = "",
     came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
 ) -> Response:
-    """**Change the plan**: the place, once a call is decided (#219). ``opened_item`` is the place
-    the page showed, and ``run`` its run, so a page left open can't write over a newer change."""
+    """**Change the plan**: the place, the way to get it, or both, once a call is decided (#219).
+    ``opened_item`` and ``opened_way`` are the place and way the page showed, and ``run`` its run,
+    so a page left open can't write over a newer change. A page drawn before it sent the way isn't
+    held to it."""
     seen, shown = parse_id(run), parse_id(opened_item)
     if seen is None or shown is None or any(value and parse_id(value) is None for value in (item_id, cuisine_id)):
         return await _malformed(request, principal, context, db, event_id, came_from)
@@ -1071,11 +1074,12 @@ async def change_place(
             cuisine_id=parse_id(cuisine_id),
             mode=choice(Mode, mode),
             opened_item_id=shown,
+            opened_mode=choice(Mode, opened_way),
             run=seen,
             now=context.clock(),
         )
 
-    return await _run(request, principal, context, db, event_id, came_from, action, said="Place changed.")
+    return await _run(request, principal, context, db, event_id, came_from, action, said="Plan changed.")
 
 
 @router.post("/events/{event_id}/assignments")
@@ -1500,11 +1504,13 @@ async def correct_place(
     mode: Field = "",
     cuisine_id: Field = "",
     opened_item: Field = "",
+    opened_way: Field = "",
     run: Run = "",
     came_from: Annotated[str, Form(alias="from", max_length=10)] = "",
 ) -> Response:
-    """**Change the plan** on a done call: an admin corrects where it ate (#220). ``opened_item`` is
-    the place the page showed, and ``run`` its run, as when changing the place before done."""
+    """**Change the plan** on a done call: an admin corrects where it ate, or how they got it
+    (#220). ``opened_item``, ``opened_way``, and ``run`` are what the page showed, as when changing
+    the place before done."""
     seen, shown = parse_id(run), parse_id(opened_item)
     if seen is None or shown is None or any(value and parse_id(value) is None for value in (item_id, cuisine_id)):
         return await _malformed(request, principal, context, db, event_id, came_from)
@@ -1519,11 +1525,12 @@ async def correct_place(
             cuisine_id=parse_id(cuisine_id),
             mode=choice(Mode, mode),
             opened_item_id=shown,
+            opened_mode=choice(Mode, opened_way),
             run=seen,
             now=context.clock(),
         )
 
-    return await _run(request, principal, context, db, event_id, came_from, action, said="Place corrected.")
+    return await _run(request, principal, context, db, event_id, came_from, action, said="Plan corrected.")
 
 
 @router.post("/events/{event_id}/admin/coordinator")

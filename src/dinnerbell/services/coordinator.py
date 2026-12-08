@@ -942,7 +942,7 @@ async def _tell_assigned(db: AsyncSession, actor: Member, event_id: int, held: H
 
 # Change the place after the decision (#219, spec 5.7) -------------------------------------------
 
-SAME_PLACE = "That's the place already. Pick another one, or type a new name."
+SAME_PLACE = "That's the plan already. Pick another place or another way to get it, or type a new name."
 NOT_IN_CATALOG = "That place isn't in the catalog anymore. Pick another one, or type its name."
 PICK_THE_WAY = "Choose how to get it."
 NOT_A_CUISINE = "Choose a cuisine from the list, or leave it empty."
@@ -1018,6 +1018,25 @@ async def _place_asked(
     if found is not None:
         _part("place_mode", lambda: check_mode(found, mode))
     return _Place(found, clean, mode)
+
+
+def _another_way(ctx: CallContext, mode: Mode | None, opened_item_id: int | None, opened_mode: Mode | None) -> _Place:
+    """A change that keeps the call's place: only the way is different, such as delivery for a
+    pickup. Without a way, or with the one it has, nothing would change, so it's refused. So is a
+    place or a way changed elsewhere since it was shown; ``opened_mode`` is None from a page or
+    modal that didn't say. The place may be out of the catalog by now: the call already has it."""
+    event = ctx.event
+    if mode is None or event.decided_item_id is None:
+        raise EventRuleViolation(SAME_PLACE, code="same_place")
+    if event.decided_item_id != opened_item_id:
+        raise _changed_since("place")
+    if opened_mode is not None and event.decided_mode is not opened_mode:
+        raise _changed_since("place_mode")
+    if mode is event.decided_mode:
+        raise EventRuleViolation(SAME_PLACE, code="same_place")
+    item = ctx.items[event.decided_item_id]
+    _part("place_mode", lambda: check_mode(item, mode))
+    return _Place(item, None, mode)
 
 
 def _check_cuisine(ctx: CallContext, place: _Place, cuisine_id: int | None) -> int | None:
@@ -1131,6 +1150,7 @@ async def change_place(
     cuisine_id: int | None = None,
     mode: Mode | None = None,
     opened_item_id: int | None,
+    opened_mode: Mode | None = None,
     member_id: int | None = None,
     pickup_id: int | None = None,
     run: int | None = None,
@@ -1143,7 +1163,9 @@ async def change_place(
     the coordinator or an admin, never a guest (``check_can_change_place``). The place
     is ``item_id``, an active catalog item, or ``name``, typed in, with an optional cuisine, and
     ``mode`` is a way it allows. ``opened_item_id`` is the place the person saw; one changed
-    elsewhere since is refused.
+    elsewhere since is refused. The same place in another way switches only the way
+    (``_another_way``), and ``opened_mode`` is the way the person saw. Then how the place won
+    still stands, and only whoever gains or loses a role hears, as with ``choose_roles``.
 
     It records what happened, so nothing but the way can refuse it (``_place_asked``). People keep
     their roles if the way still has them (``_roles_there``); ``member_id`` and ``pickup_id`` name
@@ -1182,7 +1204,8 @@ async def change_place(
             current_item_id=event.decided_item_id,
         )
         if place is None:
-            raise EventRuleViolation(SAME_PLACE, code="same_place")
+            place = _another_way(ctx, mode, opened_item_id, opened_mode)
+        moves = place.item is None or place.item.id != event.decided_item_id
         activity.about(item=place.item or place.name, mode=place.mode)
         new_cuisine = _check_cuisine(ctx, place, cuisine_id)
         pickup = pickup_id if place.mode is Mode.PICKUP else None
@@ -1196,22 +1219,19 @@ async def change_place(
         before = {} if waits else {a.role: a for a in ctx.assignments if a.role in WORK_ROLES}
         item, created = await _make_it_the_winner(db, ctx, place, new_cuisine, now)
         made, lost = await _save_roles(db, event, before, roles, now)
-        event = await EventRepository(db).save(
-            replace(
-                event,
-                decided_item_id=item.id,
-                decided_mode=place.mode,
-                roles_due_at=event.roles_due_at if waits else None,
-                locked_by=None,
-                tie_how=None,
-                tie_by=None,
-            ),
-            now,
+        changed = replace(
+            event,
+            decided_item_id=item.id,
+            decided_mode=place.mode,
+            roles_due_at=event.roles_due_at if waits else None,
         )
-        was = cc.item_info(ctx, old).name
+        if moves:  # how the old place won, a lock or a tie, no longer describes the plan
+            changed = replace(changed, locked_by=None, tie_how=None, tie_by=None)
+        event = await EventRepository(db).save(changed, now)
+        was = cc.item_info(ctx, old).name if moves else None
         ctx = await cc.load(db, event)
         everyone: list[note.PlaceChanged] = []
-        if cc.before_the_meal(event, now):
+        if was is not None and cc.before_the_meal(event, now):
             has_message = set(made) - {handing_to}
             ended = {} if was_pending else lost  # they hadn't been told they had those
             everyone = cc.place_changed(ctx, was, actor, now, has_message=has_message, ended=ended)
@@ -1262,13 +1282,16 @@ async def change_place(
         return tuple(held)
 
 
-def _into_line(ctx: CallContext, meal: MealLog, mode: Mode | None, opened_item_id: int | None) -> _Place:
-    """A correction that asks for the place the meal already says. That's refused, unless an earlier
-    History edit left the call on another place (#224): then it brings the call into line, in a way
-    the meal's place allows. It may be out of the catalog by now: the meal already says it."""
+def _into_line(
+    ctx: CallContext, meal: MealLog, mode: Mode | None, opened_item_id: int | None, opened_mode: Mode | None
+) -> _Place:
+    """A correction that asks for the place the meal already says. It corrects only the way
+    (``_another_way``), unless an earlier History edit left the call on another place (#224): then
+    it brings the call into line, in a way the meal's place allows. It may be out of the catalog by
+    now: the meal already says it."""
     event = ctx.event
     if event.decided_item_id == meal.item_id:
-        raise EventRuleViolation(SAME_PLACE, code="same_place")
+        return _another_way(ctx, mode, opened_item_id, opened_mode)
     if meal.item_id != opened_item_id:
         raise _changed_since("place")
     item = ctx.items[meal.item_id]
@@ -1287,6 +1310,7 @@ async def correct_place(
     cuisine_id: int | None = None,
     mode: Mode | None = None,
     opened_item_id: int | None,
+    opened_mode: Mode | None = None,
     run: int | None = None,
     now: datetime,
 ) -> None:
@@ -1295,6 +1319,7 @@ async def correct_place(
     the proposal row and the roles the same way: nothing but the way can refuse the place, people
     keep their roles if the way still has them, and a new role goes to its first volunteer, or to
     nobody. ``opened_item_id`` and ``run`` are what the page showed; one changed since is refused.
+    So is ``opened_mode``, when the correction keeps the place and switches only the way.
 
     It works from what the meal says, since a History edit before #224 could change the meal and
     leave the call (and its counts) behind. Correcting to the place the call still has moves the
@@ -1334,7 +1359,7 @@ async def correct_place(
             current_item_id=meal.item_id,
         )
         if place is None:
-            place = _into_line(ctx, meal, mode, opened_item_id)
+            place = _into_line(ctx, meal, mode, opened_item_id, opened_mode)
         activity.about(item=place.item or place.name, mode=place.mode)
         new_cuisine = _check_cuisine(ctx, place, cuisine_id)
         before = {a.role: a for a in ctx.assignments if a.role in WORK_ROLES}

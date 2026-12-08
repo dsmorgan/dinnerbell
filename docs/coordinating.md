@@ -74,7 +74,7 @@ You can change any of these until the meal is marked done.
 |---|---|---|
 | Change the meal time | **Adjust** | **Change the plan** |
 | Change the place: any catalog place, or a new name | **Adjust** | **Change the plan** |
-| Switch how you get it: cook, pickup, or delivery, among the ways the place allows | **Adjust** (**How**) | **Assign roles** |
+| Switch how you get it: cook, pickup, or delivery, among the ways the place allows | **Adjust** (**How**) | **Assign roles**, or **Change the plan** |
 | Change who cooks, orders, or picks up, to anyone who's in | **Adjust** | **Assign roles**, or **Change the plan** |
 | Correct who did what after the meal, so the right person gets credit | **Adjust** | **Change the plan** |
 | Hand off coordinating to a member who's in | **Adjust** | Call page |
