@@ -14,10 +14,12 @@ import pytest
 from sqlalchemy import select
 
 from dinnerbell.config import Settings
+from dinnerbell.db.contributions import ContributionRepository
 from dinnerbell.db.events import ResponseRepository
 from dinnerbell.db.models import NominationRow
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.catalog import ItemKind, Mode
+from dinnerbell.domain.contributions import Kind
 from dinnerbell.domain.events import (
     CHOOSING_GOING_OUT,
     WORK_ROLES,
@@ -695,3 +697,28 @@ async def test_call_off_keeps_the_nominations_for_a_restart(house: House) -> Non
     async with house.sessionmaker() as db:
         kept = list(await db.scalars(select(NominationRow.event_id)))
     assert kept == [event_id]
+
+
+async def test_correcting_a_meal_out_to_takeout_from_the_same_place_keeps_the_nominators_credit(house: House) -> None:
+    event_id, taco = await open_dinner(house), house.items["Taco Place"].id
+    await nominate(house, "Sam", event_id, item_id=taco)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
+    await close_answers(house, event_id)
+    house.clock.now = VOTE_BY
+    await act(house, calls.mark_done, house["Alex"], event_id)
+
+    async def credited() -> dict[Kind, set[int]]:
+        async with house.sessionmaker() as db:
+            counts = ContributionRepository(db)
+            return {k: await counts.credited(house.household.id, event_id, k) for k in (Kind.SUGGESTED, Kind.EXPLORED)}
+
+    before, winner = await credited(), (await house.context(event_id)).winner
+    assert house["Sam"].id in before[Kind.SUGGESTED] and winner is not None and winner.mode is Mode.DINE_IN
+
+    fix = {"opened_item_id": taco, "opened_mode": Mode.DINE_IN}
+    await act(house, coordinator.correct_place, house["Alex"], event_id, mode=Mode.PICKUP, **fix)
+
+    ctx = await house.context(event_id)
+    assert (ctx.event.decided_item_id, ctx.event.decided_mode) == (taco, Mode.PICKUP)
+    assert ctx.winner is not None and (ctx.winner.id, ctx.winner.proposed_by) == (winner.id, house["Sam"].id)
+    assert await credited() == before

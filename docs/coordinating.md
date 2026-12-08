@@ -118,7 +118,7 @@ In **Assign roles**, you choose how to get it and who does each role. You have 1
 | Call off the call | Slack and web | Until it's done, including before it posts |
 | Change the meal time, the place, how you get it, or who does each role | Web; in Slack, how you get it and who does it, with **Assign roles** while a role waits for a choice | Once decided (the place until it's done) |
 | Mark the meal done | Slack and web | Once decided, even before the meal time |
-| Correct who did what, or the place, after the meal is done | Web | Any time after |
+| Correct who did what, the place, or how you got it, after the meal is done | Web | Any time after |
 
 **Adjust** in Slack is the coordinator's alone. An admin who taps it is told to use the web.
 
@@ -126,7 +126,7 @@ A re-run of a voting or decided call starts it over with a new call message. The
 
 Correcting who did what after the meal is done moves that meal's counts, and can award or take back badges, even ones already announced. [Contributions and badges](contributions.md#when-an-admin-corrects-a-done-meal) has the rules.
 
-When the meal is already done and the household ate somewhere else, correct the place under **Change the plan** on the call's page, as you would before it's done. Nobody gets a message; the posted messages update.
+When the meal is already done and the household ate somewhere else, or got it another way, correct that under **Change the plan** on the call's page, as you would before it's done. To correct only the way, keep the place and choose it under **How**. You can correct a meal out to pickup, delivery, or cook, but not back to going out. Nobody gets a message; the posted messages update.
 
 - **History, stats, and ranking** use the corrected place, and the variety window counts it on the meal's date.
 - **Feedback** on the meal moves to the corrected place. Answers that don't fit the new kind stop showing and counting: what went wrong on a home meal, and a thank-you on a restaurant. Correcting back brings them back, unless the person has saved their feedback since.
