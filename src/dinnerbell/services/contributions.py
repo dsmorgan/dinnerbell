@@ -373,7 +373,8 @@ async def take_back_feedback(
     changed or someone was taken off the meal, deletes its count too. Each of them loses every tier
     their counts no longer reach, as ``recount_role`` takes them, and a queued badge post drops it.
     A post already sent stays as it was. Someone who took their own feedback back, and is still on
-    the meal, keeps the count, as before. Audited as ``meal.contributions_recounted`` when anything
+    the meal, keeps the count, as before, unless the item changes: every count was about the old
+    item, and feedback on the new one counts again. Audited as ``meal.contributions_recounted`` when anything
     changed, with ``why``."""
     household_id = meal.household_id
     counts = ContributionRepository(db)

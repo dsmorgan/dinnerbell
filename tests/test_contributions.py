@@ -1959,3 +1959,14 @@ async def test_a_tier_still_reached_after_feedback_goes_stays(house: House) -> N
     await act(house, meals.delete_meal, house["Lee"], first)
     tiers = [t for who, badge, t, _ in await awards(house, "Lee") if badge is BadgeKey.FOOD_CRITIC]
     assert tiers == [Tier.FIRST]
+
+
+async def test_another_item_takes_the_count_of_feedback_its_giver_took_back(house: House) -> None:
+    """The count was about the old item: feedback on the new one counts again."""
+    meal_id = await by_hand(house, "Lee", "Lee", "Kim")
+    await give(house, "Kim", meal_id)
+    await give(house, "Kim", meal_id, None)
+    await edit(house, "Lee", meal_id, item_id=house.items["Taqueria"].id)
+    assert Kind.GAVE_FEEDBACK not in await counts(house, "Kim")
+    await give(house, "Kim", meal_id)
+    assert (await counts(house, "Kim"))[Kind.GAVE_FEEDBACK] == 1
