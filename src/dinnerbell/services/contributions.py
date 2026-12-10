@@ -527,8 +527,8 @@ BATCH = 200
 async def ensure_backfilled(db: AsyncSession, household_id: int, *, now: datetime) -> bool:
     """Count the meals already in the log on the first start after the upgrade, and on every
     start after it count any done call that has no counts, which only a failure while it was
-    finished can leave. A call whose meal was deleted from History has none either, and is passed
-    over (``take_back_meal``) (``lifecycle.finish`` keeps counting from blocking Mark done). Returns
+    finished can leave (``lifecycle.finish`` keeps counting from blocking Mark done). A call whose
+    meal was deleted from History has none either, and is passed over (``take_back_meal``). Returns
     whether it made the first run or counted anything. A done call with nothing to credit is
     looked at again on each start, which costs one indexed query, and counts for nothing.
 

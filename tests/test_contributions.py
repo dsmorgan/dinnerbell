@@ -1819,3 +1819,44 @@ async def test_deleting_a_meal_logged_by_hand_recounts_nothing(house: House) -> 
     await act(house, meals.delete_meal, house["Alex"], logged.id)
     assert await awards(house) == before
     assert await house.audits("event.contributions_recounted") == []
+
+
+async def test_deleting_the_meal_of_a_call_never_counted_takes_back_only_its_feedback(house: House) -> None:
+    event_id = await dinner(house)
+    (meal,) = await house.meals()
+    await give(house, "Sam", meal.id)
+    async with house.sessionmaker() as db:  # as a failure at Mark done leaves it
+        await db.execute(text("DELETE FROM contribution WHERE event_id = :id"), {"id": event_id})
+        await db.commit()
+    await delete_meal_of(house, event_id)
+    assert await rows(house) == 0
+    assert ("Sam", BadgeKey.FOOD_CRITIC, Tier.FIRST) not in held(await awards(house))
+    payload = (await house.audits("event.contributions_recounted"))[-1].payload
+    assert payload["removed"] == {"gave_feedback": [house["Sam"].id]}
+
+
+async def test_the_first_backfill_and_gamblers_catch_up_pass_over_a_call_whose_meal_was_deleted(
+    house: House,
+) -> None:
+    event_id = await dinner(house)
+    await delete_meal_of(house, event_id)
+    async with house.sessionmaker() as db:
+        household = await db.get(HouseholdRow, house.household.id)
+        assert household is not None
+        household.settings = {
+            k: v
+            for k, v in household.settings.items()
+            if k not in (contributions.BACKFILLED_KEY, contributions.GAMBLER_KEY)
+        }
+        await db.commit()
+    async with house.sessionmaker() as db:
+        await contributions.ensure_backfilled(db, house.household.id, now=house.clock())
+    assert await rows(house) == 0
+    async with house.sessionmaker() as db:
+        household = await db.get(HouseholdRow, house.household.id)
+        assert household is not None
+        household.settings = {k: v for k, v in household.settings.items() if k != contributions.GAMBLER_KEY}
+        await db.commit()
+    async with house.sessionmaker() as db:
+        await contributions.ensure_backfilled(db, house.household.id, now=house.clock())
+    assert await rows(house) == 0
