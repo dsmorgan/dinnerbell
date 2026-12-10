@@ -43,6 +43,7 @@ from dinnerbell.domain.meals import (
 )
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.pages import Page, page_of
+from dinnerbell.services import contributions
 from dinnerbell.services.common import audit, require_member
 from dinnerbell.services.errors import Forbidden, NotFound
 
@@ -249,12 +250,15 @@ async def update_meal(
 async def delete_meal(
     db: AsyncSession, actor: Member, meal_id: int, *, now: datetime, shown: str = "", expect: Expect | None = None
 ) -> None:
-    """Delete a meal. ``shown``, ``expect``, and the lock are as in ``update_meal``."""
+    """Delete a meal. ``shown``, ``expect``, and the lock are as in ``update_meal``. A call's or
+    an offer's meal takes its counts and the badges they reached with it
+    (``contributions.take_back_meal``)."""
     async with write_transaction(db):
         if expect is not None:
             await expect()
         meal = await _changeable(db, actor, meal_id)
         _check_shown(meal, shown)
+        await contributions.take_back_meal(db, actor, meal, now=now)
         await MealLogRepository(db).delete(actor.household_id, meal_id)
         payload: dict[str, object] = {
             "date": meal.day.isoformat(),

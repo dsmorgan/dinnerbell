@@ -196,7 +196,8 @@ async def recount_role(db: AsyncSession, actor: Member, event: Event, role: Assi
     restores the counts and the badges.
 
     A call that was never counted, which only a failure at Mark done leaves, is left to
-    ``ensure_backfilled``, which counts it from the roles as corrected. Audited as
+    ``ensure_backfilled``, which counts it from the roles as corrected. One whose meal was deleted
+    from History (``take_back_meal``) has no counts and gets none. Audited as
     ``event.contributions_recounted`` when anything changed."""
     household_id, kind = event.household_id, ROLE_KIND[role]
     counts = ContributionRepository(db)
@@ -311,6 +312,54 @@ async def _rehome_item_credit(
             await counts.move_item_credit(household_id, item_id, event_id, days[event_id])
             return True
     return False
+
+
+async def take_back_meal(db: AsyncSession, actor: Member, meal: MealLog, *, now: datetime) -> None:
+    """Take back what a call's meal counted, before an admin deletes it from History, in the
+    caller's transaction: every count the call holds, the meal's feedback counts, and every badge
+    tier those members' counts no longer reach, as ``recount_role`` takes them. The call stays done,
+    and ``ensure_backfilled`` passes over a done call without its meal, so it isn't counted again
+    on the next start. An offer's meal is taken back the same way: its counts come from the offer
+    as a call's come from the call.
+
+    **``added_item``** moves to the first other counted call that chose the item, as with
+    ``recount_place``, so its adder keeps it if one did. **Other meals aren't recounted**, although
+    this one may have made their place less new.
+
+    A meal logged by hand counts only feedback, which goes with the meal, and isn't recounted
+    here. Audited as ``event.contributions_recounted`` when anything changed."""
+    household_id = meal.household_id
+    event = await EventRepository(db).get(household_id, meal.event_id) if meal.event_id is not None else None
+    if event is None:
+        return
+    counts = ContributionRepository(db)
+    removed = await counts.on_event(household_id, event.id)
+    feedback = await counts.feedback_on(household_id, meal.id)
+    if feedback:
+        removed[Kind.GAVE_FEEDBACK] = feedback
+    if not removed:
+        return
+    members = {m.id: m for m in await MemberRepository(db).list(household_id)}
+    ladders = ladders_from(await household_settings(db, household_id))
+    losing = {m for who in removed.values() for m in who}
+    before = {m: await _reached(counts, household_id, m, ladders) for m in losing}
+    others = [m for m in await MealLogRepository(db).between(household_id, None, None) if m.id != meal.id]
+    moved: list[int] = []
+    for member_id, item_id in await counts.item_credits(household_id, event.id):
+        if await _rehome_item_credit(counts, household_id, member_id, item_id, others):
+            moved.append(item_id)
+            removed[Kind.ADDED_ITEM].remove(member_id)
+    removed = {kind: who for kind, who in removed.items() if who}
+    await counts.remove_meal(household_id, event.id, meal.id)
+    payload: dict[str, object] = {
+        "for": "meal_deleted",
+        "meal_id": meal.id,
+        "removed": {kind.value: who for kind, who in removed.items()},
+        "added": {},
+        "item_credit_moved": moved,
+    }
+    counted = ("meal_deleted", sum(map(len, removed.values())), 0)
+    await _settle_recount(db, actor, event, members, before, set(), payload, counted, now)
 
 
 async def _settle_recount(
@@ -478,7 +527,8 @@ BATCH = 200
 async def ensure_backfilled(db: AsyncSession, household_id: int, *, now: datetime) -> bool:
     """Count the meals already in the log on the first start after the upgrade, and on every
     start after it count any done call that has no counts, which only a failure while it was
-    finished can leave (``lifecycle.finish`` keeps counting from blocking Mark done). Returns
+    finished can leave. A call whose meal was deleted from History has none either, and is passed
+    over (``take_back_meal``) (``lifecycle.finish`` keeps counting from blocking Mark done). Returns
     whether it made the first run or counted anything. A done call with nothing to credit is
     looked at again on each start, which costs one indexed query, and counts for nothing.
 
