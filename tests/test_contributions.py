@@ -51,7 +51,18 @@ from dinnerbell.domain.feedback import FeedbackInput, Rating
 from dinnerbell.domain.guests import GuestInput
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import Member, Role
-from dinnerbell.services import announcements, calls, contributions, feedback, fun, guests, offers, outbox, stats
+from dinnerbell.services import (
+    announcements,
+    calls,
+    contributions,
+    feedback,
+    fun,
+    guests,
+    meals,
+    offers,
+    outbox,
+    stats,
+)
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import Forbidden
 from dinnerbell.services.offers import OfferInput
@@ -1649,3 +1660,162 @@ async def test_a_correction_to_a_call_never_counted_is_left_to_the_next_start(ho
         await contributions.ensure_backfilled(db, house.household.id, now=house.clock())
     assert (await counts(house, "Sam"))[Kind.PICKED_UP] == 1
     assert Kind.PICKED_UP not in await counts(house, "Alex")
+
+
+# Deleting a call's meal from History -----------------------------------------------------------
+
+
+async def delete_meal_of(house: House, event_id: int) -> None:
+    """The admin (Alex) deletes the call's meal from History."""
+    (meal,) = [m for m in await house.meals() if m.event_id == event_id]
+    await act(house, meals.delete_meal, house["Alex"], meal.id)
+
+
+async def test_deleting_a_calls_meal_takes_back_its_counts_and_badges_and_is_audited(house: House) -> None:
+    event_id = await dinner(house)
+    (meal,) = await house.meals()
+    await give(house, "Sam", meal.id)
+    assert ("Alex", BadgeKey.ROAD_RUNNER, Tier.FIRST) in held(await awards(house))
+    assert ("Sam", BadgeKey.FOOD_CRITIC, Tier.FIRST) in held(await awards(house))
+
+    await delete_meal_of(house, event_id)
+
+    assert await counts(house, "Alex") == {} and await counts(house, "Sam") == {}
+    assert await awards(house) == []
+    assert (await house.event(event_id)).state is EventState.DONE  # the call stays as it was
+    async with house.sessionmaker() as db:
+        assert await contributions.pending_announcements(db, house.household.id) == []
+    recounted, deleted = (await house.audits("event.contributions_recounted"))[-1], (await house.audits("meal."))[-1]
+    assert deleted.action == "meal.deleted"
+    assert recounted.actor_member_id == house["Alex"].id and recounted.target == f"event:{event_id}"
+    payload = recounted.payload
+    assert (payload["for"], payload["meal_id"], payload["added"]) == ("meal_deleted", meal.id, {})
+    assert payload["removed"]["gave_feedback"] == [house["Sam"].id]
+    assert house["Alex"].id in payload["removed"]["picked_up"]
+    assert (house["Alex"].id, "road_runner", "first") in {
+        (b["member_id"], b["badge"], b["tier"]) for b in payload["badges_revoked"]
+    }
+    assert payload["badges_awarded"] == []
+
+
+async def test_a_call_whose_meal_was_deleted_is_not_counted_again(house: House) -> None:
+    """Neither the next start's backfill nor a later correction of its roles counts it again."""
+    event_id = await dinner(house)
+    await delete_meal_of(house, event_id)
+    async with house.sessionmaker() as db:
+        await contributions.ensure_backfilled(db, house.household.id, now=house.clock())
+    await correct(house, event_id, AssignmentRole.PICKUP, "Sam")
+    assert await rows(house) == 0 and await awards(house) == []
+
+
+async def test_deleting_a_calls_meal_takes_back_only_the_tiers_the_counts_no_longer_reach(house: House) -> None:
+    async with house.sessionmaker() as db:
+        await contributions.set_thresholds(db, house["Alex"], every(1, 2, 3, 4, 5), now=house.clock())
+    first = await dinner(house, n=0)
+    await dinner(house, n=1)
+    await delete_meal_of(house, first)
+    assert (await counts(house, "Alex"))[Kind.PICKED_UP] == 1
+    road = [t for who, badge, t, _ in await awards(house, "Alex") if badge is BadgeKey.ROAD_RUNNER]
+    assert road == [Tier.FIRST]
+
+
+async def test_deleting_a_calls_meal_leaves_its_badges_out_of_a_queued_post(house: House) -> None:
+    event_id = await dinner(house)
+    assert await announcements.announce_badges(house.sessionmaker, house.clock()) == 1
+    await delete_meal_of(house, event_id)
+    ((_, post),) = await badge_posts(house)  # naming nobody, so a drainer closes it unsent
+    assert named(post) == {}
+
+
+async def test_deleting_a_calls_meal_moves_an_added_item_count_to_another_call_that_chose_it(house: House) -> None:
+    """Kim's Pho House wins twice. Deleting the first meal moves her count for adding it to the
+    second, so she keeps Scout."""
+    vietnamese = await house.tag("Vietnamese")
+
+    async def pitch(event_id: int) -> None:
+        await act(
+            house,
+            calls.add_proposal,
+            house["Kim"],
+            event_id,
+            Mode.PICKUP,
+            free_text="Pho House",
+            cuisine_id=vietnamese.id,
+        )
+
+    first = await dinner(house, n=0, ins=("Alex", "Sam", "Kim"), while_voting=pitch, vote_for="Kim")
+    pho = (await house.event(first)).decided_item_id
+    assert pho is not None
+
+    async def again(event_id: int) -> None:
+        await act(house, calls.add_proposal, house["Kim"], event_id, Mode.PICKUP, item_id=pho)
+
+    second = await dinner(house, n=1, ins=("Alex", "Sam", "Kim"), while_voting=again, vote_for="Kim")
+    assert (await house.event(second)).decided_item_id == pho
+    await delete_meal_of(house, first)
+
+    assert (await counts(house, "Kim"))[Kind.ADDED_ITEM] == 1
+    assert ("Kim", BadgeKey.SCOUT, Tier.FIRST) in held(await awards(house))
+    async with house.sessionmaker() as db:
+        assert await ContributionRepository(db).item_credits(house.household.id, second) == [(house["Kim"].id, pho)]
+    payload = (await house.audits("event.contributions_recounted"))[-1].payload
+    assert payload["item_credit_moved"] == [pho] and "added_item" not in payload["removed"]
+
+
+async def test_deleting_the_only_meal_of_an_added_item_takes_its_count_and_badge(house: House) -> None:
+    vietnamese = await house.tag("Vietnamese")
+
+    async def pitch(event_id: int) -> None:
+        await act(
+            house,
+            calls.add_proposal,
+            house["Kim"],
+            event_id,
+            Mode.PICKUP,
+            free_text="Pho House",
+            cuisine_id=vietnamese.id,
+        )
+
+    event_id = await dinner(house, ins=("Alex", "Sam", "Kim"), while_voting=pitch, vote_for="Kim")
+    await delete_meal_of(house, event_id)
+    assert await counts(house, "Kim") == {}
+    assert await awards(house, "Kim") == []
+
+
+async def test_deleting_an_offers_meal_takes_back_its_counts_and_badges(house: House) -> None:
+    house.clock.now = MORNING
+    data = OfferInput(
+        slot=Slot.LUNCH, day=DAY, mode=Mode.COOK, at=time(12, 30), capacity=3, item_id=house.items["Sam's Tacos"].id
+    )
+    posted = await act(house, offers.post_offer, house["Sam"], data)
+    await act(house, offers.add_guest, house["Kim"], posted.event_id)
+    house.clock.now = LUNCH_AT + timedelta(hours=2)
+    await house.tick()
+    assert ("Sam", BadgeKey.CHEF, Tier.FIRST) in held(await awards(house))
+    await delete_meal_of(house, posted.event_id)
+    assert await counts(house, "Sam") == {} and await counts(house, "Kim") == {}
+    assert await awards(house) == []
+
+
+async def test_deleting_a_meal_logged_by_hand_recounts_nothing(house: House) -> None:
+    await dinner(house)
+    before = await awards(house)
+    async with house.sessionmaker() as db:
+        db.add(
+            MealLogRow(
+                household_id=house.household.id,
+                date=DAY,
+                slot=Slot.LUNCH.value,
+                item_id=house.items["Sam's Tacos"].id,
+                cuisine_tags=[],
+                participants=[],
+                logged_by=house["Alex"].id,
+                created_at=house.clock(),
+                updated_at=house.clock(),
+            )
+        )
+        await db.commit()
+    logged = next(m for m in await house.meals() if m.event_id is None)
+    await act(house, meals.delete_meal, house["Alex"], logged.id)
+    assert await awards(house) == before
+    assert await house.audits("event.contributions_recounted") == []

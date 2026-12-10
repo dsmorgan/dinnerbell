@@ -109,6 +109,42 @@ class ContributionRepository:
         )
         return int(result.rowcount)  # type: ignore[attr-defined]
 
+    async def on_event(self, household_id: int, event_id: int) -> dict[Kind, list[int]]:
+        """The call's counts: who has each kind, by member ID."""
+        rows = await self._session.execute(
+            select(ContributionRow.kind, ContributionRow.member_id)
+            .where(ContributionRow.household_id == household_id, ContributionRow.event_id == event_id)
+            .order_by(ContributionRow.kind, ContributionRow.member_id)
+        )
+        found: dict[Kind, list[int]] = {}
+        for kind, member_id in rows:
+            found.setdefault(Kind(kind), []).append(member_id)
+        return found
+
+    async def feedback_on(self, household_id: int, meal_id: int) -> list[int]:
+        """Who has ``gave_feedback`` counted for the meal."""
+        rows = await self._session.scalars(
+            select(ContributionRow.member_id)
+            .where(
+                ContributionRow.household_id == household_id,
+                ContributionRow.kind == Kind.GAVE_FEEDBACK.value,
+                ContributionRow.meal_id == meal_id,
+            )
+            .order_by(ContributionRow.member_id)
+        )
+        return list(rows)
+
+    async def remove_meal(self, household_id: int, event_id: int | None, meal_id: int) -> int:
+        """Delete every count the call and its meal hold, for a meal deleted from History. Returns
+        how many rows."""
+        source = ContributionRow.meal_id == meal_id
+        if event_id is not None:
+            source = source | (ContributionRow.event_id == event_id)
+        result = await self._session.execute(
+            delete(ContributionRow).where(ContributionRow.household_id == household_id, source)
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
     async def counts(self, household_id: int, member_id: int) -> dict[Kind, int]:
         rows = await self._session.execute(
             select(ContributionRow.kind, func.count())

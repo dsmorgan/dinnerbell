@@ -300,9 +300,13 @@ class EventRepository:
         return list(rows)
 
     async def done(self, household_id: int, *, uncounted: bool = False) -> list[Event]:
-        """Every done event, oldest meal first, for counting contributions from history. With
-        ``uncounted``, only those with no contribution row at all."""
-        query = select(EventRow).where(EventRow.household_id == household_id, EventRow.state == EventState.DONE.value)
+        """Every done event that still has its meal, oldest meal first, for counting contributions
+        from history. A call whose meal an admin deleted from History counts for nothing, so it's
+        left out. With ``uncounted``, only those with no contribution row at all."""
+        logged = select(MealLogRow.id).where(MealLogRow.event_id == EventRow.id)
+        query = select(EventRow).where(
+            EventRow.household_id == household_id, EventRow.state == EventState.DONE.value, logged.exists()
+        )
         if uncounted:
             counted = select(ContributionRow.id).where(ContributionRow.event_id == EventRow.id)
             query = query.where(~counted.exists())

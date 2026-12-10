@@ -904,3 +904,19 @@ def test_web_a_deleted_meal_has_no_place_to_correct(admin: TestClient, clock: Fa
     assert f'action="/events/{event_id}/assignments"' in html  # who did what can still be corrected
     refused = submit(admin, url, {"new_place": "Noodle Bar", "mode": "pickup", "opened_item": str(shown), "run": "1"})
     assert refused.status_code == 409 and "no longer in History" in refused.text
+
+
+CALL_CONFIRM = "Its badge counts go too, with any badges people no longer reach."
+
+
+@pytest.mark.parametrize("kind", ["manual", "call"])
+def test_web_deleting_a_calls_meal_warns_that_its_badge_counts_go(
+    admin: TestClient, clock: FakeClock, migrated: Settings, kind: str
+) -> None:
+    if kind == "manual":
+        row = web_manual(admin, migrated)
+    else:
+        web_done(admin, clock, migrated)
+        row = the_meal(migrated)
+    for path in ("/history", f"/history/meals/{row.id}"):
+        assert (CALL_CONFIRM in page(admin.get(path))) is (kind == "call")
