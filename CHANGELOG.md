@@ -8,7 +8,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Fixed
 
-- **Deleting a call's meal from History takes back its badge counts.** Before, the meal went but everything the call counted stayed, so badges earned at that meal stayed too. Now an admin's delete of a call's or an offer's meal removes the call's counts and the meal's feedback counts, and takes back each badge tier those members no longer reach, as correcting who did what does. A badge post that hasn't gone out drops those badges. If another call chose the same place, the count for adding it moves there. The call stays done, and isn't counted again on the next start. History's confirm says so before you delete. A meal logged by hand is unchanged.
+- **Deleting a call's meal from History takes back its badge counts.** Before, the meal went but everything the call counted stayed, so badges earned at that meal stayed too. Now an admin's delete of a call's or an offer's meal removes the call's counts and the meal's feedback counts, and takes back each badge tier those members no longer reach, as correcting who did what does. A badge post that hasn't gone out drops those badges. If another call chose the same place, the count for adding it moves there. The call stays done, and isn't counted again on the next start. History's confirm says so before you delete. A meal logged by hand is unchanged, and a call's meal deleted before this release keeps the counts and badges it gave.
 
 ## [0.23.0] - 2026-12-08
 
