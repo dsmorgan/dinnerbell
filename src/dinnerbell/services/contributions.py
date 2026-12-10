@@ -326,11 +326,14 @@ async def take_back_meal(db: AsyncSession, actor: Member, meal: MealLog, *, now:
     ``recount_place``, so its adder keeps it if one did. **Other meals aren't recounted**, although
     this one may have made their place less new.
 
-    A meal logged by hand counts only feedback, which goes with the meal, and isn't recounted
-    here. Audited as ``event.contributions_recounted`` when anything changed."""
+    A meal logged by hand counts only feedback: its feedback counts go, and so does each tier
+    their members no longer reach, whoever deletes it (#428), as ``take_back_feedback`` takes them.
+    Audited as ``event.contributions_recounted``, or ``meal.contributions_recounted`` for a meal
+    logged by hand, when anything changed."""
     household_id = meal.household_id
     event = await EventRepository(db).get(household_id, meal.event_id) if meal.event_id is not None else None
     if event is None:
+        await take_back_feedback(db, actor, meal, None, now=now, why="meal_deleted")
         return
     counts = ContributionRepository(db)
     removed = await counts.on_event(household_id, event.id)
@@ -362,6 +365,67 @@ async def take_back_meal(db: AsyncSession, actor: Member, meal: MealLog, *, now:
     await _settle_recount(db, actor, event, members, before, set(), payload, counted, now)
 
 
+async def take_back_feedback(
+    db: AsyncSession, actor: Member, meal: MealLog, keep: set[int] | None, *, now: datetime, why: str = "meal_changed"
+) -> None:
+    """Take back the meal's feedback counts from everyone not in ``keep``, or from everyone when
+    it's None, in the caller's transaction (#428): an edit that deletes feedback, because the item
+    changed or someone was taken off the meal, deletes its count too. Each of them loses every tier
+    their counts no longer reach, as ``recount_role`` takes them, and a queued badge post drops it.
+    A post already sent stays as it was. Someone who took their own feedback back, and is still on
+    the meal, keeps the count, as before. Audited as ``meal.contributions_recounted`` when anything
+    changed, with ``why``."""
+    household_id = meal.household_id
+    counts = ContributionRepository(db)
+    losing = [m for m in await counts.feedback_on(household_id, meal.id) if keep is None or m not in keep]
+    if not losing:
+        return
+    members = {m.id: m for m in await MemberRepository(db).list(household_id)}
+    ladders = ladders_from(await household_settings(db, household_id))
+    before = {m: await _reached(counts, household_id, m, ladders) for m in losing}
+    await counts.remove_feedback(household_id, meal.id, losing)
+    revoked = await _take_back_unreached(db, household_id, before)
+    payload: dict[str, object] = {
+        "for": why,
+        "removed": {Kind.GAVE_FEEDBACK.value: losing},
+        "badges_revoked": [_award_payload(a) for a in revoked],
+    }
+    await audit(db, household_id, actor, "meal.contributions_recounted", f"meal:{meal.id}", payload, now)
+    log.info(
+        "contributions_recounted",
+        extra={"member_id": actor.id, "meal_id": meal.id, "kind": why, "removed": len(losing), "added": 0},
+    )
+    for award in revoked:
+        member = members.get(award.member_id)
+        log.info(
+            "badge_revoked",
+            extra={
+                "member_id": award.member_id,
+                "member": member.display_name if member is not None else None,
+                "badge": award.badge.value,
+                "tier": award.tier.value,
+            },
+        )
+
+
+async def _take_back_unreached(
+    db: AsyncSession, household_id: int, before: dict[int, list[tuple[BadgeKey, Tier]]]
+) -> list[Award]:
+    """Take back each tier that ``before``'s members reached and their counts don't reach now, on
+    the current ladders, and drop it from queued badge posts (``announcements.take_back``)."""
+    counts = ContributionRepository(db)
+    ladders = ladders_from(await household_settings(db, household_id))
+    revoked: list[Award] = []
+    for member_id, reached in before.items():
+        after = set(await _reached(counts, household_id, member_id, ladders))
+        for badge, tier in [t for t in reached if t not in after]:
+            award = await BadgeRepository(db).revoke(household_id, member_id, badge, tier)
+            if award is not None:
+                revoked.append(award)
+    await announcements.take_back(db, household_id, revoked)
+    return revoked
+
+
 async def _settle_recount(
     db: AsyncSession,
     actor: Member,
@@ -377,16 +441,7 @@ async def _settle_recount(
     what ``gaining``'s reach, and audit and log it. ``payload`` is the audit row, without the
     badges, and ``counted`` is the log line's kind, and how many counts it removed and added."""
     household_id = event.household_id
-    counts = ContributionRepository(db)
-    ladders = ladders_from(await household_settings(db, household_id))
-    revoked: list[Award] = []
-    for member_id, reached in before.items():
-        after = set(await _reached(counts, household_id, member_id, ladders))
-        for badge, tier in [t for t in reached if t not in after]:
-            award = await BadgeRepository(db).revoke(household_id, member_id, badge, tier)
-            if award is not None:
-                revoked.append(award)
-    await announcements.take_back(db, household_id, revoked)
+    revoked = await _take_back_unreached(db, household_id, before)
     awarded = await _award(db, household_id, gaining, now, Announcement.PENDING, event.id)
     payload = payload | {
         "badges_revoked": [_award_payload(a) for a in revoked],

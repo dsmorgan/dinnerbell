@@ -735,8 +735,9 @@ class ContributionRow(Base):
     ``added_item``, and ``(kind, item_id)`` is unique, so an item is credited once.
 
     Rows go when their call or meal is deleted (a discarded call, ``reset-history``); the
-    badges they earned stay. Deleting a call's or an offer's meal from History deletes the call's
-    rows too, and takes back the badges they no longer reach (``contributions.take_back_meal``).
+    badges they earned stay. Deleting a meal from History, or an edit that deletes its feedback,
+    takes back the badges its rows no longer reach (``contributions.take_back_meal`` and
+    ``take_back_feedback``), and deleting a call's or an offer's meal deletes the call's rows too.
     """
 
     __tablename__ = "contribution"

@@ -49,7 +49,7 @@ from dinnerbell.domain.contributions import Kind
 from dinnerbell.domain.events import AssignmentRole, EventState, RoleOffer, Status, with_status
 from dinnerbell.domain.feedback import FeedbackInput, Rating
 from dinnerbell.domain.guests import GuestInput
-from dinnerbell.domain.meals import Slot
+from dinnerbell.domain.meals import MealInput, Slot
 from dinnerbell.domain.members import Member, Role
 from dinnerbell.services import (
     announcements,
@@ -1797,7 +1797,7 @@ async def test_deleting_an_offers_meal_takes_back_its_counts_and_badges(house: H
     assert await awards(house) == []
 
 
-async def test_deleting_a_meal_logged_by_hand_recounts_nothing(house: House) -> None:
+async def test_deleting_a_meal_logged_by_hand_without_feedback_recounts_nothing(house: House) -> None:
     await dinner(house)
     before = await awards(house)
     async with house.sessionmaker() as db:
@@ -1860,3 +1860,102 @@ async def test_the_first_backfill_and_gamblers_catch_up_pass_over_a_call_whose_m
     async with house.sessionmaker() as db:
         await contributions.ensure_backfilled(db, house.household.id, now=house.clock())
     assert await rows(house) == 0
+
+
+# Feedback a meal loses (#428) -------------------------------------------------------------------
+
+
+async def by_hand(house: House, who: str, *eaters: str) -> int:
+    """``who`` logs today's dinner at Siam Garden by hand, eaten by ``eaters``. Returns its ID."""
+    house.clock.now = DONE_AT
+    people = frozenset(house[name].id for name in eaters)
+    data = MealInput(DAY, Slot.DINNER, house.items["Siam Garden"].id, people)
+    logged = await act(house, meals.log_meal, house[who], data, today=DAY)
+    return int(logged.id)
+
+
+async def edit(house: House, who: str, meal_id: int, **changes: Any) -> None:
+    async with house.sessionmaker() as db:
+        meal = await meals.get_meal(db, house[who], meal_id)
+    data = MealInput(meal.day, meal.slot, meal.item_id, frozenset(p.id for p in meal.participants))
+    await act(house, meals.update_meal, house[who], meal_id, replace(data, **changes), today=DAY)
+
+
+async def critics(house: House) -> set[str]:
+    return {who for who, badge, *_ in await awards(house) if badge is BadgeKey.FOOD_CRITIC}
+
+
+async def test_deleting_a_meal_logged_by_hand_takes_back_its_feedback_counts_whoever_deletes_it(
+    house: House,
+) -> None:
+    """Lee logged it and deletes it, which takes back Kim's Food Critic too."""
+    meal_id = await by_hand(house, "Lee", "Lee", "Kim")
+    await give(house, "Lee", meal_id)
+    await give(house, "Kim", meal_id)
+    assert await critics(house) == {"Lee", "Kim"}
+    await act(house, meals.delete_meal, house["Lee"], meal_id)
+    assert await rows(house) == 0 and await critics(house) == set()
+    (audit,) = await house.audits("meal.contributions_recounted")
+    assert audit.actor_member_id == house["Lee"].id and audit.target == f"meal:{meal_id}"
+    assert audit.payload["for"] == "meal_deleted"
+    assert audit.payload["removed"] == {"gave_feedback": sorted([house["Lee"].id, house["Kim"].id])}
+    assert {(b["member_id"], b["badge"]) for b in audit.payload["badges_revoked"]} == {
+        (house["Lee"].id, "food_critic"),
+        (house["Kim"].id, "food_critic"),
+    }
+
+
+async def test_another_item_takes_back_every_feedback_count_on_the_meal(house: House) -> None:
+    meal_id = await by_hand(house, "Lee", "Lee", "Kim")
+    await give(house, "Lee", meal_id)
+    await give(house, "Kim", meal_id)
+    await edit(house, "Lee", meal_id, item_id=house.items["Taqueria"].id)
+    assert await rows(house) == 0 and await critics(house) == set()
+    (audit,) = await house.audits("meal.contributions_recounted")
+    assert audit.payload["for"] == "meal_changed"
+
+
+async def test_taking_someone_off_a_meal_takes_back_only_their_feedback_count(house: House) -> None:
+    meal_id = await by_hand(house, "Lee", "Lee", "Kim")
+    await give(house, "Lee", meal_id)
+    await give(house, "Kim", meal_id)
+    await edit(house, "Lee", meal_id, participant_ids=frozenset({house["Lee"].id}))
+    assert Kind.GAVE_FEEDBACK not in await counts(house, "Kim")
+    assert (await counts(house, "Lee"))[Kind.GAVE_FEEDBACK] == 1
+    assert await critics(house) == {"Lee"}
+
+
+async def test_taking_someone_off_a_calls_meal_takes_back_their_feedback_count_and_nothing_else(
+    house: House,
+) -> None:
+    event_id = await dinner(house)
+    (meal,) = await house.meals()
+    await give(house, "Sam", meal.id)
+    before = await counts(house, "Sam")
+    await edit(house, "Alex", meal.id, participant_ids=frozenset({house["Alex"].id}))
+    assert await counts(house, "Sam") == {k: v for k, v in before.items() if k is not Kind.GAVE_FEEDBACK}
+    assert "Sam" not in await critics(house)
+    assert [a.action for a in await house.audits("event.contributions_recounted")] == []
+    assert (await house.event(event_id)).state is EventState.DONE
+
+
+async def test_feedback_taken_back_by_its_giver_still_counts_while_they_stay_on_the_meal(house: House) -> None:
+    meal_id = await by_hand(house, "Lee", "Lee", "Kim")
+    await give(house, "Kim", meal_id)
+    await give(house, "Kim", meal_id, None)  # taking it back keeps the count, as before
+    await edit(house, "Lee", meal_id, slot=Slot.LUNCH)
+    assert (await counts(house, "Kim"))[Kind.GAVE_FEEDBACK] == 1
+    assert await house.audits("meal.contributions_recounted") == []
+    await edit(house, "Lee", meal_id, participant_ids=frozenset({house["Lee"].id}))  # but not once off it
+    assert Kind.GAVE_FEEDBACK not in await counts(house, "Kim")
+
+
+async def test_a_tier_still_reached_after_feedback_goes_stays(house: House) -> None:
+    async with house.sessionmaker() as db:
+        await contributions.set_thresholds(db, house["Alex"], every(1, 2, 3, 4, 5), now=house.clock())
+    first, second = await by_hand(house, "Lee", "Lee"), await by_hand(house, "Lee", "Lee")
+    await give(house, "Lee", first)
+    await give(house, "Lee", second)
+    await act(house, meals.delete_meal, house["Lee"], first)
+    tiers = [t for who, badge, t, _ in await awards(house, "Lee") if badge is BadgeKey.FOOD_CRITIC]
+    assert tiers == [Tier.FIRST]

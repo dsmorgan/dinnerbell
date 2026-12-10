@@ -238,9 +238,9 @@ def meal_edit_lines(before: MealShown, after: MealShown, today: date) -> tuple[s
         gone = [person(i) for i in sorted(removed)]
         lines.append(f"Who ate: {_changes(came, gone)}.")
     if after.item_id != before.item_id:
-        lines.append("Its feedback is deleted, since it was about another item.")
+        lines.append("Its feedback is deleted, since it was about another item, and so are its badge counts.")
     elif removed:
-        lines.append("Feedback from anyone taken off it is deleted.")
+        lines.append("Feedback from anyone taken off it is deleted, and so are its badge counts.")
     return (*lines, NEW_SNAPSHOT)
 
 
@@ -248,5 +248,5 @@ def meal_delete_lines(meal: MealShown, today: date) -> tuple[str, ...]:
     """What confirming ``meals.delete_meal`` does: deleting a meal deletes its feedback."""
     return (
         f"It deletes {plain(meal.item)}, {meal.slot.value} {past_day_words(meal.day, today)}, from History.",
-        "Its feedback is deleted with it, and that can't be undone.",
+        "Its feedback and badge counts are deleted with it, and that can't be undone.",
     )

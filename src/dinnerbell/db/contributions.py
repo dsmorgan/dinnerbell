@@ -134,6 +134,19 @@ class ContributionRepository:
         )
         return list(rows)
 
+    async def remove_feedback(self, household_id: int, meal_id: int, member_ids: Iterable[int]) -> int:
+        """Delete ``member_ids``' ``gave_feedback`` counts for the meal, for feedback an edit of
+        the meal deleted. Returns how many rows."""
+        result = await self._session.execute(
+            delete(ContributionRow).where(
+                ContributionRow.household_id == household_id,
+                ContributionRow.kind == Kind.GAVE_FEEDBACK.value,
+                ContributionRow.meal_id == meal_id,
+                ContributionRow.member_id.in_(list(member_ids)),
+            )
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
     async def remove_meal(self, household_id: int, event_id: int | None, meal_id: int) -> int:
         """Delete every count the call and its meal hold, for a meal deleted from History. Returns
         how many rows."""

@@ -241,6 +241,7 @@ async def update_meal(
         # taken off the meal didn't eat it. Only the number removed is audited (FR-49).
         keep = None if data.item_id != existing.item_id else {p.id for p in participants}
         dropped = await FeedbackRepository(db).prune(actor.household_id, meal_id, keep)
+        await contributions.take_back_feedback(db, actor, existing, keep, now=now)
         payload = _payload(data) | ({"feedback_removed": dropped} if dropped else {})
         await audit(db, actor.household_id, actor, "meal.updated", f"meal:{meal_id}", payload, now)
         await db.commit()
@@ -250,9 +251,9 @@ async def update_meal(
 async def delete_meal(
     db: AsyncSession, actor: Member, meal_id: int, *, now: datetime, shown: str = "", expect: Expect | None = None
 ) -> None:
-    """Delete a meal. ``shown``, ``expect``, and the lock are as in ``update_meal``. A call's or
-    an offer's meal takes its counts and the badges they reached with it
-    (``contributions.take_back_meal``)."""
+    """Delete a meal. ``shown``, ``expect``, and the lock are as in ``update_meal``. Its feedback
+    counts go with it, and so does every count of its call or offer, along with each badge tier
+    their members no longer reach (``contributions.take_back_meal``)."""
     async with write_transaction(db):
         if expect is not None:
             await expect()
