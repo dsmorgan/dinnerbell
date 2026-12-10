@@ -59,7 +59,7 @@
         <div class="meal-changes">
           <a class="button small" href="/history/meals/{{ meal.id }}">Edit</a>
           <form method="post" action="/history/meals/{{ meal.id }}/delete" class="inline" hx-boost="true"
-                hx-confirm="Delete this meal from history?{% if meal.event_id %} Its badge counts go too, with any badges people no longer reach.{% endif %} This can't be undone.">
+                hx-confirm="Delete this meal from history? Its badge counts go too, with any badges people no longer reach. This can't be undone.">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="shown_meal" value="{{ meal.form_stamp }}">
             <button type="submit" class="button small danger">Delete</button>

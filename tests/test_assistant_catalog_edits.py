@@ -555,7 +555,7 @@ async def test_the_member_edits_and_deletes_only_the_meals_history_lets_them(hou
     assert view.confirm_lines == (
         "Item: Taqueria → Siam Garden.",
         "Who ate: takes off Kim.",
-        "Its feedback is deleted, since it was about another item.",
+        "Its feedback is deleted, since it was about another item, and so are its badge counts.",
         "It takes a new snapshot of the item's cuisines and the people who ate, as History's Save does.",
     )
     assert_no_names(edited.content)
