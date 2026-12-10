@@ -238,7 +238,8 @@ async def update_meal(
             now=now,
         )
         # Feedback was about the meal as it was: a different item makes all of it wrong, and someone
-        # taken off the meal didn't eat it. Only the number removed is audited (FR-49).
+        # taken off the meal didn't eat it. ``meal.updated`` audits only the number removed (FR-49);
+        # whose counts went is in ``meal.contributions_recounted``.
         keep = None if data.item_id != existing.item_id else {p.id for p in participants}
         dropped = await FeedbackRepository(db).prune(actor.household_id, meal_id, keep)
         await contributions.take_back_feedback(db, actor, existing, keep, now=now)

@@ -248,5 +248,6 @@ def meal_delete_lines(meal: MealShown, today: date) -> tuple[str, ...]:
     """What confirming ``meals.delete_meal`` does: deleting a meal deletes its feedback."""
     return (
         f"It deletes {plain(meal.item)}, {meal.slot.value} {past_day_words(meal.day, today)}, from History.",
-        "Its feedback and badge counts are deleted with it, and that can't be undone.",
+        "Its feedback and badge counts are deleted with it, with any badges people no longer reach,"
+        " and that can't be undone.",
     )

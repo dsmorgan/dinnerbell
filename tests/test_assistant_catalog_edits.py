@@ -27,7 +27,14 @@ from dinnerbell.config import Settings
 from dinnerbell.db.catalog import CatalogRepository, ItemValues
 from dinnerbell.db.models import AssistantDraftRow
 from dinnerbell.domain.assistant import AssistantSettings, Pseudonyms, slack_key, web_key
-from dinnerbell.domain.assistant_catalog import EDIT_FIELDS, NOT_SHOWN, UNCHANGED, item_snapshot
+from dinnerbell.domain.assistant_catalog import (
+    EDIT_FIELDS,
+    NOT_SHOWN,
+    UNCHANGED,
+    MealShown,
+    item_snapshot,
+    meal_delete_lines,
+)
 from dinnerbell.domain.catalog import CatalogItem, CatalogRuleViolation, InvalidCatalogInput, ItemInput, Mode, TagKind
 from dinnerbell.domain.events import EventRuleViolation
 from dinnerbell.domain.feedback import FeedbackInput, Rating
@@ -922,3 +929,11 @@ async def test_a_draft_from_before_the_upgrade_never_strips_dine_in(house: House
         await confirm(house, "Sam", draft)
     after = await item(house, "Taqueria")
     assert (after.modes, after.active, after.notes) == (both, True, None)
+
+
+async def test_a_meal_delete_says_its_feedback_and_badge_counts_go() -> None:
+    shown = MealShown(date(2026, 10, 22), Slot.DINNER, 1, "Siam Garden", frozenset({7}))
+    assert meal_delete_lines(shown, date(2026, 10, 22))[1:] == (
+        "Its feedback and badge counts are deleted with it, with any badges people no longer reach,"
+        " and that can't be undone.",
+    )
