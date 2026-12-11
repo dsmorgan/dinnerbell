@@ -9,6 +9,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 ### Changed
 
 - **The assistant knows the day and time** (#431). Each message you send it now says when you sent it, in the household's time zone, such as "Friday, December 11, 2026, at 6:10 PM", so "tonight", "tomorrow", and "Friday" mean what you mean. Before, it saw a date only in some lookups, and never the weekday. Dinnerbell sends Anthropic that line with each message; see [What Dinnerbell sends Anthropic](docs/configuration.md#what-dinnerbell-sends-anthropic).
+- **The assistant says it may remember a taste Preferences can't hold** (#432). With Memory on, when you tell it something lasting that Preferences has no place for, such as liking pizza on Friday or Saturday nights, it says Dinnerbell may keep it as a note, which you can see and remove on the Assistant page. Before, it said it couldn't save it and left it there. It doesn't promise a note, and notes still don't change what's proposed or how a vote goes.
 
 ## [0.24.0] - 2026-12-11
 
