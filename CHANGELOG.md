@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Changed
+
+- **The assistant knows the day and time** (#431). Each message you send it now says when you sent it, in the household's time zone, such as "Friday, December 11, 2026, at 6:10 PM", so "tonight", "tomorrow", and "Friday" mean what you mean. Before, it saw a date only in some lookups, and never the weekday. Dinnerbell sends Anthropic that line with each message; see [What Dinnerbell sends Anthropic](docs/configuration.md#what-dinnerbell-sends-anthropic).
+
 ## [0.24.0] - 2026-12-11
 
 ### Fixed

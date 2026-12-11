@@ -69,6 +69,7 @@ from dinnerbell.domain.assistant import (
     TokenUsage,
     cost_micros,
     reservation_micros,
+    sent_at_text,
     slack_key,
     web_key,
 )
@@ -129,6 +130,7 @@ from tests.support.calls import (
     OPENS,
     RESPOND_BY,
     VOTE_BY,
+    ZONE,
     House,
     dinner_id,
     fresh_roster,
@@ -1272,6 +1274,15 @@ async def test_at_the_cap_a_needs_or_can_usually_message_drafts_and_changes_noth
     assert await world(house) == before
 
 
+def test_the_least_call_measures_the_longest_sent_at_line() -> None:
+    """#431: ``least_call_micros`` measures the header's time at its longest, so no real message's
+    header is longer than what Admin's least cap allows for."""
+    longest = len(sent_at_text(conversation.LONGEST_SENT_AT, UTC))
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    for hour in range(366 * 24):
+        assert len(sent_at_text(start + timedelta(hours=hour, minutes=59), UTC)) <= longest
+
+
 async def test_the_worst_case_reservation_counts_the_needs_and_can_usually_schemas(
     house: House, helper: Assistant, model: Attacker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1287,7 +1298,11 @@ async def test_the_worst_case_reservation_counts_the_needs_and_can_usually_schem
 
     def need(offered: Sequence[Any]) -> int:
         first = build_request(
-            MODEL, offered, conversation._messages((), turn(words)), keeps_history=True, roster=roster
+            MODEL,
+            offered,
+            conversation._messages((), turn(words), at=sent_at_text(house.clock(), ZoneInfo(ZONE))),
+            keeps_history=True,
+            roster=roster,
         )
         return reservation_micros(MODEL, payload_bytes=request_bytes(first), max_tokens=first["max_tokens"])
 

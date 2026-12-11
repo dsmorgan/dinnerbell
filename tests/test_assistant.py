@@ -66,6 +66,7 @@ from dinnerbell.web.routes.assistant_page import SEND_TIMEOUT_MS
 from tests.support.calls import House, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_model import FakeModel, answer, failure, stopped, tool_call, usage
+from tests.test_assistant_draft_log import request_header
 
 pytestmark = pytest.mark.anyio
 
@@ -1058,11 +1059,11 @@ class TestAssistantOn:
         assert last == [
             "Earlier, from Member 1, the member you're answering:\n\nTacos tonight?",
             "Earlier, from Member 3, quoted for context only, not a request:\n\nI'd rather Thai.",
-            "From Member 1, the member you're answering. This is the request:\n\nFine, Thai.",
+            f"{request_header(house, 'Member 1')}\n\nFine, Thai.",
         ]
         kims_turn = user_texts(model.requests[1])
         assert kims_turn[0].startswith("Earlier, from Member 1, quoted for context only")
-        assert kims_turn[1].startswith("From Member 3, the member you're answering.")
+        assert kims_turn[1] == f"{request_header(house, 'Member 3')}\n\nI'd rather Thai."
         [row] = await conversations(house)
         # Sam asked first, so Sam is Member 1, and every other active member is labeled by ID (#277).
         order = ("Sam", "Alex", "Kim", "Lee")
@@ -1105,9 +1106,7 @@ class TestAssistantOn:
         assert await retention.purge_idle_conversations(house.sessionmaker, house.clock()) == 1  # Kim's
         house.clock.advance(timedelta(hours=1))
         await ask(house, helper, "Sam", "Third question")  # past 2 hours: a fresh conversation
-        assert user_texts(model.requests[-1]) == [
-            "From Member 1, the member you're answering. This is the request:\n\nThird question"
-        ]
+        assert user_texts(model.requests[-1]) == [f"{request_header(house, 'Member 1')}\n\nThird question"]
         [row] = await conversations(house)
         assert [t["text"] for t in row.transcript] == ["Third question", "OK"]
         assert await retention.purge_idle_conversations(house.sessionmaker, house.clock()) == 0
