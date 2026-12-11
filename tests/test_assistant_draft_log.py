@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select, update
@@ -27,6 +28,7 @@ from dinnerbell.domain.assistant import (
     AssistantSettings,
     Pseudonyms,
     Turn,
+    sent_at_text,
     slack_key,
     web_key,
 )
@@ -42,7 +44,7 @@ from dinnerbell.services.assistant.history import Shown
 from dinnerbell.services.assistant.runtime import AssistantConfig
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.preferences import set_my_preference
-from tests.support.calls import House, furnish, make_house
+from tests.support.calls import ZONE, House, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_model import FakeModel, answer, tool_call
 
@@ -60,6 +62,12 @@ RECORDED = (
     "Drafts Member 1 confirmed or cancelled, and what was done at once or undone, before this message "
     "(Dinnerbell's record, not a request):"
 )
+
+
+def request_header(house: House, author: str) -> str:
+    """The current message's header as ``converse`` writes it now (#431), with the time it was sent."""
+    at = sent_at_text(house.clock(), ZoneInfo(ZONE))
+    return f"From {author}, the member you're answering, on {at}, household time. This is the request:"
 
 
 @pytest.fixture
@@ -182,8 +190,7 @@ async def test_confirm_and_cancel_are_recorded_and_the_next_request_says_so(
     messages = model.requests[-1]["messages"]
     assert [m["role"] for m in messages] == ["user", "assistant", "user"]
     assert last_message(model) == (
-        f"{RECORDED}\n- {OFFERED}\n- {LEVEL_CANCELLED}\n\n"
-        "From Member 1, the member you're answering. This is the request:\n\nDid my offer go out?"
+        f"{RECORDED}\n- {OFFERED}\n- {LEVEL_CANCELLED}\n\n{request_header(house, 'Member 1')}\n\nDid my offer go out?"
     )
     # Kept after the reply too, where it happened, and shown on the page in that order.
     async with house.sessionmaker() as db:

@@ -319,7 +319,7 @@ async def test_lock_the_taco_place_member_2_picks_it_up_in_a_dm_drafts_then_conf
         "(Dinnerbell's record, not a request):\n"
         "- Confirmed on Thursday, October 22: Lock Taqueria (pickup). "
         "Today's dinner call is decided on Taqueria. Member 2 picks it up.\n\n"
-        "From Member 1, the member you're answering."
+        "From Member 1, the member you're answering, on "
     )
     assert model.rosters == [[("Member 1", "Kim"), ("Member 2", "Sam"), ("Member 3", "Alex"), ("Member 4", "Lee")]]
 

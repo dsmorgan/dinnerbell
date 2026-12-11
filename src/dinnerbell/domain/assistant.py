@@ -338,6 +338,15 @@ def first_of_next_month(now: datetime, zone: tzinfo) -> date:
     return date(local.year + local.month // 12, local.month % 12 + 1, 1)
 
 
+def sent_at_text(now: datetime, zone: tzinfo) -> str:
+    """When a member's message arrived, in the household's time zone ``zone``, such as "Friday,
+    December 11, 2026, at 6:10 PM": the request's header carries it (#431), so the model knows
+    the household's day and weekday without working one out from a date."""
+    local = now.astimezone(zone)
+    clock = f"{local:%I:%M %p}".lstrip("0")
+    return f"{long_day(local.date())}, {local.year}, at {clock}"
+
+
 def day_text(day: date) -> str:
     """A day as a member reads it, such as ``December 1``: English names, whatever the locale."""
     return f"{MONTH_NAMES[day.month - 1]} {day.day}"

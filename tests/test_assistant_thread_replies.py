@@ -30,7 +30,15 @@ from dinnerbell.services.database import Database, open_database
 from tests.support.calls import House, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_model import FakeModel, answer, tool_call
-from tests.test_assistant_draft_log import OFFER, THREAD, ask, conversation_row, switch, transcript
+from tests.test_assistant_draft_log import (
+    OFFER,
+    THREAD,
+    ask,
+    conversation_row,
+    request_header,
+    switch,
+    transcript,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -114,8 +122,7 @@ async def test_a_reply_only_its_member_saw_goes_only_with_their_requests(
     [message] = model.requests[-1]["messages"]
     assert message == {
         "role": "user",
-        "content": f"Earlier, from Member 1, {QUOTED}\n\nOffer Siam Garden\n\n"
-        f"From {sam}, the member you're answering. This is the request:\n\nHello",
+        "content": f"Earlier, from Member 1, {QUOTED}\n\nOffer Siam Garden\n\n{request_header(house, sam)}\n\nHello",
     }
     assert (await transcript(house, THREAD))[-1] == {"role": "assistant", "text": "Hi Sam."}  # everyone saw it
 

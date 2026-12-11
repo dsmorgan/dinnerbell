@@ -62,6 +62,7 @@ from dinnerbell.domain.assistant import (
     only_to_member,
     recent_turns,
     reservation_micros,
+    sent_at_text,
     total_cost_micros,
     turns_for,
 )
@@ -91,6 +92,8 @@ MAX_OUTPUT_TOKENS = 6_000
 MAX_MESSAGE_CHARS = 4_000
 SOME_DAY = datetime(2026, 11, 27, tzinfo=UTC)
 """Any day: what ``least_call_micros``'s memory block says its facts were written, for its size."""
+LONGEST_SENT_AT = datetime(2026, 9, 30, 12, 0, tzinfo=UTC)
+"""Wednesday, September 30, at 12:00 PM: the longest ``sent_at_text``, for ``least_call_micros``."""
 EFFORT = "medium"
 MESSAGE_SECONDS = 100.0
 """The most one message runs, its model calls, tools, and menu links together: under the
@@ -238,9 +241,12 @@ def _used_drafts(used: Sequence[Turn]) -> str:
     )
 
 
-def _user_message(turn: Turn, answering: str | None, *, current: bool, used: Sequence[Turn] = ()) -> dict[str, Any]:
+def _user_message(
+    turn: Turn, answering: str | None, *, current: bool, used: Sequence[Turn] = (), at: str = ""
+) -> dict[str, Any]:
     if current:
-        header = f"From {turn.author}, the member you're answering. This is the request:"
+        sent = f", on {at}, household time" if at else ""
+        header = f"From {turn.author}, the member you're answering{sent}. This is the request:"
     elif turn.author == answering:
         header = f"Earlier, from {turn.author}, the member you're answering:"
     else:
@@ -258,12 +264,14 @@ def _add_user(messages: list[dict[str, Any]], message: dict[str, Any]) -> None:
         messages.append(message)
 
 
-def _messages(history: Sequence[Turn], current: Turn, memory: str = "") -> list[dict[str, Any]]:
+def _messages(history: Sequence[Turn], current: Turn, memory: str = "", *, at: str = "") -> list[dict[str, Any]]:
     """The request's messages: ``history``, then ``current``. Each draft entry goes at the start
     of the member's message after it, so the model reads it before what came next. Two members'
     messages with no reply between, in a channel thread whose reply went only to its member, go
     as one. ``memory``, the memory block (#367), goes at the very start of ``current``, framed as
-    data: rebuilt for each request and never stored, so a rollup never reads it back."""
+    data: rebuilt for each request and never stored, so a rollup never reads it back. ``at``,
+    when the message arrived (``sent_at_text``, #431), goes in ``current``'s header; earlier
+    messages carry no time."""
     messages: list[dict[str, Any]] = []
     used: list[Turn] = []
     for turn in history:
@@ -274,7 +282,7 @@ def _messages(history: Sequence[Turn], current: Turn, memory: str = "") -> list[
         else:
             _add_user(messages, _user_message(turn, current.author, current=False, used=used))
             used = []
-    asked = _user_message(current, current.author, current=True, used=used)
+    asked = _user_message(current, current.author, current=True, used=used, at=at)
     if memory:
         asked = {"role": "user", "content": f"{memory}\n\n{asked['content']}"}
     _add_user(messages, asked)
@@ -325,7 +333,7 @@ def least_call_micros(model: str, *, private: bool, members: Sequence[Member], m
     request = build_request(
         model,
         tools_for(private, memory=memory),
-        _messages((), Turn("user", "", "Member 1"), block),
+        _messages((), Turn("user", "", "Member 1"), block, at=sent_at_text(LONGEST_SENT_AT, UTC)),
         keeps_history=True,
         roster=roster,
         memory=memory,
@@ -853,7 +861,7 @@ async def converse(
         assistant,
         member,
         zone,
-        _messages(sent, current, block),
+        _messages(sent, current, block, at=sent_at_text(assistant.clock(), zone)),
         private=private,
         keeps_history=hours > 0,
         session=session,

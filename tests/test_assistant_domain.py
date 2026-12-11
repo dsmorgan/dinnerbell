@@ -43,6 +43,7 @@ from dinnerbell.domain.assistant import (
     month_key,
     recent_turns,
     reservation_micros,
+    sent_at_text,
     settings_to_json,
     slack_key,
     turns_for,
@@ -419,6 +420,14 @@ def test_a_draft_entry_says_what_happened_in_the_cards_words(confirmed: bool, ou
 def test_a_long_day_names_the_weekday_and_month_in_full() -> None:
     assert long_day(date(2026, 10, 22)) == "Thursday, October 22"
     assert long_day(date(2027, 1, 3)) == "Sunday, January 3"
+
+
+def test_a_message_is_sent_at_the_households_weekday_and_time() -> None:
+    """#431: the request's header names the household's day, not UTC's, with the year and time."""
+    late = datetime(2026, 12, 12, 0, 10, tzinfo=UTC)  # already Saturday in UTC
+    assert sent_at_text(late, CHICAGO) == "Friday, December 11, 2026, at 6:10 PM"
+    assert sent_at_text(late, UTC) == "Saturday, December 12, 2026, at 12:10 AM"
+    assert sent_at_text(datetime(2027, 1, 1, 5, 59, tzinfo=UTC), CHICAGO) == "Thursday, December 31, 2026, at 11:59 PM"
 
 
 def test_a_conversation_expires_after_its_hours() -> None:
