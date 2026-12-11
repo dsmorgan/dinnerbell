@@ -1274,6 +1274,14 @@ async def test_at_the_cap_a_needs_or_can_usually_message_drafts_and_changes_noth
     assert await world(house) == before
 
 
+async def test_the_least_call_carries_a_sent_at_line(house: House, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#431: the smallest message's reservation includes the header's time, so a longer one costs more."""
+    members = await household_members(house)
+    least = conversation.least_private_call_micros(MODEL, members)
+    monkeypatch.setattr(conversation, "sent_at_text", lambda now, zone: "x" * 20_000)
+    assert conversation.least_private_call_micros(MODEL, members) > least
+
+
 def test_the_least_call_measures_the_longest_sent_at_line() -> None:
     """#431: ``least_call_micros`` measures the header's time at its longest, so no real message's
     header is longer than what Admin's least cap allows for."""
