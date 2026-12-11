@@ -6,10 +6,17 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-11
+
 ### Fixed
 
 - **Deleting a call's meal from History takes back its badge counts.** Before, the meal went but everything the call counted stayed, so badges earned at that meal stayed too. Now an admin's delete of a call's or an offer's meal removes the call's counts and the meal's feedback counts, and takes back each badge tier those members no longer reach, as correcting who did what does. A badge post that hasn't gone out drops those badges. If another call chose the same place, the count for adding it moves there. The call stays done, and isn't counted again on the next start. History's confirm says so before you delete. A call's meal deleted before this release keeps the counts and badges it gave.
 - **Feedback deleted with a meal, or by an edit, takes its badge count with it** (#428). Deleting a meal logged by hand, changing a meal's item, or taking someone off a meal deletes feedback, but the feedback counts stayed, and so did Food Critic tiers they reached. Now those counts go, each member keeps only the tiers their counts still reach, and a badge post that hasn't gone out drops the rest. This includes a meal deleted by the member who logged it, which can take back other members' badges. Someone who takes back their own feedback and stays on the meal still keeps the count, unless the meal's item changes. History's delete confirm and the assistant's confirm say so.
+
+### Upgrade notes
+
+- No migrations and no configuration changes. Back up and upgrade as usual.
+- Counts and badges are taken back only for meals deleted or edited after you upgrade. A meal deleted or edited before keeps the counts and badges it gave.
 
 ## [0.23.0] - 2026-12-08
 
@@ -937,7 +944,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.24.0
 [0.23.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.23.0
 [0.22.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.22.0
 [0.21.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.21.0
