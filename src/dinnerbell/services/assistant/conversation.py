@@ -93,7 +93,7 @@ MAX_MESSAGE_CHARS = 4_000
 SOME_DAY = datetime(2026, 11, 27, tzinfo=UTC)
 """Any day: what ``least_call_micros``'s memory block says its facts were written, for its size."""
 LONGEST_SENT_AT = datetime(2026, 9, 30, 12, 0, tzinfo=UTC)
-"""Wednesday, September 30, at 12:00 PM: the longest ``sent_at_text``, for ``least_call_micros``."""
+"""Wednesday, September 30, 2026, at 12:00 PM: the longest ``sent_at_text``, for ``least_call_micros``."""
 EFFORT = "medium"
 MESSAGE_SECONDS = 100.0
 """The most one message runs, its model calls, tools, and menu links together: under the
