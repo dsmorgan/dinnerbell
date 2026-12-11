@@ -630,6 +630,17 @@ def test_the_memory_prompt_rewords_the_lines_about_anyone_elses_preferences() ->
     assert prompt.system_prompt(keeps_history=False, memory=True).endswith(prompt.NO_HISTORY_NOTE)
 
 
+def test_with_memory_on_the_assistant_says_a_taste_preferences_cant_hold_may_be_kept() -> None:
+    """#432: "pizza on a Friday or Saturday night" isn't lost. Only the Memory prompt says a note
+    may keep it, without promising one or saying it changes a vote."""
+    remembering = prompt.system_prompt(keeps_history=True, memory=True)
+    assert prompt.MAY_REMEMBER in remembering and remembering.endswith(prompt.MAY_REMEMBER)
+    assert "Assistant page" in prompt.MAY_REMEMBER and "Don't promise" in prompt.MAY_REMEMBER
+    assert "notes never do" in prompt.MAY_REMEMBER
+    for plain in (prompt.system_prompt(keeps_history=True), prompt.system_prompt(keeps_history=False)):
+        assert prompt.MAY_REMEMBER not in plain
+
+
 async def test_memory_raises_the_smallest_messages_floor_by_a_full_block(house: House) -> None:
     members = await household_members(house)
     model = "claude-sonnet-5-5"
