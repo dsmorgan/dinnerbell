@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -3352,3 +3353,53 @@ def test_0051_lets_drafts_hold_going_out_keeps_every_row_and_never_reuses_an_id(
     _downgrade_to(settings, "0050_assistant_gaps")
     sql, down = _drafts(settings)
     assert "AUTOINCREMENT" in sql and "'nominate'" not in sql and down == after
+
+
+def _memory_facts(settings: Settings) -> tuple[str, list[tuple[object, ...]]]:
+    engine = create_engine(settings.sync_database_url)
+    try:
+        with engine.connect() as c:
+            sql = c.execute(text("SELECT sql FROM sqlite_master WHERE name = 'assistant_memory_fact'")).scalar_one()
+            indexes = c.execute(
+                text("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assistant_memory_fact'")
+            ).all()
+            rows = [tuple(r) for r in c.execute(text("SELECT * FROM assistant_memory_fact ORDER BY id")).all()]
+            # A rebuild writes the same columns and constraints in another order and layout.
+            parts = sorted(re.sub(r"[\s\"]", "", str(sql)).split(","))
+            return f"{parts}\n{sorted(tuple(i) for i in indexes)}", rows
+    finally:
+        engine.dispose()
+
+
+def test_0052_marks_no_fact_asked_to_keep_and_downgrade_keeps_every_fact(settings: Settings) -> None:
+    """Up adds ``assistant_memory_fact.asked_to_keep`` (#434), false for every fact that exists.
+    Down drops it and keeps every fact, AUTOINCREMENT, and its high-water mark, so an old page's
+    Remove never reaches a newer fact."""
+    _upgrade_to(settings, "0051_assistant_going_out")
+    _populate_calls(settings)
+    insert = (
+        "INSERT INTO assistant_memory_fact (household_id, member_id, kind, text, source_key, written_at, by_member) "
+        "VALUES (1, 1, 'like', :text, 'web:1', :t, :own)"
+    )
+    engine = create_sync_engine(settings.sync_database_url)
+    try:
+        with engine.begin() as c:
+            for words, own in (("loves pho", 0), ("avoids dairy", 1), ("gone soon", 0)):
+                c.execute(text(insert), {"t": STAMP, "text": words, "own": own})
+    finally:
+        engine.dispose()
+    _execute(settings, "DELETE FROM assistant_memory_fact WHERE text = 'gone soon'")
+    schema, before = _memory_facts(settings)
+    marks = _sequences(settings)
+
+    _upgrade_to(settings, "0052_memory_fact_asked_to_keep")
+    sql, after = _memory_facts(settings)
+    assert "AUTOINCREMENT" in sql
+    assert [r[:-1] for r in after] == before and {r[-1] for r in after} == {0}
+    _execute(settings, "UPDATE assistant_memory_fact SET asked_to_keep = 1 WHERE text = 'loves pho'")
+
+    _downgrade_to(settings, "0051_assistant_going_out")
+    sql, down = _memory_facts(settings)
+    assert "AUTOINCREMENT" in sql and "asked_to_keep" not in sql
+    assert down == before and sql == schema
+    assert _sequences(settings) == marks

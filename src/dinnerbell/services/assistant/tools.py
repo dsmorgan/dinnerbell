@@ -32,6 +32,11 @@ In a private conversation, a draft that ``acts_directly`` allows acts at once in
 ``direct``): an answer, a vote, a role, **I'll go out**, a suggestion, an answer for a guest, and the member's own
 data that tightens or tells nobody. The tool returns that it's done, and the member gets a record
 with **Undo**. A message acts at once ``MAX_DIRECT_ACTIONS`` times at most; after that, drafts.
+
+While **Memory** is on, ``save_note`` saves a note the member asks for to their own record, in
+any conversation (#434, ``notes``). It's not a draft and has no record: **Remove** on the
+Assistant page is its undo. Each note it writes counts toward ``MAX_DIRECT_ACTIONS``, and a
+message saves ``MAX_NOTES_PER_MESSAGE`` at most.
 """
 
 from __future__ import annotations
@@ -50,6 +55,7 @@ from dinnerbell.config import is_test_instance
 from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain.assistant import Pseudonyms, web_key
 from dinnerbell.domain.assistant_drafts import MAX_DIRECT_ACTIONS, NAMES_PEOPLE, Draft, Narrowing, acts_directly
+from dinnerbell.domain.assistant_memory import KINDS, MAX_FACT_CHARS, MAX_NOTES_PER_MESSAGE
 from dinnerbell.domain.catalog import (
     ALLOWED_MODES,
     ITEM_MODE_ORDER,
@@ -77,6 +83,7 @@ from dinnerbell.services.assistant import (
     drafts,
     going_out_drafts,
     housemates,
+    notes,
     own_drafts,
 )
 from dinnerbell.services.assistant.acting import ToolRefusal, tool_actor
@@ -133,6 +140,17 @@ class ToolSession:
     message, where ``draft_catalog_from_link`` refuses."""
     instance_label: str = ""
     """``AssistantConfig.instance_label``, for ``draft_call``'s restart rule (#60)."""
+    message: str = ""
+    """The member's message being answered, as the model sees it, for ``save_note``'s quote
+    (#434). Empty outside a message, where ``save_note`` refuses."""
+    notes_saved: int = 0
+    """How many notes this message saved (#434): at most ``MAX_NOTES_PER_MESSAGE``."""
+
+    @property
+    def acted(self) -> int:
+        """What this message did at once: its records and the notes it saved, together at most
+        ``MAX_DIRECT_ACTIONS``."""
+        return len(self.records) + self.notes_saved
 
     def label(self, member_id: int) -> str:
         self.pseudonyms = self.pseudonyms.with_member(member_id)
@@ -161,7 +179,8 @@ class Tool:
     run: Callable[[ToolContext, Mapping[str, Any]], Awaitable[str]]
     private_only: bool = False
     memory_only: bool = False
-    """Offered only while **Memory** is on (#367): housemates' Preferences."""
+    """Offered only while **Memory** is on (#367): housemates' Preferences, and saving a note
+    the member asks for (#434)."""
 
     def definition(self) -> dict[str, Any]:
         """The tool as the Messages API takes it. Not strict: Anthropic compiles a request's strict
@@ -763,7 +782,7 @@ async def _keep_action(ctx: ToolContext, spec: DraftSpec) -> str:
     would tell someone new (``direct.DraftInstead``), store it as a draft, and say why."""
     why = ""
     if ctx.private and acts_directly(spec.kind, spec.payload):
-        if len(ctx.session.records) < MAX_DIRECT_ACTIONS:
+        if ctx.session.acted < MAX_DIRECT_ACTIONS:
             try:
                 record = await direct.act(ctx.db, ctx.actor, ctx.session.key, spec, now=ctx.now)
             except direct.DraftInstead as instead:  # it would tell someone new, found under the lock
@@ -1611,6 +1630,79 @@ LOOK_UP_HOUSEMATES_PREFERENCES = Tool(
 )
 
 
+# A note the member asks to save, only with Memory on (#434) -------------------------------------
+
+MAX_QUOTE_CHARS = 4_000
+"""As long as a message can be (``conversation.MAX_MESSAGE_CHARS``)."""
+NO_MESSAGE = "save_note works only while answering a member's message."
+TOO_MANY_NOTES = (
+    f"Not saved: a message saves at most {MAX_NOTES_PER_MESSAGE} notes. Tell the member to ask for the rest in "
+    "another message."
+)
+DID_ENOUGH = (
+    f"Not saved: this message did {MAX_DIRECT_ACTIONS} things at once already. Tell the member to ask again in "
+    "another message."
+)
+
+
+def _string(raw: Mapping[str, Any], name: str, most: int) -> str:
+    value = raw.get(name)
+    if not isinstance(value, str):
+        raise ToolInputError(f"{name} must be a string.")
+    if len(value) > most:
+        raise ToolInputError(f"{name} is at most {most} characters.")
+    return value
+
+
+async def save_note_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    _fields(raw, "kind", "text", "quote")
+    kind = _enum(raw, "kind", list(KINDS))
+    text = _string(raw, "text", MAX_FACT_CHARS * 2)
+    quote = _string(raw, "quote", MAX_QUOTE_CHARS)
+    if not ctx.session.message:
+        raise ToolRefusal(NO_MESSAGE)
+    if ctx.session.notes_saved >= MAX_NOTES_PER_MESSAGE:
+        raise ToolRefusal(TOO_MANY_NOTES)
+    if ctx.session.acted >= MAX_DIRECT_ACTIONS:
+        raise ToolRefusal(DID_ENOUGH)
+    done = await notes.save_note(
+        ctx.db, ctx.actor, ctx.session.key, kind=kind, text=text, quote=quote, message=ctx.session.message, now=ctx.now
+    )
+    if done.refused:
+        raise ToolRefusal(done.told)
+    if done.wrote:
+        ctx.session.notes_saved += 1
+    return done.told
+
+
+SAVE_NOTE = Tool(
+    name="save_note",
+    description=(
+        "Save one note about the member you're answering, in their own notes, only when they ask you to remember or "
+        "save something about their own tastes or habits; never when they don't ask. It's saved at once, and they "
+        "see, edit, and remove it on the Assistant page. Never for what Preferences can hold (a level on a tag or "
+        "catalog item, a dietary need, or I can usually): use the own-data tools for those. kind: like, dislike, "
+        "usual (what they usually order, cook, or eat), experience (how a meal went), belief (a religious or "
+        "ethical rule they keep), or routine. text: one short phrase without a subject, in their words lightly "
+        f'reworded, such as "avoids raw fish", at most {MAX_FACT_CHARS} characters, about them alone, with no '
+        "names, labels, links, or medical reasons. quote: at least three exact words of their newest message that "
+        "say it. The result says whether it's saved, and if not, why."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string", "enum": list(KINDS), "description": "What the note is."},
+            "text": {"type": "string", "description": "The note."},
+            "quote": {"type": "string", "description": "The member's exact words that say it."},
+        },
+        "required": ["kind", "text", "quote"],
+        "additionalProperties": False,
+    },
+    run=save_note_tool,
+    memory_only=True,
+)
+
+
 # Coordinating, in private only (#252) -----------------------------------------------------------
 
 COORDINATOR = "The call's coordinator's only; the service refuses anyone else. "
@@ -2235,6 +2327,7 @@ TOOLS: tuple[Tool, ...] = (
     DRAFT_DIETARY_NEEDS,
     DRAFT_CAN_USUALLY,
     LOOK_UP_HOUSEMATES_PREFERENCES,
+    SAVE_NOTE,
     LOOK_UP_COORDINATING,
     DRAFT_DECIDE,
     DRAFT_SHUFFLE,
@@ -2254,7 +2347,7 @@ TOOLS: tuple[Tool, ...] = (
 
 def tools_for(private: bool, *, memory: bool = False) -> tuple[Tool, ...]:
     """The tools a conversation offers: private-only ones only in ``private``, and housemates'
-    Preferences only with ``memory`` (#367)."""
+    Preferences and ``save_note`` only with ``memory`` (#367, #434)."""
     return tuple(tool for tool in TOOLS if (private or not tool.private_only) and (memory or not tool.memory_only))
 
 

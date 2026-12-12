@@ -14,6 +14,11 @@ oldest experience goes first. Nothing here ranks or filters (ADR 0005).
 A member can also edit their own facts on the Assistant page (#380). ``fact_problem`` checks an
 edit's text as it does a rollup's, and ``Fact.by_member`` keeps a later rollup from rewording
 the member's words or pushing them past the limit.
+
+A member can ask the assistant to save a note during a message (#434). ``note_problem`` applies a
+rollup's checks against that message alone, and ``save`` decides what the save does to the
+record. Such a note is marked ``Fact.asked_to_keep``: the limit never pushes it out, but a
+rollup may replace it, so a reworded near-copy becomes one note, not two.
 """
 
 from __future__ import annotations
@@ -68,6 +73,11 @@ MIN_QUOTE_WORDS = 3
 """A quote shorter than this proves too little: "loved it" fits almost any message."""
 MAX_ADDS_PER_PASS = 5
 """The most facts one pass adds, so one pass can't push out every older fact, such as "keeps halal"."""
+MAX_PROTECTED = MAX_FACTS
+"""The most facts the limit never pushes out (``Fact.protected``) one member holds. An edit never
+adds one, but a save the member asks for does (#434), so ``save`` refuses past this."""
+MAX_NOTES_PER_MESSAGE = 3
+"""The most notes the assistant saves during one message (#434)."""
 MAX_TRIES = 3
 """How many failed rollups a waiting message gets before it stops waiting."""
 RETRY_AFTER = timedelta(minutes=10)
@@ -93,6 +103,16 @@ class Fact:
     """Whether the member wrote it themself, by editing it on the Assistant page (#380). A
     rollup never replaces such a fact or lets it go past ``MAX_FACTS``: it can only remove it,
     citing a message of the member's that mentions it (``mentions``)."""
+    asked_to_keep: bool = False
+    """Whether the assistant saved it because the member asked (#434). It never goes past
+    ``MAX_FACTS`` either, but a rollup may replace it, citing a message that mentions it, and it
+    stays marked: the member still asked to keep that fact. A rollup removes it only as it
+    removes a ``by_member`` fact. The member's own edit makes it ``by_member`` instead."""
+
+    @property
+    def protected(self) -> bool:
+        """Whether the limit never pushes it out: the member wrote it or asked to keep it."""
+        return self.by_member or self.asked_to_keep
 
 
 def expiry(kind: str, now: datetime) -> datetime | None:
@@ -507,6 +527,9 @@ class Change:
     """The fact a replace or remove changes; None for an add."""
     kind: str = ""
     text: str = ""
+    asked_to_keep: bool = False
+    """For an add: the member asked the assistant to save it (#434), so ``plan`` never pushes
+    it out. A rollup's changes never are."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,8 +546,9 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
     quote its words; a replace or remove must name one of ``facts``; an add or replace needs a
     kind and a text ``fact_problem`` allows, whose content the cited message itself says
     (``grounded``). A fact the member wrote themself (``Fact.by_member``) is never replaced, and
-    is removed only by a message that names what it's about (``mentions``). A fact changed twice
-    keeps the first change, and a pass adds at most ``MAX_ADDS_PER_PASS`` facts."""
+    is removed only by a message that names what it's about (``mentions``). A fact they asked to
+    keep (``Fact.asked_to_keep``) is replaced or removed only by such a message. A fact changed
+    twice keeps the first change, and a pass adds at most ``MAX_ADDS_PER_PASS`` facts."""
     items = raw.get("changes") if isinstance(raw, Mapping) else None
     kept: list[Change] = []
     dropped: dict[str, int] = {}
@@ -555,25 +579,18 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
             # The member's own words: a rollup may remove them, never reword them.
             drop("member's own")
             continue
+        if isinstance(fact_id, int) and action != ADD and not _may_change(known[fact_id], messages[message]):
+            # Their words, or a note they asked to keep, go or change only when they talk about it.
+            drop("not about the member's own" if known[fact_id].by_member else "not about a note they asked to keep")
+            continue
         if action == REMOVE:
-            if (
-                isinstance(fact_id, int)
-                and known[fact_id].by_member
-                and not mentions(known[fact_id].text, messages[message])
-            ):
-                drop("not about the member's own")  # their words go only when they talk about them
-                continue
             kept.append(Change(REMOVE, fact_id))
             continue
         kind, text = item.get("kind"), clean(str(item.get("text", "")))
         if kind not in KINDS:
             drop("kind")
             continue
-        problem = fact_problem(text)
-        if problem is None and not grounded(text, messages[message]):
-            problem = "not what the member said"
-        if problem is None and (_scripts(text) - {"LATIN"}) - _scripts(clean(messages[message])):
-            problem = "script not in message"
+        problem = said_problem(text, messages[message])
         if problem is not None:
             drop(problem)
             continue
@@ -586,6 +603,36 @@ def check_changes(raw: object, messages: Mapping[int, str], facts: Sequence[Fact
 
 def _whole(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _may_change(fact: Fact, message: str) -> bool:
+    """Whether a rollup citing ``message`` may change ``fact``: any fact of a rollup's own, and a
+    protected one (``Fact.protected``) only with a message that ``mentions`` it."""
+    return not fact.protected or mentions(fact.text, message)
+
+
+def said_problem(text: str, message: str) -> str | None:
+    """Why a fact's ``text``, ``clean`` already, can't come from the member's ``message``, or
+    None: a reason ``fact_problem`` gives, "not what the member said" (``grounded``), or "script
+    not in message", for letters of a script other than Latin that the message never uses."""
+    problem = fact_problem(text)
+    if problem is None and not grounded(text, message):
+        problem = "not what the member said"
+    if problem is None and (_scripts(text) - {"LATIN"}) - _scripts(clean(message)):
+        problem = "script not in message"
+    return problem
+
+
+def note_problem(kind: object, text: str, quote: str, message: str) -> str | None:
+    """Why a note the member asked the assistant to save during ``message`` can't be kept, or
+    None (#434): a rollup's checks on one change, against that message alone. "kind" for a kind
+    not in ``KINDS``, "quote" for a quote that isn't at least ``MIN_QUOTE_WORDS`` of its words
+    (``quotes``), or a reason ``said_problem`` gives for ``text``, ``clean`` already."""
+    if kind not in KINDS:
+        return "kind"
+    if not quotes(quote, message):
+        return "quote"
+    return said_problem(text, message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -606,9 +653,13 @@ def plan(facts: Sequence[Fact], changes: Iterable[Change], now: datetime) -> Pla
     """Apply ``changes`` to ``facts`` and keep the record within ``MAX_FACTS``: past the limit,
     the oldest experience goes first, then the oldest taste, usual, or routine, and a belief
     such as "keeps halal" only last, by when each was written. A fact the member wrote
-    themself (``Fact.by_member``) is never replaced and never goes past the limit; at most
-    ``MAX_FACTS`` of them exist, since an edit never adds one. An add whose text the member's
-    record already holds is dropped. New and replaced facts count as written ``now``."""
+    themself (``Fact.by_member``) is never replaced. A protected fact (``Fact.protected``: the
+    member wrote it or asked to keep it), and an add they asked for, never go past the limit.
+    At most ``MAX_PROTECTED`` of those exist, since an edit never adds one and ``save`` refuses
+    past it, so the limit always has room for them. An add whose text the member's record
+    already holds is dropped. New and replaced facts count as written ``now``; a replaced fact
+    keeps its marks, since ``replaced`` changes only its kind and text."""
+    changes = list(changes)
     removed = {c.fact_id for c in changes if c.action == REMOVE and c.fact_id is not None}
     own = {f.id for f in facts if f.by_member}  # never replaced, whatever ``changes`` holds
     replaced = {
@@ -619,22 +670,25 @@ def plan(facts: Sequence[Fact], changes: Iterable[Change], now: datetime) -> Pla
     held = {_folded(text) for _, text in replaced.values()}
     held |= {_folded(f.text) for f in facts if f.id not in removed and f.id not in replaced}
     added: list[tuple[str, str]] = []
+    kept = 0  # the protected ones, which never go
+    # Every fact that would remain, oldest first: (kind, written, ID or None for a new one, place).
+    remaining: list[tuple[str, datetime, int | None, int]] = []
     for change in changes:
         if change.action == ADD and _folded(change.text) not in held:
             held.add(_folded(change.text))
+            if change.asked_to_keep:
+                kept += 1
+            else:
+                remaining.append((change.kind, now, None, len(added)))
             added.append((change.kind, change.text))
-    # Every fact that would remain, oldest first: (kind, written, ID or None for a new one, place).
-    remaining: list[tuple[str, datetime, int | None, int]] = []
-    kept = 0  # the member's own, which never go
     for fact in facts:
         if fact.id in removed:
             continue
-        if fact.by_member:
+        if fact.protected:
             kept += 1
             continue
         kind, written = (replaced[fact.id][0], now) if fact.id in replaced else (fact.kind, fact.written_at)
         remaining.append((kind, written, fact.id, -1))
-    remaining += [(kind, now, None, n) for n, (kind, _) in enumerate(added)]
     extra = kept + len(remaining) - MAX_FACTS
     if extra > 0:
         order = sorted(remaining, key=lambda r: (_KEEP_LONGEST.get(r[0], 1), r[1], r[2] is None, r[2] or 0, r[3]))
@@ -645,6 +699,42 @@ def plan(facts: Sequence[Fact], changes: Iterable[Change], now: datetime) -> Pla
                 removed.add(fact_id)
                 replaced.pop(fact_id, None)
     return Plan(tuple(a for a in added if a[0]), replaced, frozenset(removed))
+
+
+ADDED, HELD, MARKED, FULL = "added", "held", "marked", "full"
+
+
+@dataclass(frozen=True, slots=True)
+class Saved:
+    """What saving a note the member asked for does to their record (#434)."""
+
+    outcome: str
+    """``ADDED``: a new fact. ``HELD``: the record holds the text already, protected. ``MARKED``:
+    it holds the text already, now marked ``Fact.asked_to_keep``. ``FULL``: nothing, since the
+    record holds ``MAX_PROTECTED`` protected facts already."""
+    fact_id: int | None = None
+    """The fact that holds the text, for ``HELD`` and ``MARKED``."""
+    removed: frozenset[int] = frozenset()
+    """The facts the limit pushes out, for ``ADDED``: the oldest a rollup wrote (``plan``)."""
+
+
+def save(facts: Sequence[Fact], kind: str, text: str, now: datetime) -> Saved:
+    """What saving ``text``, ``clean`` already, as a ``kind`` fact the member asked to keep does
+    to their ``facts`` (#434). A fact whose text is the same, apart from case, spacing, and curly
+    quotes, holds it already: it stays as it is, marked ``Fact.asked_to_keep`` unless it's
+    protected already. Otherwise it's a new fact, which pushes out the oldest of a rollup's past
+    ``MAX_FACTS``, never a protected one. Either way, a save that would make more than
+    ``MAX_PROTECTED`` protected facts is ``FULL``."""
+    protected = sum(1 for f in facts if f.protected)
+    same = next((f for f in facts if _folded(f.text) == _folded(text)), None)
+    if same is not None and same.protected:
+        return Saved(HELD, same.id)
+    if protected >= MAX_PROTECTED:
+        return Saved(FULL)
+    if same is not None:
+        return Saved(MARKED, same.id)
+    applied = plan(facts, [Change(ADD, None, kind, text, asked_to_keep=True)], now)
+    return Saved(ADDED, removed=applied.removed)
 
 
 # The rollup's request ------------------------------------------------------------------------------
@@ -665,7 +755,9 @@ member's numbered messages and quotes at least three of its exact words that sho
 Never cite a reply or take a note's words from one: replies are context only, to understand what \
 the member meant. A note marked "written by the member" is their own words from their notes page: \
 never replace it. Remove it only when a message says it's no longer true, and add a new note for \
-what they say now.
+what they say now. A note marked "asked to keep" is one the member asked the assistant to save: \
+when a message says nearly the same or updates it, replace it rather than add another, and \
+remove it only when a message says it's no longer true.
 
 Keep only lasting facts about the member themself:
 - like or dislike: a taste, such as "loves brothy soups" or "finds tacos messy".
@@ -719,6 +811,15 @@ ROLLUP_SCHEMA: Mapping[str, Any] = {
 
 BY_MEMBER = ", written by the member"
 """What marks a fact the member wrote themself (``Fact.by_member``) in the rollup's request."""
+ASKED_TO_KEEP = ", asked to keep"
+"""What marks a fact the member asked the assistant to save (``Fact.asked_to_keep``) in the
+rollup's request (#434)."""
+
+
+def _mark(fact: Fact) -> str:
+    if fact.by_member:
+        return BY_MEMBER
+    return ASKED_TO_KEEP if fact.asked_to_keep else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -763,10 +864,9 @@ def pass_input(
         if after is not None and after.role == ASSISTANT and id(after) not in shown:
             shown.add(id(after))
             lines.append(f"Reply, context only: {json.dumps(after.text, ensure_ascii=False)}")
-    noted = [
-        f"Note {f.id} ({f.kind}{BY_MEMBER if f.by_member else ''}): {json.dumps(f.text, ensure_ascii=False)}"
-        for f in facts
-    ] or ["None yet."]
+    noted = [f"Note {f.id} ({f.kind}{_mark(f)}): {json.dumps(f.text, ensure_ascii=False)}" for f in facts] or [
+        "None yet."
+    ]
     text = "\n".join(
         [
             "The member's notes now:",

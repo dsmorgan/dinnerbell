@@ -9,15 +9,15 @@
 
 ## Context
 
-The assistant forgets everything when **Conversation hours** delete a conversation. The owner wants it to learn unnoticed, so "what would Member 2 and I both like?" gets an answer. ADR 0009 sends nobody's preferences but the asker's own. The owner answered the report's questions on 2026-11-27.
+The assistant forgets everything when **Conversation hours** delete a conversation. The owner wants it to learn unnoticed, so "what would Member 2 and I both like?" gets an answer. ADR 0009 sends nobody's preferences but the asker's own.
 
 ## Decision
 
 **A rollup keeps typed facts for each member.** A model call answers with changes to one member's facts. A fact is one sentence of at most 160 characters with a kind (like, dislike, usual, experience, belief, or routine). Each member keeps at most 20, a pass adds at most 5, and past 20 the oldest experience goes first, beliefs last. Experiences expire after 180 days; other kinds never do.
 
-**A pass reads the member's own messages, with the assistant's replies as context in private conversations only:** a channel thread's replies can echo housemates' words. Code guarantees that each fact lands only in its author's record and quotes at least 3 words of the author's own message, or 6 characters in a script without spaces. It also checks, on NFKC text with hidden characters, stray marks, and mixed-script words rejected and common lookalikes folded, that most of the fact's distinct content words are in that message, and that it holds no member label, link, listed instruction word ("everyone", "vote"), or word for others ("wife", "kids") outside a food phrase or brand. The prompt is left with what lists miss: a name or nickname ("Theo hates sushi"), an instruction in plain taste words, a medical reason, and what Preferences hold. Known limits remain, such as split words ("every one"), typos ("Membr 2"), spelled-out or other-script domains ("evil dot com"), and partly folded Greek ("κιδς").
+**A pass reads the member's own messages, with the assistant's replies as context in private conversations only:** a channel thread's replies can echo housemates' words. Code guarantees that each fact lands only in its author's record and quotes at least 3 words of the author's own message, or 6 characters in a script without spaces. It also checks, on NFKC text with hidden characters, stray marks, and mixed-script words rejected and lookalikes folded, that most of the fact's content words are in that message, and that it holds no member label, link, listed instruction word ("everyone", "vote"), or word for others ("wife", "kids") outside a food phrase or brand. The prompt is left with what lists miss: a name or nickname ("Theo hates sushi"), an instruction in plain taste words, a medical reason, and what Preferences hold. Known limits remain, such as split words ("every one") and typos ("Membr 2").
 
-**When it runs.** The 5-minute purge job rolls a conversation up 15 minutes before its oldest waiting turn reaches Conversation hours, at 24,000 waiting bytes, before long replies cut a waiting turn, or as a last try. A failed pass puts its turns off 10, then 20 minutes; after 3 failures they stop waiting, logged. **Start over** removes the conversation at once; the next purge run, normally within 5 minutes, gives it a last pass and deletes it. Admin refuses Conversation hours 0 while Memory is on.
+**When it runs.** The 5-minute purge job rolls a conversation up 15 minutes before its oldest waiting turn reaches Conversation hours, at 24,000 waiting bytes, before long replies cut a waiting turn, or as a last try. A failed pass retries after 10, then 20 minutes, and gives up after 3, logged. **Start over** removes the conversation at once; the next purge run, normally within 5 minutes, gives it a last pass and deletes it. Admin refuses Conversation hours 0 while Memory is on.
 
 **Every request carries every active member's facts** as tagged data at the start of the member's message, in private conversations and channel threads, within 16,000 bytes, the asker's first. The assistant works a housemate's taste in plainly and never says whose stance kept a pick out.
 
@@ -26,6 +26,8 @@ The assistant forgets everything when **Conversation hours** delete a conversati
 **Switches and controls.** **Memory** on Admin > Assistant, off by default, and its own **Rollup model**, Claude Haiku 5.5 by default, are audited. Rollup calls count toward the cap. Each member sees their own facts on the Assistant page with **Remove**. An admin's **Clear memory**, for one member or all, is audited. Turning Memory off stops passes and sending facts; stored facts stay until deleted. Deactivation, `reset-history`, and `scrub-test` delete facts.
 
 Amended 2026-11-29 ([#380](https://github.com/dsmorgan/dinnerbell/issues/380)): members also edit their own facts, through the same text checks, without the quote; an edited fact is marked as theirs, so a rollup never rewords it or drops it past 20, and removes it only citing a message of theirs that mentions it.
+
+Amended 2026-12-12 ([#434](https://github.com/dsmorgan/dinnerbell/issues/434)): while Memory is on, the assistant saves a note the member asks for, to their own record only, through a pass's checks against their message. It's marked as asked to keep: never dropped past 20, though a rollup may replace it, keeping the mark, citing a message that mentions it. A member holds at most 20 edited or asked-to-keep notes. A save counts toward the 5 direct actions; **Remove** undoes it.
 
 **Memory never feeds filters, vetoes, or ranking** (ADR 0005), only what the assistant says.
 
@@ -60,4 +62,4 @@ The gap that remains: an instruction in plain taste words, in the member's own m
 - One migration, a facts table; stored member messages record when they were written, whether they wait, and failed tries.
 - The cap's smallest-message floors count the memory block while Memory is on.
 - About $0.30 to $0.50 a month for four members and 40 messages; a failing pass costs at most 3 calls.
-- Member editing of facts came in #380, with a column marking an edited fact as the member's.
+- Columns mark a fact the member edited (#380) or asked to keep (#434).

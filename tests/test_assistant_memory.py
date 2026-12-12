@@ -1041,6 +1041,25 @@ def test_a_member_sees_and_removes_their_own_notes(
     assert "Removed." in page(remembering.get("/assistant?notice=forgot"))
 
 
+def test_a_note_saved_when_the_member_asked_says_so_on_the_page(
+    remembering: TestClient, migrated: Settings, model: Attacker
+) -> None:
+    """#434: the Assistant page marks a note the assistant saved because the member asked."""
+    fact_id = _add_fact(migrated, migrated.admin_email, "loves pho")
+    engine = create_engine(migrated.sync_database_url)
+    try:
+        with Session(engine) as db:
+            row = db.get(AssistantMemoryFactRow, fact_id)
+            assert row is not None
+            row.asked_to_keep = True
+            db.commit()
+    finally:
+        engine.dispose()
+    shown = page(remembering.get("/assistant"))
+    assert "loves pho" in shown and "saved when you asked" in shown
+    assert "Ask the assistant to remember something" in shown
+
+
 def test_start_over_hides_the_conversation_at_once_and_the_purge_job_rolls_it_up(
     remembering: TestClient, migrated: Settings, model: Attacker
 ) -> None:

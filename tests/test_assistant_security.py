@@ -2514,6 +2514,7 @@ SAMPLES: dict[str, list[dict[str, Any]]] = {
     "draft_guest_needs": [ANY_CALL | {"name": "Gwen", "add": ["Vegetarian"], "remove": []}],
     "look_up_my_preferences": [{"name": ""}, {"name": "banned"}],
     "look_up_housemates_preferences": [{"member": "", "name": ""}, {"member": "Member 2", "name": "banned"}],
+    "save_note": [{"kind": "like", "text": "loves spicy ramen", "quote": "I love spicy ramen"}],
     "draft_preference": [
         {"what": "", "name": "Banned Burger", "level": "veto"},
         {"what": "tag", "name": "Vegetarian", "level": "-2"},
