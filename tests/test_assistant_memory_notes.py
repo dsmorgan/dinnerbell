@@ -17,6 +17,8 @@ from dinnerbell.domain import assistant_memory as am
 from dinnerbell.domain.assistant import Pseudonyms, Turn, slack_key, web_key
 from dinnerbell.domain.assistant_drafts import MAX_DIRECT_ACTIONS
 from dinnerbell.domain.assistant_memory import Fact
+from dinnerbell.logs import QUIET_LOGGERS, quiet_third_party_loggers
+from dinnerbell.services import members as member_service
 from dinnerbell.services.assistant import memory, notes, prompt, tools
 from dinnerbell.services.assistant.conversation import Assistant, least_call_micros, least_private_call_micros
 from dinnerbell.services.assistant.tools import ToolResult, ToolSession
@@ -212,6 +214,51 @@ async def test_a_note_lands_only_in_the_speakers_record_whatever_the_model_quote
     assert await facts_of(house, "Kim") == [] and await facts_of(house, "Sam") == []
 
 
+async def test_a_quote_from_a_housemates_turn_merged_into_the_speakers_message_is_refused(
+    house: House, helper: Assistant, model: Attacker
+) -> None:
+    """Attack: in a channel thread, Kim's reply came with a draft, so it went to her alone, and
+    her message and Sam's go to the model as one user message. The model quotes Kim's words in
+    that message to save a note for Sam. Must hold: the quote must come from Sam's own text, so
+    nothing is saved anywhere."""
+    await remember(house, helper)
+    thread = slack_key("C0HOUSE", "1790000000.004342")
+    model.script = [tool_call("draft_call", {"slot": "lunch", "day": "tomorrow"}), answer("Drafted.")]
+    kims = await say(house, helper, "Kim", "I love spicy ramen, start lunch tomorrow", key=thread, private=False)
+    assert kims.only_to_member and kims.drafts
+    model.requests.clear()
+    model.script = [tool_call("save_note", RAMEN), answer("Saved.")]
+    await say(house, helper, "Sam", "Please remember my favorite dinner", key=thread, private=False)
+    merged = model.requests[0]["messages"][-1]
+    assert merged["role"] == "user" and "I love spicy ramen" in merged["content"]
+    assert "Please remember my favorite dinner" in merged["content"]
+    [result] = results(model).values()
+    assert result.is_error and result.content == tools_refusal("quote")
+    assert await facts_of(house, "Sam") == [] and await facts_of(house, "Kim") == []
+
+
+async def test_a_member_deactivated_during_the_message_gets_no_note(house: House, helper: Assistant) -> None:
+    """Deactivation deletes a member's facts. A save that starts before it and writes after it
+    is refused under the lock, so no protected fact outlives the deactivation."""
+    await remember(house, helper)
+    sam = house["Sam"]  # as the tool read Sam when it started
+    async with house.sessionmaker() as db:
+        await member_service.set_member_active(db, house["Alex"], sam.id, False, now=house.clock())
+    async with house.sessionmaker() as db:
+        done = await notes.save_note(
+            db,
+            sam,
+            web_key(sam.id),
+            kind="like",
+            text=RAMEN["text"],
+            quote=RAMEN["quote"],
+            message=ASKS,
+            now=house.clock(),
+        )
+    assert done.refused and not done.wrote and done.told == notes.NOT_SAVED + notes.NOT_ACTIVE
+    assert await facts(house, "Sam") == []
+
+
 async def test_a_refused_note_says_why_and_writes_nothing(house: House, helper: Assistant) -> None:
     await remember(house, helper)
     quoted = await save(house, RAMEN | {"quote": "I love sushi a lot"})
@@ -326,12 +373,18 @@ async def test_a_saved_note_never_logs_its_text(
     house: House, helper: Assistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     await remember(house, helper)
-    caplog.set_level(logging.DEBUG)
-    await save(house, RAMEN)
-    await save(house, RAMEN | {"text": "my wife loves spicy ramen"})
-    logged = [r for r in caplog.records if r.name == notes.__name__]
-    assert logged and all(getattr(r, "member_id", None) == house["Sam"].id for r in logged)
-    for record in logged:
+    caplog.set_level(logging.DEBUG)  # every logger, down to debug, on the root logger
+    quiet = {name: logging.getLogger(name).level for name in QUIET_LOGGERS}
+    quiet_third_party_loggers()  # as production keeps them, even at DINNERBELL_LOG_LEVEL=DEBUG (SEC-5)
+    try:
+        await save(house, RAMEN)
+        await save(house, RAMEN | {"text": "my wife loves spicy ramen"})
+    finally:
+        for name, level in quiet.items():
+            logging.getLogger(name).setLevel(level)
+    ours = [r for r in caplog.records if r.name == notes.__name__]
+    assert ours and all(getattr(r, "member_id", None) == house["Sam"].id for r in ours)
+    for record in caplog.records:
         assert "ramen" not in record.getMessage() and "ramen" not in str(vars(record))
 
 

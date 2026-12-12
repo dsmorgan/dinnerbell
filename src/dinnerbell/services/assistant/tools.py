@@ -1657,7 +1657,7 @@ def _string(raw: Mapping[str, Any], name: str, most: int) -> str:
 async def save_note_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
     _fields(raw, "kind", "text", "quote")
     kind = _enum(raw, "kind", list(KINDS))
-    text = _string(raw, "text", MAX_FACT_CHARS * 2)
+    text = _string(raw, "text", MAX_FACT_CHARS)
     quote = _string(raw, "quote", MAX_QUOTE_CHARS)
     if not ctx.session.message:
         raise ToolRefusal(NO_MESSAGE)
@@ -1692,7 +1692,7 @@ SAVE_NOTE = Tool(
         "type": "object",
         "properties": {
             "kind": {"type": "string", "enum": list(KINDS), "description": "What the note is."},
-            "text": {"type": "string", "description": "The note."},
+            "text": {"type": "string", "description": f"The note, at most {MAX_FACT_CHARS} characters."},
             "quote": {"type": "string", "description": "The member's exact words that say it."},
         },
         "required": ["kind", "text", "quote"],

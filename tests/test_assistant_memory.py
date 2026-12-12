@@ -1056,7 +1056,7 @@ def test_a_note_saved_when_the_member_asked_says_so_on_the_page(
     finally:
         engine.dispose()
     shown = page(remembering.get("/assistant"))
-    assert "loves pho" in shown and "saved when you asked" in shown
+    assert "loves pho" in shown and "kept at your request" in shown
     assert "Ask the assistant to remember something" in shown
 
 
