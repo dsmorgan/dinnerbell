@@ -25,11 +25,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.meals import household_settings
 from dinnerbell.db.memory import MemoryRepository
+from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.assistant import assistant_settings
 from dinnerbell.domain.assistant_memory import (
     ADDED,
     FULL,
-    HELD,
     KIND_LABELS,
     MARKED,
     MAX_FACT_CHARS,
@@ -76,6 +76,7 @@ FULL_REASON = (
     "remove one on the Assistant page, then ask again."
 )
 MEMORY_OFF = "Memory is off now, so Dinnerbell keeps no new notes."
+NOT_ACTIVE = "the member is no longer an active member of the household."
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,10 +95,11 @@ async def save_note(
 ) -> NoteSaved:
     """Save ``text`` as a ``kind`` fact the member asked to keep, in ``member``'s own record,
     from their ``message`` in the conversation ``key``. Refused, with the reason for the model,
-    when a check refuses it, when Memory is off, or when their record holds ``MAX_PROTECTED``
-    protected facts already. An exact repeat of a fact they have changes nothing but its mark.
-    Reads the settings and the record under the write lock, so a save never races a rollup or
-    another save."""
+    when a check refuses it, when Memory is off, when they're no longer an active member, or
+    when their record holds ``MAX_PROTECTED`` protected facts already. An exact repeat of a fact
+    they have changes nothing but its mark. Reads the settings, the member, and the record under
+    the write lock, so a save never races a rollup, another save, or a deactivation, which
+    deletes the member's facts."""
     cleaned = clean(text)
     problem = note_problem(kind, cleaned, quote, message)
     if problem is not None:
@@ -108,13 +110,18 @@ async def save_note(
         settings = assistant_settings(await household_settings(db, member.household_id))
         if not settings.remembers:
             return NoteSaved(NOT_SAVED + MEMORY_OFF, refused=True)
+        fresh = await MemberRepository(db).get(member.household_id, member.id)
+        if fresh is None or not fresh.is_member:
+            log.info("assistant memory note refused", extra={"member_id": member.id, "reason": "not active"})
+            return NoteSaved(NOT_SAVED + NOT_ACTIVE, refused=True)
         facts = await memory.facts(member.household_id, now, member.id)
         found = save(facts, str(kind), cleaned, now)
         if found.outcome == FULL:
             log.info("assistant memory note refused", extra={"member_id": member.id, "reason": "full"})
             return NoteSaved(NOT_SAVED + FULL_REASON, refused=True)
+        wrote = found.outcome == ADDED
         if found.outcome == MARKED and found.fact_id is not None:
-            await memory.mark_asked_to_keep(member.household_id, member.id, found.fact_id)
+            wrote = await memory.mark_asked_to_keep(member.household_id, member.id, found.fact_id)
         if found.outcome == ADDED:
             await memory.delete(member.household_id, found.removed, member_id=member.id)
             await memory.add(
@@ -130,13 +137,13 @@ async def save_note(
         await db.commit()
     log.info(
         "assistant memory note saved at the member's request",
-        extra={"member_id": member.id, "outcome": found.outcome, "pushed_out": len(found.removed)},
+        extra={"member_id": member.id, "outcome": found.outcome, "wrote": wrote, "pushed_out": len(found.removed)},
     )
-    if found.outcome == HELD:
-        return NoteSaved(f"Already kept: the member's notes hold that already. {PAGE}")
-    if found.outcome == MARKED:
+    if found.outcome == MARKED and wrote:
         return NoteSaved(
             f"Already kept: the member's notes hold that already, now as one they asked to keep. {PAGE}", wrote=True
         )
+    if found.outcome != ADDED:  # held already, or marked by nothing
+        return NoteSaved(f"Already kept: the member's notes hold that already. {PAGE}")
     shown = json.dumps(cleaned, ensure_ascii=False)
     return NoteSaved(f"Saved, as a {KIND_LABELS[str(kind)]} note: {shown}. {PAGE}", wrote=True)
