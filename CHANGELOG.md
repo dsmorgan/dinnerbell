@@ -6,6 +6,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-12
+
 ### Added
 
 - **The assistant saves a note when you ask it to remember something** (#434, [ADR 0012](docs/adr/0012-assistant-memory.md) as amended). With Memory on, say "Remember that I like pizza on Friday nights" and it saves the note to your own notes at once, in a direct message, on the Assistant page, or in a channel thread, and says so. If it can't, it says why, such as a note about someone else or one your message doesn't say. The note shows on the Assistant page right away, marked "kept at your request", and **Remove** takes it back. It's checked as a rollup's note is, against the message you sent, and it only ever goes in your own notes. It's never pushed out to make room, but a later rollup may reword it when you say nearly the same again, and a note about how a meal went still expires after 180 days. You can keep at most 20 notes you edited or asked for, and one message saves at most 3, each counted toward the 5 things a message does at once. The assistant is told to save a note only when you ask; Dinnerbell may still keep notes in the background as before. See [What the assistant remembers](docs/members.md#what-the-assistant-remembers).
@@ -957,7 +959,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.25.0
 [0.24.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.24.0
 [0.23.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.23.0
 [0.22.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.22.0
