@@ -72,10 +72,12 @@ def test_without_slack_only_the_web_app_is_allowed() -> None:
         check_notify_via(person(slack_user_id="U03KIM"), chosen)
 
 
-def test_guests_stay_on_slack_and_choose_nothing() -> None:
-    for slack in (None, "U05PAT"):
-        guest = person(role=Role.GUEST, email=None, slack_user_id=slack, notify_via=NotifyVia.WEB)
-        assert guest.delivery is NotifyVia.SLACK
+def test_guests_choose_nothing_and_slack_never_skips_them() -> None:
+    """#437: a guest without Slack gets pushes only, and one with Slack keeps Slack and gets pushes
+    too, whatever is stored. Slack's direct messages to a guest go as before."""
+    for slack, delivery in ((None, NotifyVia.WEB), ("U05PAT", NotifyVia.BOTH)):
+        guest = person(role=Role.GUEST, email=None, slack_user_id=slack, notify_via=NotifyVia.SLACK)
+        assert guest.delivery is delivery
         assert notify_choices(guest) == ()
         with pytest.raises(MemberRuleViolation, match="Guests"):
             check_notify_via(guest, NotifyVia.SLACK)

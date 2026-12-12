@@ -71,19 +71,20 @@ def test_every_kind_is_classified_on_purpose() -> None:
         "monthly_recap",
         "schedule_changed",
         "call_updated",
-        "guest_invited",
         "offer_full",
         "link_needed",
     ):
         assert not push.pushes(kind)
 
 
-def test_a_direct_message_pushes_to_its_recipient_and_a_guests_to_the_inviter() -> None:
+def test_a_direct_message_pushes_to_its_recipient_and_a_guests_to_the_inviter_and_the_guest() -> None:
     reminder = note.ResponseReminder(EVENT, KIM)
     assert push.audience(reminder) == (KIM.id,)
     pat = note.PersonInfo(99, "Pat")
     made = note.AssignmentMade(EVENT, 1, pat, (AssignmentRole.PICKUP,), DECISION, via=SAM)
-    assert push.audience(made) == (SAM.id,)  # the member answering for the guest, as Slack's
+    # The member answering for the guest, as Slack's, and the guest's own devices (#437).
+    assert push.audience(made) == (SAM.id, pat.id)
+    assert push.audience(note.GuestInvited(EVENT, pat, SAM)) == (pat.id,)
     assert push.audience(note.OfferFull(EVENT, KIM, OFFER)) == ()  # not a kind that pushes
 
 
@@ -111,6 +112,50 @@ def test_only_active_members_on_the_web_app_or_both_want_pushes() -> None:
     assert not push.wants_push(person(slack_user_id="U03KIM", notify_via=NotifyVia.SLACK), "call_opened")
     assert not push.wants_push(person(active=False), "call_opened")
     assert not push.wants_push(person(role=Role.GUEST, email=None), "call_opened")
+    assert not push.wants_push(person(role=Role.GUEST, email=None), "call_opened", invited=True)
+
+
+GUEST = person(id=9, role=Role.GUEST, email=None)
+
+
+@pytest.mark.parametrize("kind", sorted(push.PUSHED_KINDS))
+def test_a_guest_gets_a_push_only_of_their_kinds_and_only_when_invited(kind: str) -> None:
+    """The owner's rule (#437): a guest never sees, or gets notified about, a call they aren't
+    invited to. Uninvited, a guest gets no push of any kind, with Slack or without; invited, only
+    the kinds in ``GUEST_PUSHES``; removed, nothing."""
+    for guest in (GUEST, replace(GUEST, slack_user_id="U07PAT")):
+        assert not push.wants_push(guest, kind)
+        assert not push.wants_push(guest, kind, invited=False)
+        assert push.wants_push(guest, kind, invited=True) is (kind in push.GUEST_PUSHES)
+        assert not push.wants_push(replace(guest, active=False), kind, invited=True)
+
+
+def test_a_guest_never_gets_a_push_about_a_call_they_may_not_be_invited_to() -> None:
+    assert push.GUEST_PUSHES < push.PUSHED_KINDS
+    never = {"call_opened", "proposals_ready", "picks_shuffled", "call_abandoned", "offer_posted"}
+    assert not push.GUEST_PUSHES & never
+    assert not push.GUEST_PUSHES & {"guest_joined", "feedback_reminder", "roles_to_choose", "role_vacated"}
+    assert push.DIRECT_PUSHES | {"decision_made", "event_cancelled"} >= push.GUEST_PUSHES
+
+
+def test_a_guest_has_no_choice_of_where_dinnerbell_reaches_them() -> None:
+    assert GUEST.delivery is NotifyVia.WEB  # without Slack: pushes only
+    assert replace(GUEST, slack_user_id="U07PAT").delivery is NotifyVia.BOTH  # Slack, and pushes too
+
+
+def test_a_guests_invitation_names_the_meal_and_nobody() -> None:
+    shown = push.message(note.GuestInvited(EVENT, PAT, SAM), NOW)
+    assert (shown.title, shown.body, shown.path) == (
+        "Dinner: you're invited",
+        "You're invited to dinner today. Answers close at 4:30 PM.",
+        "/events/7",
+    )
+    assert "Sam" not in shown.body and shown.tag is None
+    made = note.AssignmentMade(EVENT, 1, PAT, (AssignmentRole.PICKUP,), DECISION, via=SAM)
+    assert push.message(made, NOW, to=PAT.id).title == "Dinner: you're picking up"
+    assert push.message(made, NOW, to=SAM.id).title == "Dinner: your guest is picking up"
+    moved = note.PlaceChanged(EVENT, PAT, "Taqueria", DECISION, SAM, NOW, via=SAM, ended_roles=(AssignmentRole.PICKUP,))
+    assert push.message(moved, NOW, to=PAT.id).body.endswith("You're no longer picking up.")
 
 
 def test_muted_reminders_dont_push_but_everything_else_does() -> None:
@@ -257,6 +302,7 @@ SAMPLES: dict[str, note.Notification] = {
         note.GoingOutToChoose(EVENT, KIM, NOW + timedelta(minutes=15), 2),
         note.GoingOutNoPlace(EVENT, KIM),
         note.GoingOutAtHome(EVENT, KIM, NOW),
+        note.GuestInvited(EVENT, KIM, SAM),
     )
 }
 """One of each kind that pushes."""
@@ -319,7 +365,12 @@ def test_the_new_direct_messages_say_what_happened_to_the_member() -> None:
     assert push.message(back, NOW).title == "Dinner: you're back in"
     assert push.message(SAMPLES["assignment_cancelled"], NOW).body == "You're no longer cooking."
     guest = note.AssignmentCancelled(EVENT, PAT, (AssignmentRole.PICKUP,), DECISION, via=KIM)
-    assert push.audience(guest) == (KIM.id,) and push.message(guest, NOW).body == "Your guest is no longer picking up."
+    assert (
+        push.audience(guest) == (KIM.id, PAT.id)
+        and push.message(guest, NOW).body == "Your guest is no longer picking up."
+    )
+    assert push.message(guest, NOW, to=PAT.id).body == "You're no longer picking up."  # the guest's own (#437)
+    assert push.message(guest, NOW, to=KIM.id).body == "Your guest is no longer picking up."
     assert "called off" in push.message(SAMPLES["started_call_cancelled"], NOW).title
     rerun = note.AssignmentCancelled(replace(EVENT, replaced=True), KIM, (AssignmentRole.PICKUP,), DECISION, SAM)
     assert push.audience(rerun) == (KIM.id,)  # an admin's re-run (FR-6) tells them as a call-off does

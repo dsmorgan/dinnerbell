@@ -32,6 +32,7 @@ from dinnerbell.db.events import (
 from dinnerbell.db.meals import household_settings
 from dinnerbell.db.outbox import OutboxRepository
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository, SessionRepository
+from dinnerbell.db.sign_in_codes import SignInCodeRepository
 from dinnerbell.domain import notifications as note
 from dinnerbell.domain.catalog import TagKind
 from dinnerbell.domain.events import (
@@ -69,7 +70,7 @@ from dinnerbell.domain.members import (
 from dinnerbell.domain.ranking import join_names
 from dinnerbell.services import activity, contributions
 from dinnerbell.services import call_context as cc
-from dinnerbell.services.call_context import load, locked_event, publish
+from dinnerbell.services.call_context import load, locked_event, publish, publish_push_only
 from dinnerbell.services.common import audit, require_admin
 from dinnerbell.services.errors import Forbidden, NotFound
 from dinnerbell.services.preferences import member_for_admin
@@ -157,13 +158,16 @@ async def invite(
             raise EventRuleViolation(f"{guest.display_name} is invited already.", code="already_invited")
         ctx = await load(db, event)
         sent: list[note.Notification] = []
+        invitation = note.GuestInvited(cc.event_info(ctx), ctx.person(guest.id), ctx.person(actor.id), now)
         if guest.is_registered_guest:
-            sent.append(note.GuestInvited(cc.event_info(ctx), ctx.person(guest.id), ctx.person(actor.id), now))
+            sent.append(invitation)
         else:
             answer = with_status(ctx.response_of(guest.id), guest.id, Status.IN, now)
             await ResponseRepository(db).save(actor.household_id, event.id, answer, now)
             ctx = await load(db, event)
         await publish(db, ctx, cc.call_updated(ctx), *sent, now=now)
+        if not guest.is_registered_guest:  # their invitation, as a push only (#437)
+            await publish_push_only(db, ctx, invitation, now=now)
         invited: dict[str, object] = {"guest_id": guest.id, "registered": guest.is_registered_guest, "new": created}
         await audit(db, actor.household_id, actor, "event.guest_invited", f"event:{event.id}", invited, now)
         activity.action(db, "invite", event, actor, guest_id=guest.id, guest=guest.display_name, new_guest=created)
@@ -612,6 +616,8 @@ async def promote(
     # A guest's dietary needs come along: a need ("must be nut-free") has no exact veto to turn
     # into, so it stays a need, a hard constraint for members too, set on Preferences.
     updated = await members.update(actor.household_id, guest.id, now, role=role, email=clean, slack_email=None)
+    # A code made for them as a guest never signs in the member (#437).
+    await SignInCodeRepository(db).delete_for_member(guest.id)
     await contributions.catch_up(db, updated, now=now)  # an unregistered guest earned none (#201)
     payload = {"to": role.value}
     await audit(db, actor.household_id, actor, "member.promoted", f"member:{guest.id}", payload, now)
@@ -710,6 +716,7 @@ async def fold_into_member(
     members, slack_id = MemberRepository(db), guest.slack_user_id
     await members.update(guest.household_id, guest.id, now, slack_user_id=None, oidc_subject=None, active=False)
     await SessionRepository(db).delete_for_member(guest.id)
+    await SignInCodeRepository(db).delete_for_member(guest.id)  # #437
     folded = target
     if slack_id is not None:
         folded = await members.update(
@@ -737,12 +744,14 @@ def _link_target(member: Member) -> bool:
 
 
 async def remove(db: AsyncSession, actor: Member, guest_id: int, *, now: datetime) -> Member:
-    """An admin removes a guest: they're deactivated, signed out, and refused if they try to
-    join from the channel again (#38 addendum). Their history stays. Audited."""
+    """An admin removes a guest: they're deactivated, signed out, their unused sign-in code
+    deleted (#437), and refused if they try to join from the channel again (#38 addendum). Their
+    history stays. Audited."""
     require_admin(actor, MANAGE_GUESTS)
     guest = await _guest(db, actor, guest_id)
     updated = await MemberRepository(db).update(actor.household_id, guest.id, now, active=False, join_refused=True)
-    await SessionRepository(db).delete_for_member(guest.id)
+    await SessionRepository(db).delete_for_member(guest.id)  # and so their devices' notifications
+    await SignInCodeRepository(db).delete_for_member(guest.id)  # #437
     await leave_open_calls(db, guest, now, event_ids=await invited_events(db, guest))
     await audit(db, actor.household_id, actor, "guest.removed", f"member:{guest.id}", {}, now)
     await db.commit()

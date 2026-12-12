@@ -9,9 +9,10 @@
   <h2 id="installed-heading">You're in the app</h2>
   <p>Dinnerbell is on your Home Screen. Open it from there.</p>
 </section>
-{#- Turn on notifications (spec 6.15): the tap iOS requires. Signed-in members only: guests never
-    get pushes. push.js shows the card and what fits this device. -#}
-{% if principal and not principal.member.is_guest and push_key %}
+{#- Turn on notifications (spec 6.15): the tap iOS requires. Signed-in members and guests (#437),
+    whose pushes are only about calls they're invited to. push.js shows the card and what fits
+    this device. -#}
+{% if principal and push_key %}
 <section class="card stack" id="notifications" aria-labelledby="notifications-heading" hidden>
   <h2 id="notifications-heading">Notifications</h2>
   {% include "_push_controls.html" %}

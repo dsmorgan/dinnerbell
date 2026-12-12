@@ -112,6 +112,17 @@
     </div>
     <div class="member-actions">
       {% if g.active %}
+      {#- A guest signs in with a code like a member (#437), and sees only the calls they're invited to. -#}
+      {% if codes_on %}
+      <form method="post" action="/admin/members/{{ g.id }}/sign-in-code" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="button small admin">{{ key_icon() }}Sign-in code</button>
+      </form>
+      {% endif %}
+      <form method="post" action="/admin/members/{{ g.id }}/sign-out" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="button small admin">{{ key_icon() }}Sign out everywhere</button>
+      </form>
       <form method="post" action="/admin/guests/{{ g.id }}/remove" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="button small danger">{{ key_icon() }}Remove</button>

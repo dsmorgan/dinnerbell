@@ -13,7 +13,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dinnerbell.db.meals import household_settings
-from dinnerbell.db.models import OutboxRow, PushRow, PushSubscriptionRow
+from dinnerbell.db.models import InvitationRow, OutboxRow, PushRow, PushSubscriptionRow
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain import push
 from dinnerbell.domain.notifications import Notification
@@ -83,7 +83,8 @@ async def queue_pushes(
 ) -> int:
     """Queue one push per device of each member ``notification`` concerns who wants it, keyed by
     the outbox row and the device, in the caller's transaction. Nothing for a kind that doesn't
-    push, or while the household's web app is off. Returns how many rows it added."""
+    push, or while the household's web app is off. A guest gets one only while they're invited
+    to the notification's call (#437, ``invited``). Returns how many rows it added."""
     if not push.pushes(notification.kind):
         return 0
     if (await household_settings(session, household_id)).get(WEB_APP_SETTING) is not True:
@@ -92,7 +93,10 @@ async def queue_pushes(
     members = MemberRepository(session)
     for member_id in push.audience(notification):
         member = await members.get(household_id, member_id)
-        if member is not None and push.wants_push(member, notification.kind):
+        if member is None:
+            continue
+        guest_invited = member.is_guest and await invited(session, household_id, member_id, notification)
+        if push.wants_push(member, notification.kind, invited=guest_invited):
             wanted.append(member_id)
     if not wanted:
         return 0
@@ -120,6 +124,23 @@ async def queue_pushes(
         )
         added += _rowcount(result)
     return added
+
+
+async def invited(session: AsyncSession, household_id: int, guest_id: int, notification: Notification) -> bool:
+    """Whether ``guest_id`` is invited, now, to the call ``notification`` is about (#437). False
+    for a notification about no call. ``domain.push.wants_push`` sends a guest nothing without
+    this, so a guest never gets a push about a call they aren't invited to."""
+    event_id = push.call_of(notification)
+    if event_id is None:
+        return False
+    found = await session.scalar(
+        select(InvitationRow.id).where(
+            InvitationRow.household_id == household_id,
+            InvitationRow.event_id == event_id,
+            InvitationRow.guest_id == guest_id,
+        )
+    )
+    return found is not None
 
 
 class PushRepository:

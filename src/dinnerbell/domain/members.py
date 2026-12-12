@@ -132,10 +132,12 @@ class Member:
         Slack user gets their choice, Both until they make one, so Slack keeps reaching them and
         a device they turn notifications on for gets pushes too. A member without one gets the
         web app, the only choice they have, so linking them to Slack later moves them to Both
-        unless they chose otherwise while linked before. A guest stays on Slack: guests never
-        get pushes, and what Slack sends them doesn't change."""
+        unless they chose otherwise while linked before. A guest has no choice (#437): one with
+        Slack is on Both, so Slack still reaches them and a device they turn notifications on for
+        gets pushes, and one without is on the web app. ``domain.push`` limits a guest's pushes
+        to the calls they're invited to."""
         if self.is_guest:
-            return NotifyVia.SLACK
+            return NotifyVia.WEB if self.slack_user_id is None else NotifyVia.BOTH
         if self.slack_user_id is None:
             return NotifyVia.WEB
         return self.notify_via or NotifyVia.BOTH
@@ -273,6 +275,6 @@ def notify_choices(member: Member) -> tuple[NotifyVia, ...]:
 def check_notify_via(member: Member, choice: NotifyVia) -> None:
     """Raise MemberRuleViolation unless ``member`` may choose ``choice``."""
     if member.is_guest:
-        raise MemberRuleViolation("Guests get what Dinnerbell sends them in Slack.")
+        raise MemberRuleViolation("Guests don't choose where Dinnerbell reaches them.")
     if choice not in notify_choices(member):
         raise MemberRuleViolation(SLACK_LESS_CHOICE)

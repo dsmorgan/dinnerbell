@@ -5,7 +5,8 @@ draining the push queue through a ``domain.push.PushSender``.
 The push queue is apart from the Slack outbox, so an outage of either never delays the other.
 ``OutboxRepository.enqueue_with_push`` fills it; this drains it. Each row is claimed with a lease,
 as the outbox's are, and checked just before it's sent: the switch is on, the member is active
-and still on **Web app** or **Both**, and the call hasn't moved past it. A row that fails a check
+and still on **Web app** or **Both**, a guest is still invited to the call (#437), and the call
+hasn't moved past it. A row that fails a check
 closes unsent. Logs carry the subscription's ID and the member's, never the endpoint, which
 identifies the device.
 """
@@ -24,7 +25,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.events import EventRepository
 from dinnerbell.db.meals import household_settings
-from dinnerbell.db.push import PushRepository, QueuedPush, rejected_burst, rejected_recently, without_push_settings
+from dinnerbell.db.push import (
+    PushRepository,
+    QueuedPush,
+    invited,
+    rejected_burst,
+    rejected_recently,
+    without_push_settings,
+)
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain import push
 from dinnerbell.domain.members import Member
@@ -32,7 +40,7 @@ from dinnerbell.domain.notifications import DecisionMade, GoingOutNominated, Not
 from dinnerbell.domain.push import Outcome, PushSender
 from dinnerbell.services import outbox
 from dinnerbell.services.clock import Clock
-from dinnerbell.services.common import require_member
+from dinnerbell.services.errors import Forbidden
 from dinnerbell.services.web_app import require_web_app, web_app_enabled
 
 log = logging.getLogger(__name__)
@@ -55,7 +63,7 @@ EXPIRED = "expired: queued more than 24 hours ago, not sent late"
 UNKNOWN_SERVICE = "refused: not a known push service"
 NOT_THEIR_DEVICE = "skipped: the device belongs to someone else now"
 GAVE_UP = "gave up: its claims kept running out"
-GUESTS_DONT = "Guests can't turn on notifications."
+NOT_ACTIVE = "Only someone active in the household can turn on notifications."
 ROUTINE_CLOSES = ("skipped", "superseded")
 """How the reasons start when a push closes unsent with nothing wrong: the member doesn't want
 it now, or the call moved on. Admin > Health leaves these out of its failed notifications."""
@@ -69,9 +77,11 @@ async def subscribe(
 ) -> int:
     """Turn on notifications for the actor's device (spec 6.15), through their session
     ``session_id``: when the session ends, so do the device's notifications. NotFound while the
-    switch is off, Forbidden for a guest, and ``push.InvalidSubscription`` for an endpoint that
-    isn't a known push service's or keys that can't work. Returns the subscription's ID."""
-    require_member(actor, GUESTS_DONT)
+    switch is off, and ``push.InvalidSubscription`` for an endpoint that isn't a known push
+    service's or keys that can't work. A guest may turn them on too (#437): what they get is
+    limited to the calls they're invited to (``domain.push.wants_push``). Returns the
+    subscription's ID."""
+    _require_active(actor)
     await require_web_app(db, actor.household_id)
     try:
         keys = push.check_subscription(endpoint, p256dh, auth)
@@ -94,7 +104,7 @@ async def subscribe(
 async def unsubscribe(db: AsyncSession, actor: Member, endpoint: str) -> bool:
     """Turn notifications off for the actor's device, with whatever is queued for it. Returns
     whether there was one. NotFound while the switch is off."""
-    require_member(actor, GUESTS_DONT)
+    _require_active(actor)
     await require_web_app(db, actor.household_id)
     if len(endpoint) > push.MAX_ENDPOINT_LENGTH:
         return False  # never stored
@@ -103,6 +113,12 @@ async def unsubscribe(db: AsyncSession, actor: Member, endpoint: str) -> bool:
     if removed:
         log.info("push subscription removed", extra={"member_id": actor.id})
     return removed
+
+
+def _require_active(actor: Member) -> None:
+    """A member, an admin, or a guest, as long as they're active."""
+    if not actor.active:
+        raise Forbidden(NOT_ACTIVE)
 
 
 async def switched_off(db: AsyncSession, household_id: int) -> None:
@@ -294,7 +310,7 @@ async def _prepare(
             return
         at = clock()
         coordinating = await _coordinating(db, queued, notification)
-        body = push.message(notification, at, coordinating=coordinating).payload(base_url)
+        body = push.message(notification, at, coordinating=coordinating, to=queued.member_id).payload(base_url)
         built.append(
             _Ready(
                 queued, token, body, push.ttl(notification, at), push.urgency(queued.kind), push.topic_for(notification)
@@ -342,9 +358,13 @@ async def _checked(db: AsyncSession, queued: QueuedPush, now: datetime) -> Notif
     if owner != queued.member_id:  # signed in as someone else since it was queued
         return NOT_THEIR_DEVICE
     member = await MemberRepository(db).get(queued.household_id, queued.member_id)
-    if member is None or not push.wants_push(member, queued.kind):
+    if member is None:
         return NOT_WANTED
     notification = from_payload(queued.kind, queued.payload)
+    # A guest's invitation is read again now: one taken off the call since gets nothing (#437).
+    guest_invited = member.is_guest and await invited(db, queued.household_id, member.id, notification)
+    if not push.wants_push(member, queued.kind, invited=guest_invited):
+        return NOT_WANTED
     if queued.kind in push.DIRECT_PUSHES:
         current = await outbox.as_it_stands(db, notification)
         if isinstance(current, str):

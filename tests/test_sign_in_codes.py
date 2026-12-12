@@ -326,13 +326,14 @@ def test_a_new_code_replaces_the_old_one_whoever_made_it(
     redeem(phone, by_sam)
 
 
-def test_guests_and_deactivated_members_get_no_code(
+def test_deactivated_members_and_removed_guests_get_no_code(
     on: TestClient, provider: FakeProvider, sam: int, migrated: Settings
 ) -> None:
     assert submit(on, "/admin/guests", {"display_name": "Pat"}).status_code == 303
     pat = next(m for m in rows(migrated, MemberRow) if m.display_name == "Pat").id
+    assert submit(on, f"/admin/guests/{pat}/remove").status_code == 303
     refused = submit(on, f"/admin/members/{pat}/sign-in-code")
-    assert refused.status_code == 400 and "Guests can't sign in with a code." in page(refused)
+    assert refused.status_code == 400 and "Reactivate them first." in page(refused)
     assert f"/admin/members/{pat}/sign-in-code" not in on.get("/admin/members").text
     assert submit(on, f"/admin/members/{sam}/deactivate").status_code == 303
     refused = submit(on, f"/admin/members/{sam}/sign-in-code")
@@ -452,8 +453,9 @@ def test_a_member_deactivated_after_their_code_was_made_cant_use_it(
     assert sessions_of(migrated, sam) == [] and audits(migrated, "member.signed_in_with_code") == []
 
 
-def test_a_guests_code_never_signs_in(on: TestClient, migrated: Settings, clock: FakeClock) -> None:
-    """No route makes one, but if a row ever names a guest, both steps refuse it."""
+def test_a_members_code_never_signs_in_a_guest(on: TestClient, migrated: Settings, clock: FakeClock) -> None:
+    """A code hashed as a member's that names a guest, as one would after any path that changed a
+    member into a guest without deleting the code: both steps refuse it (#437)."""
     assert submit(on, "/admin/guests", {"display_name": "Pat"}).status_code == 303
     pat = next(m for m in rows(migrated, MemberRow) if m.display_name == "Pat").id
     code = "ABCDEFGHJK"

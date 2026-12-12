@@ -1236,10 +1236,12 @@ async def change_place(
         was = cc.item_info(ctx, old).name if moves else None
         ctx = await cc.load(db, event)
         everyone: list[note.PlaceChanged] = []
+        guests_only: list[note.PlaceChanged] = []
         if was is not None and cc.before_the_meal(event, now):
             has_message = set(made) - {handing_to}
             ended = {} if was_pending else lost  # they hadn't been told they had those
             everyone = cc.place_changed(ctx, was, actor, now, has_message=has_message, ended=ended)
+            guests_only = cc.place_changed(ctx, was, actor, now, has_message=has_message, ended=ended, push_only=True)
         said = {message.member.id for message in everyone}
         # Whoever else lost a role hears as usual, such as someone who isn't in, unless the message
         # would go through the person who just made the change.
@@ -1258,6 +1260,7 @@ async def change_place(
             now=now,
         )
         await publish(db, ctx, *cc.messages_for_state(ctx), *everyone, *told, now=now)
+        await cc.publish_push_only(db, ctx, *guests_only, now=now)
         dropped = [role.value for role in before if role not in roles]
         payload = {
             "from_item_id": old.item_id,

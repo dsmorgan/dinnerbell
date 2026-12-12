@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Sign in with a code (FR-53, ADR 0010, spec 6.15).
 
-An admin makes a code for any active member, admins included, on Admin > Members; a signed-in
-member makes one for themselves on Preferences. A new code replaces the member's old one,
-whoever made it. Guests and deactivated members never get one. The code is shown once and
+An admin makes a code for any active member, admins included, or active guest (#437), on Admin >
+Members; a signed-in member makes one for themselves on Preferences. Guests never make their
+own. A new code replaces the member's old one, whoever made it. Deactivated members and removed
+guests never get one, and a change of role deletes it (``services.members``,
+``services.guests``), so a code only ever signs in the role it was made for. The code is shown once and
 stored only as a keyed hash (HMAC-SHA256 with a key derived from ``DINNERBELL_SECRET_KEY`` for
 this purpose alone), so a copy of the database without the secret key can't test guesses at
 it. It never reaches a log, an audit row, or a URL. Signing a member out everywhere, or
@@ -13,7 +15,9 @@ Redeeming has two steps on ``/auth/code``. ``peek`` finds whose code it is witho
 the page can say "You're signing in as NAME". ``redeem`` uses it in one conditional UPDATE, so
 two taps can't both win, checks the member again, and opens an ordinary session through
 ``services.auth.open_session``, the same path Sign in with Slack takes. Every failure looks the
-same to the person typing: wrong, expired, used, a guest's, or a deactivated member's.
+same to the person typing: wrong, expired, used, or a deactivated member's or removed guest's.
+A guest's session is an ordinary session, limited by ``GuestOrMember`` like a Slack-signed-in
+guest's.
 
 Everything here answers NotFound while Admin's **Web app** switch is off.
 """
@@ -44,16 +48,24 @@ from dinnerbell.services.web_app import SWITCHED_OFF, require_web_app
 log = logging.getLogger(__name__)
 
 ADMINS_ONLY = "Only the household admin can make a sign-in code for someone else."
-NO_GUESTS = "Guests can't sign in with a code."
 REACTIVATE_FIRST = "Reactivate them first. A deactivated member can't sign in."
 
 
-def hash_code(key: bytes, code: str) -> str:
+GUEST_CODE = "guest:"
+"""What a guest's code is hashed after (#437), so the hash itself says whether it was made for a
+guest or a member."""
+
+
+def hash_code(key: bytes, code: str, *, guest: bool = False) -> str:
     """The HMAC-SHA256 hex digest the database keeps in place of a normalized code. ``key`` is
     the install's sign-in code key (``derive_key(secret, "sign-in-code")``, made where the app
     is put together): without it, a hash in a database copy can't be checked against a guess,
-    so the 49 bits of a code can't be searched offline."""
-    return hmac.new(key, code.encode(), hashlib.sha256).hexdigest()
+    so the 49 bits of a code can't be searched offline.
+
+    A guest's code is hashed with ``GUEST_CODE`` before it (#437). Changing someone's role
+    deletes their code, and this backs that up: a guest's code never signs in a member, nor a
+    member's a guest, whatever path changed the role."""
+    return hmac.new(key, (GUEST_CODE + code if guest else code).encode(), hashlib.sha256).hexdigest()
 
 
 def new_code() -> str:
@@ -87,15 +99,13 @@ async def create_my_code(db: AsyncSession, actor: Member, *, key: bytes, now: da
 async def create_member_code(
     db: AsyncSession, actor: Member, member_id: int, *, key: bytes, now: datetime
 ) -> IssuedCode:
-    """An admin's code for any active member, admins and themselves included. Refused for a
-    guest or a deactivated member."""
+    """An admin's code for any active member, admins and themselves included, or active guest
+    (#437). Refused for a deactivated member or a removed guest."""
     require_admin(actor, ADMINS_ONLY)
     await require_web_app(db, actor.household_id)
     member = await MemberRepository(db).get(actor.household_id, member_id)
     if member is None:
         raise NotFound("No such member.")
-    if member.is_guest:
-        raise MemberRuleViolation(NO_GUESTS)
     if not member.active:
         raise MemberRuleViolation(REACTIVATE_FIRST)
     return await _issue(db, actor, member, key=key, now=now)
@@ -106,7 +116,11 @@ async def _issue(db: AsyncSession, actor: Member, member: Member, *, key: bytes,
     expires_at = now + CODE_LIFETIME
     async with write_transaction(db):
         await SignInCodeRepository(db).replace(
-            member=member, code_hash=hash_code(key, code), created_by=actor, now=now, expires_at=expires_at
+            member=member,
+            code_hash=hash_code(key, code, guest=member.is_guest),
+            created_by=actor,
+            now=now,
+            expires_at=expires_at,
         )
         # SEC-9, and never the code or its hash.
         payload = {"expires_at": expires_at.isoformat()}
@@ -132,34 +146,54 @@ async def peek(db: AsyncSession, typed: str, *, key: bytes, now: datetime) -> Me
     code = normalize_code(typed)
     if code is None:
         return None
-    stored = await SignInCodeRepository(db).usable(household_id, hash_code(key, code), now)
+    codes = SignInCodeRepository(db)
+    for guest in (False, True):
+        stored = await codes.usable(household_id, hash_code(key, code, guest=guest), now)
+        if stored is not None:
+            break
     await db.rollback()  # reads only; end the read transaction
     if stored is None:
         return None
-    if not stored.member.is_member:
-        log.info("sign-in code refused", extra={"member_id": stored.member.id, "reason": "not an active member"})
+    if _refused(stored.member, guest=guest):
         return None
     return stored.member
+
+
+def _refused(member: Member, *, guest: bool) -> bool:
+    """Whether a code made for a guest (``guest``) or a member can't sign ``member`` in now:
+    they're gone, deactivated or removed, or their role changed since (#437). Logs why, with
+    the member's ID only."""
+    if not member.active:
+        reason = "not active"
+    elif member.is_guest != guest:
+        reason = "role changed"
+    else:
+        return False
+    log.info("sign-in code refused", extra={"member_id": member.id, "reason": reason})
+    return True
 
 
 async def redeem(
     db: AsyncSession, typed: str, *, key: bytes, now: datetime, replaces_token: str | None, user_agent: str | None
 ) -> CodeSignIn | None:
     """Step 2, **Continue**: use the code and sign the device in. None for every kind of
-    failure. A code whose member was deactivated or made a guest since is used up all the same."""
+    failure. A code whose member was deactivated or removed since is used up all the same."""
     household_id = await _household_id(db)
     code = normalize_code(typed)
     if code is None:
         return None
     async with write_transaction(db):
-        used = await SignInCodeRepository(db).use(household_id, hash_code(key, code), now)
+        codes = SignInCodeRepository(db)
+        for guest in (False, True):
+            used = await codes.use(household_id, hash_code(key, code, guest=guest), now)
+            if used is not None:
+                break
         if used is None:
             return None
         _code_id, member_id = used
         member = await MemberRepository(db).get(household_id, member_id)
-        if member is None or not member.is_member:
-            await db.commit()
-            log.info("sign-in code refused", extra={"member_id": member_id, "reason": "not an active member"})
+        if member is None or _refused(member, guest=guest):
+            await db.commit()  # used up all the same
             return None
         token = await open_session(db, member, now=now, replaces_token=replaces_token, user_agent=user_agent)
         # Signed in, though never linked to an OIDC subject: Admin > Members shows them active.

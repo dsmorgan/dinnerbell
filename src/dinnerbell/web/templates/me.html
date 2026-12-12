@@ -23,6 +23,17 @@
   {% endif %}
   <noscript><button type="submit" class="button primary">Save</button></noscript>
 </form>
+{#- Notifications for this device (#437), while the web app is on: only about calls they're
+    invited to. push.js shows the card and what fits this device. -#}
+{% if web_app and push_key %}
+<section class="card stack" id="notifications" aria-labelledby="notifications-heading" hidden>
+  <h2 id="notifications-heading">Notifications</h2>
+  <p class="small">You get a notification when you're invited to a meal, and about meals you're invited to: a reminder to answer, the decision, a change of place, a role you're given or no longer have, and a call off.</p>
+  {% include "_push_controls.html" %}
+  <p class="small"><a href="/app">Get the app</a></p>
+</section>
+{% endif %}
+{% if devices is not none %}{% include "_devices.html" %}{% endif %}
 {% include "_fun_mode.html" %}
 {% include "_color_mode.html" %}
 {% endblock %}
