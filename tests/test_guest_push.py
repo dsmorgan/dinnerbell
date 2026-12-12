@@ -334,3 +334,38 @@ async def test_a_guest_taken_off_before_the_decision_hears_nothing_after(house: 
     pats = await device(house, "Pat")
     assert shown(sender, pats) == []
     assert {error for name, _, error, _, _ in await queued(house) if name == "Pat"} == {push.NOT_WANTED}
+
+
+async def test_an_invitation_push_never_arrives_after_the_call_off(house: House) -> None:
+    """Pat is invited and in when Alex calls the call off before the drainer runs: Pat's
+    invitation closes unsent, and the call off reaches Pat."""
+    event_id = await open_dinner(house)
+    await act(house, guests.invite, house["Kim"], event_id, guest_id=house["Pat"].id)
+    await act(house, calls.cancel_call, house["Alex"], event_id)
+    assert await guest_pushes(house, "Pat") == ["event_cancelled", "guest_invited"]
+    sender = FakeSender()
+    await drain_all(house, sender)
+    titles = [n["title"] for n in shown(sender, await device(house, "Pat"))]
+    assert titles == ["Dinner is called off"]
+    closed = {error for name, _, error, sent_, _ in await queued(house) if name == "Pat" and not sent_}
+    assert closed == {note.SUPERSEDED_BY_CALL_OFF}
+
+
+@pytest.mark.parametrize(
+    ("state", "run", "stale"),
+    [
+        (EventState.COLLECTING, 2, None),
+        (EventState.VOTING, 2, rules.MOVED_ON),
+        (EventState.DECIDED, 2, rules.MOVED_ON),
+        (EventState.ABANDONED, 2, rules.MOVED_ON),
+        (EventState.CANCELLED, 2, note.SUPERSEDED_BY_CALL_OFF),
+        (EventState.COLLECTING, 3, rules.STARTED_AGAIN),
+        (None, None, rules.STARTED_AGAIN),
+    ],
+)
+def test_an_invitation_goes_only_while_answers_are_open_on_its_run(
+    state: EventState | None, run: int | None, stale: str | None
+) -> None:
+    invitation = SAMPLES["guest_invited"]
+    assert isinstance(invitation, note.GuestInvited) and invitation.event.run == 2
+    assert rules.invitation_stale(invitation.event, state, run) == stale

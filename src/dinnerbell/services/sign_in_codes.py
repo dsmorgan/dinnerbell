@@ -49,6 +49,7 @@ log = logging.getLogger(__name__)
 
 ADMINS_ONLY = "Only the household admin can make a sign-in code for someone else."
 REACTIVATE_FIRST = "Reactivate them first. A deactivated member can't sign in."
+ADD_BACK_FIRST = "Add them back first. A removed guest can't sign in."
 
 
 GUEST_CODE = "guest:"
@@ -107,7 +108,7 @@ async def create_member_code(
     if member is None:
         raise NotFound("No such member.")
     if not member.active:
-        raise MemberRuleViolation(REACTIVATE_FIRST)
+        raise MemberRuleViolation(ADD_BACK_FIRST if member.is_guest else REACTIVATE_FIRST)
     return await _issue(db, actor, member, key=key, now=now)
 
 

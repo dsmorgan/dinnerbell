@@ -196,6 +196,18 @@ def channel_post_stale(kind: str, event: note.EventInfo, state: EventState | Non
     return MOVED_ON if steps is not None and state not in steps else None
 
 
+def invitation_stale(event: note.EventInfo, state: EventState | None, run: int | None) -> str | None:
+    """Why a guest's invitation push (#437) is no longer worth sending, given the call's current
+    ``state`` and ``run`` (None when it's gone), or None. It asks them to answer, so it goes only
+    while answers are open on the run it was for: never after the call was called off, decided,
+    or started again, and never after the push that says so."""
+    if state is None or run != event.run:
+        return STARTED_AGAIN
+    if state is EventState.CANCELLED:
+        return note.SUPERSEDED_BY_CALL_OFF
+    return None if state is EventState.COLLECTING else MOVED_ON
+
+
 # Subscriptions --------------------------------------------------------------------------------
 
 MAX_SUBSCRIPTIONS = 10

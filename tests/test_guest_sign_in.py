@@ -20,7 +20,7 @@ from tests.support.web import add_item, submit
 from tests.test_admin import sign_in_as
 from tests.test_auth_flow import member, rows
 from tests.test_guests_web import refused_everywhere_else
-from tests.test_sign_in_codes import DIDNT_WORK, IPHONE, MAC_CHROME, admin_code, audits, device, redeem
+from tests.test_sign_in_codes import DIDNT_WORK, IPHONE, MAC_CHROME, admin_code, audits, device, issued, redeem
 from tests.test_web_app import switch
 
 SAM = ("subject-sam", "sam@example.com")
@@ -70,8 +70,10 @@ def test_an_admin_makes_a_code_for_an_active_guest_and_it_signs_them_in(admin: T
     jo = add_guest(admin, "Jo")
     row = guest_row(admin, jo)
     assert f"/admin/members/{jo}/sign-in-code" in row and f"/admin/members/{jo}/sign-out" in row
-    code = admin_code(admin, jo)
-    assert "Sign-in code for Jo" in admin.get("/admin/members").text or code  # shown once, on the response
+    made = submit(admin, f"/admin/members/{jo}/sign-in-code")
+    assert made.status_code == 200 and "Sign-in code for Jo" in page(made)
+    code = issued(made.text)
+    assert code not in admin.get("/admin/members").text  # shown once, on the response that made it
     (stored,) = rows(migrated, SignInCodeRow)
     assert stored.member_id == jo and code.replace("-", "") not in stored.code_hash
     phone = device(admin)
@@ -187,6 +189,8 @@ def test_a_guest_signed_in_with_a_code_sees_only_their_invitations(admin: TestCl
     for path in (f"/events/{other}", f"/events/{other}/card"):
         assert phone.get(path).status_code == 404, path
     assert submit(phone, f"/events/{other}/respond", {"status": "in", "run": "1"}).status_code == 404
+    # A guest without Slack answers and offers roles themselves; their inviter still can too.
+    assert submit(phone, f"/events/{mine}/offer", {"role": "pickup", "offered": "1", "run": "1"}).status_code == 303
     assert submit(phone, f"/events/{mine}/respond", {"status": "out", "run": "1"}).status_code == 303
 
 
@@ -197,7 +201,7 @@ def test_a_guest_signed_in_with_a_code_is_refused_on_every_member_route(admin: T
     jo = add_guest(admin, "Jo")
     phone = redeem(device(admin), admin_code(admin, jo))
     refused_everywhere_else(phone, event_id, migrated)
-    assert phone.get("/assistant").status_code in {403, 404}
+    assert phone.get("/assistant").status_code == 403
 
 
 # Notifications and devices on the guest's page ---------------------------------------------------
