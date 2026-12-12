@@ -23,6 +23,10 @@ drops any change that doesn't quote at least three words of the member's own mes
 what that message doesn't, reads as an instruction, names a fact that isn't theirs, or holds a
 member label or a link, so a fact lands only in its author's record and says only what its
 author said.
+
+The assistant can also save a note during a message, when the member asks (#434, ``notes``). A
+rollup that later reads the same message sees it among the member's facts, marked "asked to
+keep", and may replace it with a near-copy, but never pushes it out past the limit.
 """
 
 from __future__ import annotations
@@ -211,8 +215,8 @@ async def _done(
             if fresh is None or not fresh.is_member:
                 return False
             current = await memory.facts(household_id, now, member.id)
-            if [(f.id, f.kind, f.text, f.by_member) for f in current] != [
-                (f.id, f.kind, f.text, f.by_member) for f in facts
+            if [(f.id, f.kind, f.text, f.by_member, f.asked_to_keep) for f in current] != [
+                (f.id, f.kind, f.text, f.by_member, f.asked_to_keep) for f in facts
             ]:
                 log.info("assistant memory changed during a rollup; it waits", extra={"member_id": member.id})
                 return False
@@ -433,7 +437,8 @@ async def edit_my_fact(
     member label, a link, instruction words, and words about others), but not the quote,
     ``grounded``, and script checks, which tie a rollup's fact to the message it cites: here
     the member is the author, so the edit is their own words. The fact keeps its place under
-    ``MAX_FACTS``, since an edit adds nothing, and is marked as theirs (``Fact.by_member``).
+    ``MAX_FACTS``, since an edit adds nothing, and is marked as theirs (``Fact.by_member``),
+    no longer as one they asked to keep (``Fact.asked_to_keep``, #434).
     Raises ``EditRefused`` with what to fix, and NotFound for a fact that's gone or someone
     else's, changing nothing. Works with Memory off, as **Remove** does. Not audited, as
     **Remove** isn't."""

@@ -43,7 +43,7 @@
 {% set many = memory.facts|length > 1 %}
 <section class="card stack" id="memory" aria-labelledby="memory-heading">
   <h2 id="memory-heading">What the assistant remembers about you</h2>
-  <p class="small muted">{% if memory.on %}Dinnerbell keeps short notes from your own messages about your tastes and habits, and the assistant reads everyone's notes when it answers anyone in the household. Edit or remove any you want changed.{% else %}Memory is off: the assistant doesn't read these notes, and keeps no new ones. You can still edit or remove them, and an admin can delete them all.{% endif %}</p>
+  <p class="small muted">{% if memory.on %}Dinnerbell keeps short notes from your own messages about your tastes and habits, and the assistant reads everyone's notes when it answers anyone in the household. Ask the assistant to remember something and it saves a note at once. Edit or remove any you want changed.{% else %}Memory is off: the assistant doesn't read these notes, and keeps no new ones. You can still edit or remove them, and an admin can delete them all.{% endif %}</p>
   {% if memory.facts %}
   <ul class="memory-facts">
     {% for f in memory.facts %}
@@ -77,7 +77,7 @@
       </form>
       {% else %}
       <div class="button-row memory-fact">
-        {% set about %}<span id="fact-{{ f.id }}-text">{{ f.text }}</span> <span class="small muted">({{ kind_labels.get(f.kind, f.kind) }}, {% if f.by_member %}edited {% endif %}{{ f.written_at|local_date(tz)|day }}{% if f.expires_at %}, kept until {{ f.expires_at|local_date(tz)|day }}{% endif %})</span>{% endset %}
+        {% set about %}<span id="fact-{{ f.id }}-text">{{ f.text }}</span> <span class="small muted">({{ kind_labels.get(f.kind, f.kind) }}, {% if f.by_member %}edited {% elif f.asked_to_keep %}saved when you asked, {% endif %}{{ f.written_at|local_date(tz)|day }}{% if f.expires_at %}, kept until {{ f.expires_at|local_date(tz)|day }}{% endif %})</span>{% endset %}
         {% if many %}<label class="check"><input type="checkbox" name="fact_id" value="{{ f.id }}" form="memory-remove"> <span>{{ about }}</span></label>{% else %}<span>{{ about }}</span>{% endif %}
         <a class="button" href="/assistant?edit={{ f.id }}#fact-{{ f.id }}" aria-describedby="fact-{{ f.id }}-text">Edit</a>
         <form method="post" action="/assistant/memory/{{ f.id }}/remove" class="inline">

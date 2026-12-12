@@ -850,6 +850,7 @@ async def converse(
         return None
     if len(asked) > MAX_MESSAGE_CHARS:
         return Reply(TOO_LONG_MESSAGE)
+    session.message = asked  # what save_note's quote must come from (#434)
     current = Turn("user", asked, session.pseudonyms.label(member.id))
     history = turns_for(stored.turns, current.author) if stored else ()
     sent = recent_turns(history, MAX_HISTORY_BYTES - current.size)

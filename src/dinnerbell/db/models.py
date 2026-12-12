@@ -941,7 +941,8 @@ class AssistantMemoryFactRow(Base):
     **Memory**): a ``kind`` (like, dislike, usual, experience, belief, or routine) and one short
     ``text``, written by the rollup from that member's own messages. ``source_key`` is the
     conversation the message was in; the message itself isn't kept. ``written_at`` is when it was
-    written or last replaced, by a rollup or the member's own edit. An experience expires within
+    written or last replaced, by a rollup, the assistant at the member's request (#434), or the
+    member's own edit. An experience expires within
     180 days after; every other kind has no ``expires_at``. IDs are AUTOINCREMENT, so an old
     page's **Remove** can never remove a newer fact."""
 
@@ -966,6 +967,10 @@ class AssistantMemoryFactRow(Base):
     by_member: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     """Whether the member wrote it, by editing it on the Assistant page (#380): a rollup then
     never replaces it or drops it past the limit."""
+    asked_to_keep: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """Whether the assistant saved it because the member asked (#434): a rollup never drops it
+    past the limit, but may replace it, and it stays marked. The member's edit clears it and sets
+    ``by_member``."""
 
 
 class LocalWeatherRow(Base):

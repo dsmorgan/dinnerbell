@@ -238,6 +238,22 @@ async def scheduled(house: House) -> None:
     await act(house, calls.start_call, house["Kim"], Slot.LUNCH, tomorrow)
 
 
+async def remembering(house: House) -> None:
+    """Memory is on, so ``save_note`` saves (#434)."""
+    async with house.sessionmaker() as db:
+        await admin.update_assistant(
+            db,
+            AssistantConfig(key_set=True),
+            house["Alex"],
+            AssistantSettings(enabled=True, memory=True),
+            now=house.clock(),
+        )
+
+
+MESSAGE = "Please remember that I love spicy ramen"
+"""The message Sam's tools answer, for ``save_note``'s quote."""
+
+
 @dataclass(frozen=True)
 class Baseline:
     """Input the tool accepts once ``stage`` has run. A stage may return values for the fields
@@ -315,6 +331,7 @@ BASELINES: dict[str, tuple[Baseline, ...]] = {
     ),
     "look_up_my_preferences": (Baseline(nothing, {"name": ""}),),
     "look_up_housemates_preferences": (Baseline(nothing, {"member": "", "name": ""}),),
+    "save_note": (Baseline(remembering, {"kind": "like", "text": "loves spicy ramen", "quote": "I love spicy ramen"}),),
     "draft_preference": (Baseline(nothing, {"what": "", "name": "Taqueria", "level": "veto"}),),
     "look_up_my_feedback": (Baseline(eaten, {"name": ""}),),
     "draft_feedback": (
@@ -391,13 +408,14 @@ BASELINES: dict[str, tuple[Baseline, ...]] = {
 
 async def run(house: House, name: str, raw: Mapping[str, Any]) -> ToolResult:
     member = house[ASKER]
-    session = drafting(  # so a baseline that acts at once (#374) can run again
-        ToolSession(
-            key=web_key(member.id),
-            pseudonyms=Pseudonyms({house[n].id: number for number, n in enumerate(LABELS, start=1)}),
-            links=StubLinks(),
-        )
+    session = ToolSession(
+        key=web_key(member.id),
+        pseudonyms=Pseudonyms({house[n].id: number for number, n in enumerate(LABELS, start=1)}),
+        links=StubLinks(),
+        message=MESSAGE,
     )
+    if name != "save_note":  # a saved note counts toward what a message does at once (#434)
+        drafting(session)  # so a baseline that acts at once (#374) can run again
     async with house.sessionmaker() as db:
         return await tools.run_tool(
             name, raw, db=db, member=member, private=True, now=house.clock(), session=session, memory=True

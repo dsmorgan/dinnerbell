@@ -6,10 +6,18 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Added
+
+- **The assistant saves a note when you ask it to remember something** (#434, [ADR 0012](docs/adr/0012-assistant-memory.md) as amended). With Memory on, say "Remember that I like pizza on Friday nights" and it saves the note to your own notes at once, in a direct message, on the Assistant page, or in a channel thread, and says so. If it can't, it says why, such as a note about someone else or one your message doesn't say. The note shows on the Assistant page right away, marked "saved when you asked", and **Remove** takes it back. It's checked as a rollup's note is, against the message you sent, and it only ever goes in your own notes. It's never pushed out to make room, but a later rollup may reword it when you say nearly the same again. You can keep at most 20 notes you edited or asked for, and one message saves at most 3, each counted toward the 5 things a message does at once. The assistant saves nothing you didn't ask it to; Dinnerbell may still keep notes in the background as before. See [What the assistant remembers](docs/members.md#what-the-assistant-remembers).
+
 ### Changed
 
 - **The assistant knows the day and time** (#431). Each message you send it now says when you sent it, in the household's time zone, such as "Friday, December 11, 2026, at 6:10 PM", so "tonight", "tomorrow", and "Friday" mean what you mean. Before, it saw a date only in some lookups, and never the weekday. Dinnerbell sends Anthropic that line with each message; see [What Dinnerbell sends Anthropic](docs/configuration.md#what-dinnerbell-sends-anthropic).
 - **The assistant says it may remember a taste Preferences can't hold** (#432). With Memory on, when you tell it something lasting that Preferences has no place for, such as liking pizza on Friday or Saturday nights, it says Dinnerbell may keep it as a note, which you can see and remove on the Assistant page. Before, it said it couldn't save it and left it there. It doesn't promise a note, and notes still don't change what's proposed or how a vote goes.
+
+### Upgrade notes
+
+- Back up first, as always. Upgrading runs migration 0052, which adds `assistant_memory_fact.asked_to_keep`, false for every note already kept. It marks a note the assistant saved because the member asked (#434). `dinnerbell serve` and `dinnerbell migrate` take a `pre-migrate-*` backup before they run it. No configuration changes.
 
 ## [0.24.0] - 2026-12-11
 

@@ -23,6 +23,7 @@ def _fact(row: AssistantMemoryFactRow) -> Fact:
         expires_at=row.expires_at,
         source_key=row.source_key,
         by_member=row.by_member,
+        asked_to_keep=row.asked_to_keep,
     )
 
 
@@ -60,19 +61,37 @@ class MemoryRepository:
         source_key: str,
         now: datetime,
         expires_at: datetime | None,
-    ) -> None:
-        self._session.add(
-            AssistantMemoryFactRow(
-                household_id=household_id,
-                member_id=member_id,
-                kind=kind,
-                text=text[:160],
-                source_key=source_key[:80],
-                written_at=now,
-                expires_at=expires_at,
-            )
+        asked_to_keep: bool = False,
+    ) -> int:
+        """Add one fact, marked ``asked_to_keep`` when the member asked for it (#434). Returns its ID."""
+        row = AssistantMemoryFactRow(
+            household_id=household_id,
+            member_id=member_id,
+            kind=kind,
+            text=text[:160],
+            source_key=source_key[:80],
+            written_at=now,
+            expires_at=expires_at,
+            asked_to_keep=asked_to_keep,
         )
+        self._session.add(row)
         await self._session.flush()
+        return row.id
+
+    async def mark_asked_to_keep(self, household_id: int, member_id: int, fact_id: int) -> bool:
+        """Mark ``member_id``'s fact ``fact_id`` as one they asked to keep (#434), changing nothing
+        else. Returns whether it marked one."""
+        result = await self._session.execute(
+            update(AssistantMemoryFactRow)
+            .where(
+                AssistantMemoryFactRow.household_id == household_id,
+                AssistantMemoryFactRow.member_id == member_id,
+                AssistantMemoryFactRow.id == fact_id,
+            )
+            .values(asked_to_keep=True)
+            .execution_options(synchronize_session=False)
+        )
+        return int(getattr(result, "rowcount", 0) or 0) > 0
 
     async def replace(
         self,
@@ -104,7 +123,8 @@ class MemoryRepository:
         expires_at: datetime | None,
     ) -> bool:
         """The member's own edit of their fact ``fact_id`` (#380): only ``member_id``'s, marked as
-        theirs (``by_member``) and written ``now``. Returns whether it changed one."""
+        theirs (``by_member``), no longer ``asked_to_keep`` (#434), and written ``now``. Returns
+        whether it changed one."""
         result = await self._session.execute(
             update(AssistantMemoryFactRow)
             .where(
@@ -112,7 +132,9 @@ class MemoryRepository:
                 AssistantMemoryFactRow.member_id == member_id,
                 AssistantMemoryFactRow.id == fact_id,
             )
-            .values(kind=kind, text=text[:160], written_at=now, expires_at=expires_at, by_member=True)
+            .values(
+                kind=kind, text=text[:160], written_at=now, expires_at=expires_at, by_member=True, asked_to_keep=False
+            )
             .execution_options(synchronize_session=False)
         )
         return int(getattr(result, "rowcount", 0) or 0) > 0
