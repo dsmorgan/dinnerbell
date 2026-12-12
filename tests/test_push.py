@@ -28,7 +28,7 @@ from dinnerbell.domain import push as rules
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import EndReason, EventState, Status
 from dinnerbell.domain.meals import Slot
-from dinnerbell.domain.members import NotifyVia, Role
+from dinnerbell.domain.members import NotifyVia
 from dinnerbell.domain.push import PushResponse, PushTarget
 from dinnerbell.services import auth, away, calls, offers, outbox, push, web_app
 from dinnerbell.services.database import Database, open_database
@@ -175,16 +175,18 @@ async def drain(house: House, sender: FakeSender) -> push.PushDrainResult:
 # Devices ----------------------------------------------------------------------------------------
 
 
-async def test_a_device_needs_the_switch_and_a_member(house: House) -> None:
+async def test_a_device_needs_the_switch_and_someone_active(house: House) -> None:
     with pytest.raises(NotFound):
         await device(house, "Kim")
     await switch(house, True)
     first = await device(house, "Kim")
     assert await device(house, "Kim") == first  # the same device again
-    guest = replace(house["Kim"], role=Role.GUEST, email=None)
+    gone = replace(house["Kim"], active=False)
     async with house.sessionmaker() as db:
-        with pytest.raises(Forbidden, match="Guests"):
-            await push.subscribe(db, guest, "0" * 64, endpoint("Pat"), P256DH, AUTH, now=house.clock())
+        with pytest.raises(Forbidden, match="active"):
+            await push.subscribe(db, gone, "0" * 64, endpoint("Pat"), P256DH, AUTH, now=house.clock())
+        with pytest.raises(Forbidden, match="active"):
+            await push.unsubscribe(db, gone, endpoint("Pat"))
         with pytest.raises(rules.InvalidSubscription):
             await push.subscribe(
                 db,
@@ -697,10 +699,12 @@ async def test_a_row_that_raises_retries_alone_and_gives_up_after_its_attempts(
     await enqueue(house, note.CallOpened(event, who(house, "Kim")), note.ResponseReminder(event, who(house, "Kim")[0]))
     real = rules.message
 
-    def poison(notification: note.Notification, now: datetime, *, coordinating: bool = False) -> rules.PushMessage:
+    def poison(
+        notification: note.Notification, now: datetime, *, coordinating: bool = False, to: int | None = None
+    ) -> rules.PushMessage:
         if notification.kind == "response_reminder":
             raise RuntimeError("bad row")
-        return real(notification, now, coordinating=coordinating)
+        return real(notification, now, coordinating=coordinating, to=to)
 
     monkeypatch.setattr(rules, "message", poison)
     sender = FakeSender()

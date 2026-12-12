@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A guest's own page (#38 rule 4): their dietary needs, the one thing about themselves a guest
 changes that matters to anyone else. Members set preferences instead, on the Preferences page.
+While the web app is on, the page also has **Turn on notifications** for the device and the
+guest's **Devices**, each with **Sign out** (#437).
 
 ``/me/fun`` turns fun mode (#153) on or off for whoever is signed in, member or guest: the
 form is on this page for a guest and on Preferences for a member. ``/me/fun/seen`` is fun.js
@@ -11,7 +13,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, Path, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
@@ -19,12 +21,12 @@ from starlette.responses import Response
 from dinnerbell.domain.events import EventRuleViolation
 from dinnerbell.domain.guests import NOT_DIETARY_TAGS, TOO_MANY_NEEDS
 from dinnerbell.domain.members import ColorMode, InvalidMemberInput, Member
-from dinnerbell.services import activity, guests
+from dinnerbell.services import activity, devices, guests, web_app
 from dinnerbell.services.appearance import set_my_color_mode
 from dinnerbell.services.fun import saw_badges, set_my_fun_mode
 from dinnerbell.services.taps import Tap, TapResult
 from dinnerbell.web import autosave
-from dinnerbell.web.auth import Context, Database, GuestCSRFChecked, GuestOrMember, Principal
+from dinnerbell.web.auth import Context, Database, GuestCSRFChecked, GuestOrMember, Principal, clear_cookie_header
 from dinnerbell.web.autosave import Changed, PageId, TapNumber
 from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import choice, parse_id
@@ -33,21 +35,46 @@ from dinnerbell.web.render import is_htmx, render
 router = APIRouter()
 Needs = Annotated[list[str] | None, Form()]
 FUN_CHOICES = {"on": True, "off": False}
+PublicId = Annotated[str, Path(max_length=devices.MAX_PUBLIC_ID_LENGTH, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
 @router.get("/me")
-async def my_needs(request: Request, principal: GuestOrMember, db: Database, saved: str | None = None) -> Response:
+async def my_needs(
+    request: Request, principal: GuestOrMember, context: Context, db: Database, saved: str | None = None
+) -> Response:
     if not principal.member.is_guest:
         return RedirectResponse("/preferences", status_code=303)
     tags = await guests.dietary_tags(db, principal.member)
+    # Their devices (#437), while the web app is on, as a member's are on Preferences.
+    signed_in = None
+    if await web_app.web_app_enabled(db, principal.household.id):
+        signed_in = await devices.my_devices(db, principal.member, principal.session_hash, now=context.clock())
     page = {
         "tags": tags,
         "mine": principal.member.dietary_needs,
         "saved": saved == "1",
         "fun_saved": saved == "fun",
         "color_saved": saved == "color",
+        "devices": signed_in,
+        "devices_notice": saved == "signed_out",
     }
     return await render(request, "me.html", page)
+
+
+@router.post("/me/devices/{public_id}/sign-out")
+async def sign_out_my_device(
+    principal: GuestCSRFChecked, context: Context, db: Database, public_id: PublicId
+) -> Response:
+    """End one of a guest's sessions (#437). Ending this device's own signs it out here and now.
+    A member's devices are on Preferences, so a member is sent there."""
+    if not principal.member.is_guest:
+        return RedirectResponse("/preferences#devices", status_code=303)
+    current = await devices.sign_out_device(db, principal.member, public_id, principal.session_hash)
+    if current:
+        response = RedirectResponse("/", status_code=303)
+        response.headers.append("Set-Cookie", clear_cookie_header(context.cookies.session, context.settings))
+        return response
+    return RedirectResponse("/me?saved=signed_out#devices", status_code=303)
 
 
 async def change_need(

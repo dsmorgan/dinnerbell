@@ -253,6 +253,8 @@ async def sign_out_everywhere(
 ) -> Response:
     """Sign a member out of every device (spec 6.15). Audited."""
     member = await devices.sign_out_everywhere(db, principal.member, member_id, now=context.clock())
+    if member.is_guest:  # #437
+        return local_redirect("/admin/members?notice=signed_out#guest-{}", member.id)
     return local_redirect("/admin/members?notice=signed_out#member-{}", member.id)
 
 

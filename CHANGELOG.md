@@ -6,6 +6,19 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Added
+
+- **Guests can sign in with a code and get notifications about the calls they're invited to** (#437, [ADR 0010](docs/adr/0010-optional-web-app.md) as amended). While the web app is on, each active guest's row on **Admin** > **Members** has **Sign-in code** and **Sign out everywhere**, with a member's rules: one use, 15 minutes, and a new code replaces an unused one. Only an admin makes a guest's code. A code stops working if its guest is removed or made a member, and fails like any wrong code. Signed in, a guest sees only the calls they're invited to, as with Sign in with Slack; every other page refuses them, the Assistant included. Their **Your dietary needs** page has **Turn on notifications** and their **Devices**, each with **Sign out**. A guest never sees, or gets notified about, a call they aren't invited to: they get a push only about a call they're invited to, and only for their invitation, a reminder (as Slack sends a guest with Slack), their roles, the decision, a change of place, and a call off, never a call opening, voting, a shuffle, everyone on their own, or an offer. Dinnerbell checks the invitation again just before each push goes, so a guest taken off a call gets nothing more about it. A guest without Slack gets pushes only; a guest with Slack keeps Slack too. The member who invited a guest without Slack still gets that guest's messages. See [Add a guest without Slack](docs/members.md#add-a-guest-without-slack) and [A guest's notifications](docs/members.md#a-guests-notifications).
+
+### Changed
+
+- **A sign-in code stops working when its holder's role changes** (#437). Changing a member to an admin or back, or making a guest a member, deletes their unused code, as deactivating them does. Make a new one.
+
+### Upgrade notes
+
+- No migrations and no configuration changes. Back up and upgrade as usual.
+- A member's sign-in code made before you upgrade keeps working until it expires.
+
 ## [0.25.0] - 2026-12-12
 
 ### Added

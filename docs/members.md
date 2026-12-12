@@ -1,6 +1,6 @@
 # Members and guests
 
-Admins manage the household on **Admin** > **Members**. This page covers guests, [going out to eat](#go-out-to-eat), joining from the channel, [linking Slack accounts](#link-slack-accounts), editing a member's preferences, the [web app](#the-web-app), [adding a member without Slack](#add-a-member-without-slack), [Dinnerbone's weather](#dinnerbones-weather), and the [Assistant page](#the-assistant-page).
+Admins manage the household on **Admin** > **Members**. This page covers guests, [going out to eat](#go-out-to-eat), joining from the channel, [linking Slack accounts](#link-slack-accounts), editing a member's preferences, the [web app](#the-web-app), [adding a member without Slack](#add-a-member-without-slack), [adding a guest without Slack](#add-a-guest-without-slack), [Dinnerbone's weather](#dinnerbones-weather), and the [Assistant page](#the-assistant-page).
 
 ## Guests
 
@@ -106,6 +106,7 @@ While it's on:
 - **Preferences** has **Notifications**: **Slack**, **Web app**, or **Both**. A member linked to Slack starts on **Both**. A member without a Slack link has only **Web app**, and moves to **Both** once they're linked, unless they chose otherwise while linked before.
 - Slack skips direct messages, such as reminders, to members on **Web app**. Channel posts still go to the channel.
 - Members can [sign in with a code](#sign-in-with-a-code), and see and sign out their [devices](#devices).
+- Guests can sign in with a code you make, see only the calls they're invited to, and get [notifications about those calls](#a-guests-notifications).
 
 A member on **Web app** who hasn't turned notifications on anywhere gets no direct messages at all.
 
@@ -123,6 +124,30 @@ A member doesn't need Slack while the web app is on. They answer calls in the ap
 
 Their **Notifications** choice is **Web app**. If they join Slack later with the same email, Dinnerbell links them, and they move to **Both**.
 
+### Add a guest without Slack
+
+A guest without Slack can use the web app too, so they answer for themselves instead of the member who invited them.
+
+1. On **Admin** > **Web app**, turn on the web app, if it's off.
+2. On **Admin** > **Members**, under **Guests**, add the guest, or find them if a member already invited them.
+3. Select **Sign-in code** on their row, and give them the code in person or by text. It works once, for 15 minutes.
+4. On their phone, they open your Dinnerbell address, select **Get the app**, follow its steps, and [sign in with the code](#sign-in-with-a-code) in the installed app.
+5. On their **Your dietary needs** page, they turn on notifications.
+
+Signed in, a guest sees only the calls they're invited to, and their **Your dietary needs** and **Badges** pages. Every other page refuses them, the Assistant included. They can't make their own sign-in code; when they need a new one, you make it. **Sign out everywhere** on their row signs them out of every device and deletes an unused code. **Remove** does both too. If you make a guest a member, a code you made for them as a guest stops working; make a new one.
+
+### A guest's notifications
+
+**A guest never sees, or gets notified about, a call they aren't invited to.** A guest gets a push only about a call they're invited to, and only for these:
+
+- They're invited.
+- A reminder to answer, as Slack sends a guest with Slack. A guest without Slack is counted in when invited, so they get none.
+- A role they're given or no longer have, and a decided call called off while they have a role.
+- The decision, and a change of place, while they're in.
+- A call off, while they're in.
+
+A guest never gets a push about a call opening, voting, a shuffle, a call that ends with everyone on their own, or an offer. If a member takes them off a call, or you remove them, they get nothing more about it, even a push already waiting. A guest has no **Notifications** choice: a guest without Slack gets pushes only, and a guest with Slack keeps getting Slack messages and also gets pushes on devices where they turn them on. The member who invited a guest without Slack keeps getting that guest's messages too, as before. A tap opens the call's page. A guest's **Your dietary needs** page lists their devices, each with **Sign out**.
+
 ### Sign in with a code
 
 The app on your Home Screen keeps its own sign-in, apart from the browser's, and a Slack sign-in started there can finish in the browser instead. So inside the app, **Sign in with a code** is the first button on the sign-in page. A member without a Slack account signs in only this way.
@@ -130,9 +155,9 @@ The app on your Home Screen keeps its own sign-in, apart from the browser's, and
 First, get a code:
 
 - **If you're signed in somewhere else**, such as with Slack on a laptop: open **Preferences**, and under **Devices**, select **Get a sign-in code**.
-- **If you aren't**, ask an admin. On **Admin** > **Members**, they select **Sign-in code** on your row, then give you the code in person or by text.
+- **If you aren't**, or you're a guest, ask an admin. On **Admin** > **Members**, they select **Sign-in code** on your row, then give you the code in person or by text.
 
-A code is 10 characters, such as `K7M2Q-9XRTD`. It works once, for 15 minutes, and shows only once, on the page that made it. A new code replaces any code you haven't used. Guests and deactivated members can't get one.
+A code is 10 characters, such as `K7M2Q-9XRTD`. It works once, for 15 minutes, and shows only once, on the page that made it. A new code replaces any code you haven't used. Deactivated members and removed guests can't get one, and a code stops working if its holder's role changes, such as a guest made a member.
 
 On an iPhone or iPad:
 
@@ -164,7 +189,7 @@ Changing `DINNERBELL_SECRET_KEY` ends every unused code. If more than 200 wrong 
 
 ### Turn notifications on or off
 
-If you're on **Web app** or **Both**, you get a push on each device where you turned notifications on. Pushes cover each direct message Slack would send you, such as a reminder or "You're cooking"; a call opening, voting opening, a shuffle (unless you shuffled), the decision, a call off, and a call that ends with everyone on their own (if you were in or maybe); and an offer posted for a meal, unless you made it or are away that day. The monthly recap, badges, and schedule changes don't push. Turning off **Send me reminders** on **Preferences** stops reminder pushes too. A tap opens the call's page, or the offer's. Guests don't get pushes.
+If you're on **Web app** or **Both**, you get a push on each device where you turned notifications on. Pushes cover each direct message Slack would send you, such as a reminder or "You're cooking"; a call opening, voting opening, a shuffle (unless you shuffled), the decision, a call off, and a call that ends with everyone on their own (if you were in or maybe); and an offer posted for a meal, unless you made it or are away that day. The monthly recap, badges, and schedule changes don't push. Turning off **Send me reminders** on **Preferences** stops reminder pushes too. A tap opens the call's page, or the offer's. Guests get fewer, and only about calls they're invited to; see [A guest's notifications](#a-guests-notifications).
 
 On an iPhone or iPad (iOS 16.4 or later), notifications work only in the app on the Home Screen, not in Safari:
 

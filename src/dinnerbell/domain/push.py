@@ -44,6 +44,7 @@ DIRECT_PUSHES = frozenset(
         note.LateJoinChanged.kind,
         note.StartedCallCancelled.kind,  # call-offs that tell the member themselves
         note.AssignmentCancelled.kind,
+        note.GuestInvited.kind,  # to the guest (#437)
     }
 )
 """Direct messages that push to a member on **Web app** or **Both** (spec 6.15, "What pushes")."""
@@ -75,13 +76,28 @@ NOT_PUSHED_KINDS = frozenset(
         # Direct messages about offers, which aren't calls a phone acts on.
         note.OfferFull.kind,
         note.LinkNeeded.kind,  # about Slack accounts
-        note.GuestInvited.kind,  # to a guest, and guests never get pushes
     }
 )
 """Every other kind, named so that a new kind has to be classified on purpose (a test checks)."""
 REMINDER_KINDS = frozenset({note.ResponseReminder.kind, note.FeedbackReminder.kind})
 """Pushes that ``mute_dm_reminders`` (Send me reminders off) stops, as it does their Slack messages (FR-11, FR-48)."""
 URGENT_KINDS = frozenset({note.CallOpened.kind})
+GUEST_PUSHES = frozenset(
+    {
+        note.GuestInvited.kind,
+        note.ResponseReminder.kind,  # as Slack reminds a guest with Slack
+        note.AssignmentMade.kind,
+        note.AssignmentEnded.kind,
+        note.AssignmentCancelled.kind,
+        note.PlaceChanged.kind,
+        note.DecisionMade.kind,
+        note.EventCancelled.kind,
+    }
+)
+"""The only kinds a guest gets a push of (#437), and only about a call they're invited to when it
+goes (``wants_push``): their invitation, their reminder, their roles, a change of place, the
+decision, and a call off. Never a call opening, voting, a shuffle, everyone on their own, or an
+offer: those are about calls a guest may not be invited to, or steps a guest takes no part in."""
 
 
 def pushes(kind: str) -> bool:
@@ -90,8 +106,9 @@ def pushes(kind: str) -> bool:
 
 def audience(notification: note.Notification) -> tuple[int, ...]:
     """The members a pushed ``notification`` concerns, before their choices are checked: the
-    direct message's recipient (for a guest's, the member answering for them), or a channel
-    post's members at the moment it was queued. A call opening: every member it invites. Voting
+    direct message's recipient (for a guest without Slack, the member answering for them, and
+    the guest too, #437), or a channel post's members at the moment it was queued. Guests among
+    them get only what ``wants_push`` allows. A call opening: every member it invites. Voting
     opening and the decision: everyone in. A shuffle: everyone in but whoever shuffled. A call
     off: everyone in or maybe, and the coordinator, but not whoever called it off. Everyone on
     their own: everyone who was in or maybe. An offer: every member it's offered to, never the
@@ -102,6 +119,10 @@ def audience(notification: note.Notification) -> tuple[int, ...]:
         recipient = notification.recipient_id
         if recipient is None:  # pragma: no cover - every direct message has a recipient
             raise ValueError(f"{notification.kind} has no recipient")
+        if getattr(notification, "via", None) is not None:
+            subject = getattr(notification, "member", None)
+            if isinstance(subject, note.PersonInfo) and subject.id != recipient:
+                return (recipient, subject.id)
         return (recipient,)
     people: tuple[note.PersonInfo, ...]
     if isinstance(notification, note.CallOpened):
@@ -125,10 +146,24 @@ def audience(notification: note.Notification) -> tuple[int, ...]:
     return tuple(dict.fromkeys(p.id for p in people))
 
 
-def wants_push(member: Member, kind: str) -> bool:
+def call_of(notification: note.Notification) -> int | None:
+    """The ID of the call ``notification`` is about, or None for one about no call."""
+    event = getattr(notification, "event", None)
+    return event.id if isinstance(event, note.EventInfo) else None
+
+
+def wants_push(member: Member, kind: str, *, invited: bool = False) -> bool:
     """Whether ``member`` gets a push of ``kind`` while the web app is on: an active member or
-    admin, never a guest, on **Web app** or **Both**, who hasn't muted it if it's a reminder."""
-    if not member.is_member or member.delivery not in (NotifyVia.WEB, NotifyVia.BOTH):
+    admin on **Web app** or **Both**, or an active guest, who hasn't muted it if it's a reminder.
+
+    A guest never sees, or gets notified about, a call they aren't invited to (#437). So a guest
+    gets only the kinds in ``GUEST_PUSHES``, and only when ``invited``: the caller read, just
+    now, that they're invited to the notification's call. It's False unless the caller says so,
+    so a caller that never asks pushes nothing to a guest."""
+    if member.is_guest:
+        if not (member.active and invited and kind in GUEST_PUSHES):
+            return False
+    elif not member.is_member or member.delivery not in (NotifyVia.WEB, NotifyVia.BOTH):
         return False
     return not (kind in REMINDER_KINDS and member.mute_dm_reminders)
 
@@ -367,7 +402,9 @@ def _day(day: date, zone: ZoneInfo, now: datetime) -> str:
     return "tomorrow" if day == today + timedelta(days=1) else f"on {day:%A}"
 
 
-def message(notification: note.Notification, now: datetime, *, coordinating: bool = False) -> PushMessage:
+def message(
+    notification: note.Notification, now: datetime, *, coordinating: bool = False, to: int | None = None
+) -> PushMessage:
     """What a push of ``notification`` says: the meal, the time, and what to do. A tap opens the
     call's page. Every kind in ``PUSHED_KINDS`` has its own words; any other raises ValueError.
 
@@ -379,7 +416,9 @@ def message(notification: note.Notification, now: datetime, *, coordinating: boo
     the name of a member.
 
     ``coordinating`` is whether the member it's for coordinates the call, as it stands when the
-    push goes. A decision to go out tells them so, since no other message does (#57)."""
+    push goes. A decision to go out tells them so, since no other message does (#57). ``to`` is
+    the member it's for: a guest's own push of a message Slack sends whoever answers for them
+    says "you", not "your guest" (#437)."""
     if isinstance(notification, note.GuestJoined):
         return PushMessage(
             "A guest joined", f"{notification.guest.name} joined. Keep or remove them.", "/admin/members"
@@ -396,11 +435,18 @@ def message(notification: note.Notification, now: datetime, *, coordinating: boo
     def at(when: datetime | None) -> str:
         return _clock(when, zone, now) if when is not None else ""
 
+    subject = getattr(notification, "member", None)
+    to_subject = to is not None and isinstance(subject, note.PersonInfo) and subject.id == to
+
     def whose(via: note.PersonInfo | None) -> str:
-        return "your guest is" if via is not None else "you're"
+        return "your guest is" if via is not None and not to_subject else "you're"
 
     if isinstance(notification, note.CallOpened | note.ResponseReminder):
         title, body = f"{meal}: are you in?", f"Answer by {at(event.respond_deadline)}."
+    elif isinstance(notification, note.GuestInvited):
+        title, body = f"{meal}: you're invited", f"You're invited to {lower} {_day(event.day, zone, now)}."
+        if event.respond_deadline is not None:
+            body += f" Answers close at {at(event.respond_deadline)}."
     elif isinstance(notification, note.ProposalsReady):
         title = f"{meal}: time to vote"
         body = f"Voting closes at {at(event.vote_deadline)}." if event.vote_deadline else "Vote for a pick."

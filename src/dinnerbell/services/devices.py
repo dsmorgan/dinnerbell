@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Devices (spec 6.15): a member's sessions on Preferences, signing one out, and an admin
-signing a member out of every device.
+"""Devices (spec 6.15): a member's sessions on Preferences, or a guest's on their dietary-needs
+page (#437), signing one out, and an admin signing a member or guest out of every device.
 
 A page names a session by its ``public_id``, never the token's hash. Each session's label
 comes from its browser when it signed in (``domain.sessions.device_label``).
@@ -24,14 +24,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dinnerbell.db.repositories import MemberRepository, SessionRepository
 from dinnerbell.db.sign_in_codes import SignInCodeRepository
 from dinnerbell.domain.members import Member
-from dinnerbell.services.common import audit, require_admin, require_member
-from dinnerbell.services.errors import NotFound
+from dinnerbell.services.common import audit, require_admin
+from dinnerbell.services.errors import Forbidden, NotFound
 from dinnerbell.services.web_app import require_web_app
 
 log = logging.getLogger(__name__)
 
 ADMINS_ONLY = "Only the household admin can sign a member out of their devices."
 GONE = "That device is already signed out."
+NOT_ACTIVE = "Only someone active in the household has devices here."
 MAX_PUBLIC_ID_LENGTH = 32
 
 
@@ -47,8 +48,8 @@ class Device:
 
 async def my_devices(db: AsyncSession, actor: Member, current_session: str, *, now: datetime) -> list[Device]:
     """The actor's signed-in devices, the most recently seen first. ``current_session`` is the
-    request's session hash, only compared, never returned."""
-    require_member(actor)
+    request's session hash, only compared, never returned. A member's, or a guest's (#437)."""
+    _require_active(actor)
     await require_web_app(db, actor.household_id)
     sessions = await SessionRepository(db).for_member(actor.household_id, actor.id, now)
     return [
@@ -66,7 +67,7 @@ async def my_devices(db: AsyncSession, actor: Member, current_session: str, *, n
 async def sign_out_device(db: AsyncSession, actor: Member, public_id: str, current_session: str) -> bool:
     """End one of the actor's sessions. Returns whether it was the current one, so the page can
     clear the cookie. NotFound if the actor has no such session."""
-    require_member(actor)
+    _require_active(actor)
     await require_web_app(db, actor.household_id)
     if not public_id or len(public_id) > MAX_PUBLIC_ID_LENGTH:
         raise NotFound(GONE)
@@ -76,6 +77,11 @@ async def sign_out_device(db: AsyncSession, actor: Member, public_id: str, curre
     await db.commit()
     log.info("member signed out a device", extra={"member_id": actor.id})
     return hmac.compare_digest(token_hash, current_session)
+
+
+def _require_active(actor: Member) -> None:
+    if not actor.active:
+        raise Forbidden(NOT_ACTIVE)
 
 
 async def sign_out_everywhere(db: AsyncSession, actor: Member, member_id: int, *, now: datetime) -> Member:

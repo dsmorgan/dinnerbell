@@ -57,9 +57,14 @@ GUEST_ROUTES = {
     ("POST", "/events/{event_id}/respond"),
     ("POST", "/events/{event_id}/offer"),
     ("POST", "/events/{event_id}/coordinate"),  # to say why not, to a page left open (#227)
+    ("POST", "/app/notifications"),  # pushes about the calls they're invited to (#437)
+    ("POST", "/app/notifications/off"),
+    ("POST", "/me/devices/{public_id}/sign-out"),  # their own devices (#437)
 }
 """Every route a signed-in guest may use (#38). The rest refuse them before any handler runs."""
 PUBLIC = ("/auth/", "/healthz", "/static", "/favicon")
+OPEN_WHILE_ON = {"/manifest.webmanifest", "/sw.js", "/app"}
+"""The web app's pages that need no session at all, served to anyone while it's on (spec 6.15)."""
 
 
 class FakePeople:
@@ -154,6 +159,12 @@ def test_a_guest_is_refused_on_every_other_route(admin: TestClient, provider: Fa
     event_id = start(admin)
     add_guest(admin, "Pat", slack="U07PAT")
     guest = as_guest(admin, provider)
+    refused_everywhere_else(guest, event_id, migrated)
+
+
+def refused_everywhere_else(guest: TestClient, event_id: int, migrated: Settings) -> None:
+    """Every route not in ``GUEST_ROUTES`` answers ``guest`` 403 or 404 and changes nothing. A
+    guest signed in with a code (#437) is checked with this too, in ``test_guest_sign_in``."""
     before = snapshot(migrated)
     api, _ = audit_routes(guest.app.routes)  # type: ignore[attr-defined]
     token = csrf_from(guest)
@@ -161,6 +172,8 @@ def test_a_guest_is_refused_on_every_other_route(admin: TestClient, provider: Fa
     for route in api:
         for method in sorted(route.methods - {"HEAD"}):
             if (method, route.path) in GUEST_ROUTES or route.path.startswith(PUBLIC):
+                continue
+            if method == "GET" and route.path in OPEN_WHILE_ON:
                 continue
             url = re.sub(r"\{[^}]+\}", "1", route.path).replace("/events/1", f"/events/{event_id}")
             if method == "GET":

@@ -753,6 +753,16 @@ async def publish(db: AsyncSession, ctx: CallContext, *notifications: note.Notif
         await outbox.enqueue_with_push(ctx.event.household_id, ctx.event.id, notification, now)
 
 
+async def publish_push_only(
+    db: AsyncSession, ctx: CallContext, *notifications: note.Notification, now: datetime
+) -> None:
+    """Queue direct messages to a guest without Slack that only their pushes carry (#437), in
+    the caller's transaction: Slack never sees them (``OutboxRepository.enqueue_push_only``)."""
+    outbox = OutboxRepository(db)
+    for notification in notifications:
+        await outbox.enqueue_push_only(ctx.event.household_id, ctx.event.id, notification, now)
+
+
 def before_the_meal(event: Event, now: datetime) -> bool:
     """Whether the meal is still ahead: who does what is news to send. After the meal time, a
     change corrects the record of who did it, and messages nobody (#154)."""
@@ -779,12 +789,16 @@ def place_changed(
     *,
     has_message: Collection[int] = (),
     ended: Mapping[int, Iterable[AssignmentRole]] | None = None,
+    push_only: bool = False,
 ) -> list[note.PlaceChanged]:
     """The direct messages about a place changed after the decision (#219), one to each person
     who's in, but not whoever changed it, or anyone in ``has_message``, whose message about a new
     role names the place. ``ended`` is the roles each person lost, which their message says. A
     guest without Slack is told through whoever invited them, unless that person made the change,
-    or is in and knows already, and the guest lost no role."""
+    or is in and knows already, and the guest lost no role.
+
+    With ``push_only``, only the messages that leaves out for a guest without Slack, to the guest
+    themselves: their pushes still carry the change (#437, ``publish_push_only``)."""
     decision = decision_info(ctx)
     if decision is None:  # pragma: no cover - the call was decided, and its place is what changed
         return []
@@ -797,8 +811,11 @@ def place_changed(
             continue
         via = answering_for(ctx, member.id)
         roles = tuple(lost.get(member.id, ()))
-        if via is not None and (via.id == by.id or (via.id in inside and not roles)):
+        their_own = via is not None and (via.id == by.id or (via.id in inside and not roles))
+        if their_own != push_only:
             continue
+        if their_own:
+            via = None
         told.append(
             note.PlaceChanged(
                 event_info(ctx),

@@ -11,8 +11,9 @@ from sqlalchemy import and_, delete, exists, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dinnerbell.db.meals import household_settings
 from dinnerbell.db.models import EventRow, OutboxRow
-from dinnerbell.db.push import queue_pushes
+from dinnerbell.db.push import WEB_APP_SETTING, queue_pushes
 from dinnerbell.domain.events import OPEN_STATES
 from dinnerbell.domain.notifications import (
     NULL_CHANNEL_ID,
@@ -22,6 +23,9 @@ from dinnerbell.domain.notifications import (
     Notification,
     to_payload,
 )
+
+PUSH_ONLY = "skipped: a push only, for a guest without Slack"
+"""The note on an outbox row that only a guest's pushes carry (#437, ``enqueue_push_only``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +197,24 @@ class OutboxRepository:
         added = await self.enqueue(household_id, event_id, notification, now, available_at=available_at)
         if added is not None:
             await queue_pushes(self._session, added, household_id, notification, now, available_at)
+        return added
+
+    async def enqueue_push_only(
+        self, household_id: int, event_id: int | None, notification: Notification, now: datetime
+    ) -> int | None:
+        """``enqueue_with_push`` for a direct message to a guest without Slack that only their
+        pushes carry (#437), such as their invitation. The outbox row holds the notification the
+        push drainer reads, and closes as delivered at once, noted ``PUSH_ONLY``, so no channel
+        ever sees it. Nothing at all while the household's web app is off."""
+        if (await household_settings(self._session, household_id)).get(WEB_APP_SETTING) is not True:
+            return None
+        added = await self.enqueue(household_id, event_id, notification, now)
+        if added is None:
+            return None
+        await self._session.execute(
+            update(OutboxRow).where(OutboxRow.id == added).values(delivered_at=now, last_error=PUSH_ONLY)
+        )
+        await queue_pushes(self._session, added, household_id, notification, now)
         return added
 
     async def _coalesce(

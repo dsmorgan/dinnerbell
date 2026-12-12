@@ -20,7 +20,7 @@ from starlette.responses import Response
 
 from dinnerbell.domain.push import BAD_KEYS, NOT_A_PUSH_SERVICE, InvalidSubscription
 from dinnerbell.services import local_weather, push, web_app
-from dinnerbell.web.auth import AdminCSRFChecked, AdminPrincipal, Context, CSRFChecked, Database, MaybePrincipal
+from dinnerbell.web.auth import AdminCSRFChecked, AdminPrincipal, Context, Database, GuestCSRFChecked, MaybePrincipal
 from dinnerbell.web.render import render
 
 router = APIRouter()
@@ -138,9 +138,15 @@ Field = Annotated[str, Form()]
 
 @router.post("/app/notifications")
 async def turn_on(
-    principal: CSRFChecked, context: Context, db: Database, endpoint: Field = "", p256dh: Field = "", auth: Field = ""
+    principal: GuestCSRFChecked,
+    context: Context,
+    db: Database,
+    endpoint: Field = "",
+    p256dh: Field = "",
+    auth: Field = "",
 ) -> Response:
-    """Save this device's push subscription, from push.js. 204, or 400 with what to do."""
+    """Save this device's push subscription, from push.js. 204, or 400 with what to do. A guest
+    may too (#437): they get pushes only about calls they're invited to."""
     try:
         await push.subscribe(db, principal.member, principal.session_hash, endpoint, p256dh, auth, now=context.clock())
     except InvalidSubscription as exc:
@@ -151,7 +157,7 @@ async def turn_on(
 
 
 @router.post("/app/notifications/off")
-async def turn_off(principal: CSRFChecked, db: Database, endpoint: Field = "") -> Response:
+async def turn_off(principal: GuestCSRFChecked, db: Database, endpoint: Field = "") -> Response:
     """Forget this device's push subscription: 204 whether or not Dinnerbell had it."""
     await push.unsubscribe(db, principal.member, endpoint)
     return Response(status_code=204)

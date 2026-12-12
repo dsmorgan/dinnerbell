@@ -37,9 +37,9 @@
   <link rel="stylesheet" href="/static/app.css?v={{ version|urlencode }}">
   <script src="/static/{{ htmx_file }}" defer></script>
   <script src="/static/app.js?v={{ version|urlencode }}" defer></script>
-  {#- Web push (spec 6.15): on every page for a member while the web app is on, so the installed
-      app gives Dinnerbell its subscription again after a new sign-in. #}
-  {%- if web_app and push_key and principal and not principal.member.is_guest %}
+  {#- Web push (spec 6.15): on every page for a member or guest (#437) while the web app is on, so
+      the installed app gives Dinnerbell its subscription again after a new sign-in. #}
+  {%- if web_app and push_key and principal %}
   <meta name="dinnerbell-push-key" content="{{ push_key }}">
   <script src="/static/push.js?v={{ version|urlencode }}" defer></script>
   {%- endif %}
@@ -116,9 +116,9 @@
   <div id="saved-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="page{% if admin_page %} admin-page{% endif %}" id="content" tabindex="-1">
     {#- Inside the installed app, push.js shows this until the member answers the permission
-        prompt on Preferences (spec 6.15). -#}
-    {%- if web_app and push_key and principal and not principal.member.is_guest and principal.member.delivery.value != "slack" %}
-    <p class="alert editing" id="push-nudge" hidden>Get notifications on this device: <a href="/preferences#notify-via">turn them on</a>.</p>
+        prompt on Preferences, or a guest on their page (spec 6.15, #437). -#}
+    {%- if web_app and push_key and principal and principal.member.delivery.value != "slack" %}
+    <p class="alert editing" id="push-nudge" hidden>Get notifications on this device: <a href="{{ '/me#notifications' if principal.member.is_guest else '/preferences#notify-via' }}">turn them on</a>.</p>
     {%- endif %}
     {% block content %}{% endblock %}
   </main>

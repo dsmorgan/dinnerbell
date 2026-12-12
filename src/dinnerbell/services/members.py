@@ -134,6 +134,8 @@ async def update_member(db: AsyncSession, actor: Member, member_id: int, data: M
             can_order=clean.capabilities.can_order,
         )
         await _ensure_an_admin_remains(db, actor.household_id)
+        if updated.role is not target.role:  # a code only signs in the role it was made for (#437)
+            await SignInCodeRepository(db).delete_for_member(target.id)
         before = _describe(target)
         changes = {key: value for key, value in _describe(updated).items() if before[key] != value}
         await audit(db, actor.household_id, actor, "member.updated", f"member:{updated.id}", changes, now)
