@@ -3356,17 +3356,21 @@ def test_0051_lets_drafts_hold_going_out_keeps_every_row_and_never_reuses_an_id(
 
 
 def _memory_facts(settings: Settings) -> tuple[str, list[tuple[object, ...]]]:
+    """``assistant_memory_fact``'s schema, as what a rebuild must keep, and its rows."""
     engine = create_engine(settings.sync_database_url)
     try:
         with engine.connect() as c:
-            sql = c.execute(text("SELECT sql FROM sqlite_master WHERE name = 'assistant_memory_fact'")).scalar_one()
-            indexes = c.execute(
-                text("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'assistant_memory_fact'")
-            ).all()
+            sql = str(
+                c.execute(text("SELECT sql FROM sqlite_master WHERE name = 'assistant_memory_fact'")).scalar_one()
+            )
+            columns = [tuple(r) for r in c.exec_driver_sql("PRAGMA table_info(assistant_memory_fact)").all()]
+            keys = sorted(tuple(k[2:]) for k in c.exec_driver_sql("PRAGMA foreign_key_list(assistant_memory_fact)"))
+            listed = "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = :table"
+            indexes = sorted(tuple(i) for i in c.execute(text(listed), {"table": "assistant_memory_fact"}))
+            checks = sorted(re.findall(r"CONSTRAINT \w+ CHECK \([^\n]*\)\)", sql))
             rows = [tuple(r) for r in c.execute(text("SELECT * FROM assistant_memory_fact ORDER BY id")).all()]
-            # A rebuild writes the same columns and constraints in another order and layout.
-            parts = sorted(re.sub(r"[\s\"]", "", str(sql)).split(","))
-            return f"{parts}\n{sorted(tuple(i) for i in indexes)}", rows
+            autoincrement = "AUTOINCREMENT" if "AUTOINCREMENT" in sql else ""
+            return f"{autoincrement}\n{columns}\n{keys}\n{indexes}\n{checks}", rows
     finally:
         engine.dispose()
 
@@ -3390,6 +3394,7 @@ def test_0052_marks_no_fact_asked_to_keep_and_downgrade_keeps_every_fact(setting
         engine.dispose()
     _execute(settings, "DELETE FROM assistant_memory_fact WHERE text = 'gone soon'")
     schema, before = _memory_facts(settings)
+    assert "ck_assistant_memory_fact_kind" in schema and "ix_assistant_memory_fact_member_id" in schema
     marks = _sequences(settings)
 
     _upgrade_to(settings, "0052_memory_fact_asked_to_keep")
