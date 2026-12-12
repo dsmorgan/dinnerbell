@@ -125,6 +125,9 @@ class MemberRow(Base):
     code_signed_in_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     """When the member last signed in with a one-time code (spec 6.15): Admin > Members shows a
     member who signed in only this way as active. Never an OIDC link."""
+    signed_in_with_code_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    """When a guest first signed in with a code (#440), so they earn badges from then on. Set
+    once and never cleared: signing out everywhere, or every session expiring, keeps it."""
     away_first: Mapped[date | None] = mapped_column(Date)
     away_last: Mapped[date | None] = mapped_column(Date)
     """The member's away window (#196, FR-63): both days or neither, both included."""

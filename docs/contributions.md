@@ -16,7 +16,7 @@ A call or offer counts the moment it's done. Each person gets one count per kind
 
 Only members earn the at-the-table, answered-quickly, idea, hosting, Gambler, and feedback counts.
 
-A guest without Slack, whom the inviting member answers for, earns no badges, because they can't see them. Their counts still go toward the household's totals and the monthly recap. When an admin links them to Slack or makes them a member, they get the badges those counts reach, without a post.
+A guest without Slack who has never signed in with a code earns no badges, because they can't see them. Their counts still go toward the household's totals and the monthly recap. When an admin links them to Slack or makes them a member, or they first sign in with a code, they get the badges those counts reach, without a post. After that, they earn badges like anyone, and a badge post names a guest without Slack in plain text. Signing out takes nothing away.
 
 A call counts once, even if two people tap **Mark done** together. Called-off and discarded calls, and meals logged by hand, count for nothing.
 

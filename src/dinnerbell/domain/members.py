@@ -117,6 +117,9 @@ class Member:
     """When they last signed in with a one-time code (spec 6.15), or None if they never have.
     It never links an OIDC subject: a member without Slack signs in only this way, and can still
     link Slack later by signing in with it."""
+    signed_in_with_code_at: datetime | None = None
+    """When a guest first signed in with a code (#440), or None if they never have: from then on
+    they earn badges (``earns_badges``). Nothing clears it."""
 
     def away_now(self, today: date) -> Away | None:
         """Their away window, while it's upcoming or under way on ``today`` (FR-63)."""
@@ -162,10 +165,12 @@ class Member:
 
     @property
     def earns_badges(self) -> bool:
-        """Everyone but an unregistered guest (#201). Their contributions still count, and a guest
-        signed in with a code sees those counts on Badges (#437); the badges they reach are
-        awarded once they're registered."""
-        return not self.is_guest or self.slack_user_id is not None
+        """Every member and admin, and a guest who is linked to Slack or has ever signed in with
+        a code (#201, #440): someone who can see their badges. A guest who has done neither
+        earns none, though their contributions still count; the badges those reach are awarded,
+        quietly, once they're linked or first sign in with a code. A guest who signed in with a
+        code keeps earning after they sign out or are unlinked from Slack."""
+        return not self.is_guest or self.slack_user_id is not None or self.signed_in_with_code_at is not None
 
     @property
     def is_linked(self) -> bool:

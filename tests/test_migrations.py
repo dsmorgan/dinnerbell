@@ -1485,7 +1485,7 @@ def test_0016_adds_contributions_and_badges_without_touching_a_row_and_downgrade
     after = _rows_outside_m4(settings)
     ours = {"household", "member", "response", "proposal", "event"}
     assert {k: v for k, v in after.items() if k not in ours} == {k: v for k, v in before.items() if k not in ours}
-    assert [row[:-7] for row in after["member"]] == before["member"]  # 0022, 0023, 0027, 0030, 0041, 0042 add seven
+    assert [row[:-8] for row in after["member"]] == before["member"]  # 0022 to 0053 add eight
     assert [row[:-3] for row in after["response"]] == before["response"]  # 0025, 0027, and 0049 add three, last
     assert [row[:-4] for row in after["event"]] == before["event"]  # 0049 adds four, last
     assert [row[:-1] for row in after["proposal"]] == before["proposal"]  # 0026 adds one, last
@@ -1548,7 +1548,7 @@ def test_0016_adds_contributions_and_badges_without_touching_a_row_and_downgrade
     assert {"contribution", "badge_award"} <= _tables(settings)
     again = _rows_outside_m4(settings)
     assert {k: v for k, v in again.items() if k not in ours} == {k: v for k, v in before.items() if k not in ours}
-    assert [row[:-7] for row in again["member"]] == before["member"]
+    assert [row[:-8] for row in again["member"]] == before["member"]
 
 
 # 0017: Slack badge art (#105) ------------------------------------------------------------------------
@@ -3408,3 +3408,52 @@ def test_0052_marks_no_fact_asked_to_keep_and_downgrade_keeps_every_fact(setting
     assert "AUTOINCREMENT" in sql and "asked_to_keep" not in sql
     assert down == before and sql == schema
     assert _sequences(settings) == marks
+
+
+def _badge_rows(settings: Settings) -> list[tuple[object, ...]]:
+    engine = create_sync_engine(settings.sync_database_url)
+    try:
+        with engine.connect() as c:
+            return [tuple(r) for r in c.execute(text("SELECT * FROM badge_award ORDER BY id"))]
+    finally:
+        engine.dispose()
+
+
+def test_0053_records_no_guest_code_sign_in_and_downgrade_keeps_every_member_and_badge(settings: Settings) -> None:
+    """Up adds ``member.signed_in_with_code_at`` (#440), null for every member and guest already
+    there, even a guest with ``code_signed_in_at``: no catch-up ran for them, so their next code
+    sign-in records it. Down drops the column and changes no other row, and the badges a guest
+    earned stay."""
+    _upgrade_to(settings, "0052_memory_fact_asked_to_keep")
+    _populate_calls(settings)
+    _execute(
+        settings,
+        "INSERT INTO member (id, household_id, display_name, email, role, can_cook, can_pickup, can_order, "
+        "mute_dm_reminders, feedback_reminder, active, slack_link_locked, code_signed_in_at, created_at, "
+        "updated_at) VALUES (2, 1, 'Pat', NULL, 'guest', 0, 0, 0, 0, 0, 1, 0, :t, :t, :t)",
+    )
+    before = _rows_outside_m4(settings)
+
+    _upgrade_to(settings, "0053_guest_code_sign_in_badges")
+    after = _rows_outside_m4(settings)
+    assert [row[:-1] for row in after["member"]] == before["member"]  # the new column is last
+    assert [row[-1] for row in after["member"]] == [None] * len(before["member"])
+    assert {k: v for k, v in after.items() if k != "member"} == {k: v for k, v in before.items() if k != "member"}
+    _execute(
+        settings,
+        "UPDATE member SET signed_in_with_code_at = :t WHERE id = 2",
+        "INSERT INTO badge_award (household_id, member_id, badge_key, tier, awarded_at, announcement) "
+        "VALUES (1, 2, 'road_runner', 'bronze', :t, 'skipped')",
+    )
+    badges = _badge_rows(settings)
+    schema = _member_schema(settings)
+
+    _downgrade_to(settings, "0052_memory_fact_asked_to_keep")
+    down = _member_schema(settings)
+    assert "signed_in_with_code_at" not in down and "code_signed_in_at" in down
+    assert "ck_member_notify_via" in down and "ck_member_role" in down and "ck_member_email" in down
+    assert "AUTOINCREMENT" not in schema and "AUTOINCREMENT" not in down  # nothing to keep
+    assert _rows_outside_m4(settings) == before
+    assert _badge_rows(settings) == badges
+    _upgrade_to(settings, "0053_guest_code_sign_in_badges")
+    assert [row[-1] for row in _rows_outside_m4(settings)["member"]] == [None] * len(before["member"])

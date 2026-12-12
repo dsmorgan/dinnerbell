@@ -12,11 +12,12 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Changed
 
+- **Guests who sign in with a code earn their badges** (#440). Before, only a guest linked to Slack earned badges, so a guest without Slack saw counts and no badges on **Badges**. Now a guest earns their pitching-in badges once they're linked to Slack or have signed in with a code. Their first code sign-in awards the badges their counts already reach, without a post, as linking them to Slack does. After that, a badge post in the channel names them like anyone else, in plain text for a guest without Slack, never as a mention; they get no direct message or push about it. Signing out, or every session ending, takes nothing away, and neither does unlinking them from Slack once they've signed in with a code. A guest who has never signed in with a code or been linked to Slack still earns none, and the other badges stay members-only. See [Add a guest without Slack](docs/members.md#add-a-guest-without-slack).
 - **A sign-in code stops working when its holder's role changes** (#437). Changing a member to an admin or back, or making a guest a member, deletes their unused code, as deactivating them does. Make a new one.
 
 ### Upgrade notes
 
-- No migrations and no configuration changes. Back up and upgrade as usual.
+- Back up first, as always. Upgrading runs migration 0053, which adds `member.signed_in_with_code_at`, empty for everyone. It records a guest's first sign-in with a code, from which they earn badges (#440). `dinnerbell serve` and `dinnerbell migrate` take a `pre-migrate-*` backup before they run it. No configuration changes.
 - A member's sign-in code made before you upgrade keeps working until it expires.
 
 ## [0.25.0] - 2026-12-12
