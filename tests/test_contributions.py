@@ -18,6 +18,8 @@ import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy import func, select, text
 
+from dinnerbell.channels.slack.blocks import Directory
+from dinnerbell.channels.slack.messages import RenderContext, badges_earned_message
 from dinnerbell.config import Settings
 from dinnerbell.db.contributions import BadgeRepository, ContributionRepository
 from dinnerbell.db.events import EventRepository, ResponseRepository
@@ -32,7 +34,9 @@ from dinnerbell.db.models import (
     ResponseRow,
 )
 from dinnerbell.db.outbox import OutboxRepository
+from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain import notifications as note
+from dinnerbell.domain import push
 from dinnerbell.domain.badges import (
     BADGES,
     BY_KEY,
@@ -61,7 +65,10 @@ from dinnerbell.services import (
     meals,
     offers,
     outbox,
+    sign_in_codes,
+    slack_members,
     stats,
+    web_app,
 )
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import Forbidden
@@ -527,6 +534,123 @@ async def test_promoting_an_unregistered_guest_awards_what_they_reached_quietly(
     (post,) = [note.from_payload(e.kind, e.payload) for e in await house.outbox() if e.kind == "badges_earned"]
     assert isinstance(post, note.BadgesEarned)
     assert [n.person.name for n in post.news] == ["Alex", "Sam"]
+
+
+CODE_KEY = b"sign-in-code key for the badge tests"
+
+
+async def signs_in_with_code(house: House, guest: Member) -> Member:
+    """Alex turns the web app on and makes ``guest`` a sign-in code, and the guest uses it.
+    Returns the guest as they are once signed in."""
+    await act(house, web_app.set_web_app, house["Alex"], True)
+    issued = await act(house, sign_in_codes.create_member_code, house["Alex"], guest.id, key=CODE_KEY)
+    async with house.sessionmaker() as db:
+        signed_in = await sign_in_codes.redeem(
+            db, issued.code, key=CODE_KEY, now=house.clock(), replaces_token=None, user_agent=None
+        )
+    assert signed_in is not None and signed_in.member.id == guest.id
+    return signed_in.member
+
+
+async def picks_up_again(house: House, guest: Member, *, n: int) -> None:
+    """Day ``n``'s dinner, which Sam brings ``guest`` to and they pick up, as on day 0."""
+
+    async def invite(event_id: int) -> None:
+        await act(house, guests.invite, house["Sam"], event_id, guest_id=guest.id)
+        await act(house, guests.answer_for, house["Sam"], event_id, guest.id, role=RoleOffer.PICKUP)
+
+    await dinner(house, n=n, pickup=None, ins=("Alex", "Sam"), while_answering=invite)
+
+
+async def test_a_guest_who_signs_in_with_a_code_gets_what_they_reached_quietly_then_earns_and_is_named(
+    house: House,
+) -> None:
+    """#440: a guest without Slack earns badges once they sign in with a code. Their first code
+    sign-in awards the tiers their counts reach without a post, as linking them to Slack does;
+    a later badge is announced like anyone's, naming them in plain text, never a mention, and
+    never in a direct message or a push."""
+    riley = await riley_picks_up(house)
+    assert not riley.earns_badges and riley.signed_in_with_code_at is None
+    await announcements.announce_badges(house.sessionmaker, house.clock())  # Alex's and Sam's
+    before = await house.outbox()
+
+    riley = await signs_in_with_code(house, riley)
+    assert riley.earns_badges and riley.signed_in_with_code_at == house.clock()
+    assert riley.slack_user_id is None
+    assert await held_by(house, riley) == dict.fromkeys(RILEYS_BADGES, Announcement.SKIPPED)
+    assert await announcements.announce_badges(house.sessionmaker, house.clock()) == 0
+    assert await house.outbox() == before  # never announced
+    async with house.sessionmaker() as db:
+        newest = await BadgeRepository(db).recent(house.household.id, 20)
+        assert riley.id not in {a.member_id for a in newest if a.announcement is not Announcement.SKIPPED}
+        own = await stats.guest_stats(db, riley)
+    assert {(a.badge, a.tier) for a in own.earned} == RILEYS_BADGES  # on their Badges page
+    assert stats.newly_earned(own, house.clock()) == ()  # not news
+
+    # Signing in again, or the catch-up running again, changes nothing.
+    first = riley.signed_in_with_code_at
+    house.clock.now += timedelta(hours=1)
+    riley = await signs_in_with_code(house, riley)
+    assert riley.signed_in_with_code_at == first and riley.code_signed_in_at == house.clock()
+    async with house.sessionmaker() as db:
+        assert await contributions.catch_up(db, riley, now=house.clock()) == []
+    assert await held_by(house, riley) == dict.fromkeys(RILEYS_BADGES, Announcement.SKIPPED)
+
+    # A lower count puts Bronze within reach of a second pickup, which earns it live.
+    await act(house, contributions.set_thresholds, house["Alex"], every(1, 2, 3, 4, 5))
+    async with house.sessionmaker() as db:  # every session ends; they keep earning
+        await db.execute(text("DELETE FROM session WHERE member_id = :m"), {"m": riley.id})
+        await db.commit()
+    await picks_up_again(house, riley, n=1)
+    held = await held_by(house, riley)
+    assert held[(BadgeKey.ROAD_RUNNER, Tier.BRONZE)] is Announcement.PENDING
+    assert await announcements.announce_badges(house.sessionmaker, house.clock()) == 1
+    posts = [note.from_payload(e.kind, e.payload) for e in await house.outbox() if e not in before]
+    (post,) = [p for p in posts if isinstance(p, note.BadgesEarned)]
+    assert "Riley" in [n.person.name for n in post.news]
+    assert post.recipient_id is None and not push.pushes(post.kind)  # the channel only
+    async with house.sessionmaker() as db:
+        await MemberRepository(db).update(house.household.id, house["Sam"].id, house.clock(), slack_user_id="U02SAM")
+        await db.commit()
+        directory = Directory(await slack_members.slack_directory(db, house.household.id))
+    text_of = json.dumps(badges_earned_message(post, RenderContext("https://dinnerbell.test", directory)).payload())
+    assert "<@U02SAM>" in text_of and "Riley earned" in text_of and text_of.count("<@") == 1
+
+
+async def test_a_guest_who_never_signed_in_anywhere_earns_none_after_others_sign_in(house: House) -> None:
+    """A guest without Slack who has never signed in with a code still earns nothing, and a
+    code sign-in by anyone else, a member or another guest, gives them nothing."""
+    riley = await riley_picks_up(house)
+    await signs_in_with_code(house, house["Sam"])
+    jo = await act(house, guests.add_guest, house["Alex"], GuestInput("Jo"))
+    jo = await signs_in_with_code(house, jo)
+    assert jo.earns_badges and await held_by(house, jo) == {}  # no counts, so nothing to catch up
+    async with house.sessionmaker() as db:
+        found = await MemberRepository(db).get(house.household.id, riley.id)
+    assert found is not None and found.signed_in_with_code_at is None and not found.earns_badges
+    assert await held_by(house, riley) == {}
+    await act(house, contributions.set_thresholds, house["Alex"], every(1, 2, 3, 4, 5))
+    assert await held_by(house, riley) == {}
+
+
+async def test_a_member_who_signs_in_with_a_code_records_no_guest_sign_in(house: House) -> None:
+    sam = await signs_in_with_code(house, house["Sam"])
+    assert sam.signed_in_with_code_at is None and sam.code_signed_in_at == house.clock()
+
+
+async def test_a_guest_linked_to_slack_who_signs_in_with_a_code_keeps_what_they_have(house: House) -> None:
+    """A guest with Slack already earns: signing in with a code adds nothing and announces nothing,
+    and their live badges stay pending for their post. Unlinked after, they keep earning."""
+    riley = await riley_picks_up(house, slack_user_id="U07RILEY")
+    assert await held_by(house, riley) == dict.fromkeys(RILEYS_BADGES, Announcement.PENDING)
+    riley = await signs_in_with_code(house, riley)
+    assert await held_by(house, riley) == dict.fromkeys(RILEYS_BADGES, Announcement.PENDING)
+    riley = await act(house, guests.set_guest_slack_user, house["Alex"], riley.id, "")
+    assert riley.earns_badges  # signed in with a code, so unlinking takes nothing away
+    assert await announcements.announce_badges(house.sessionmaker, house.clock()) == 1
+    (post,) = [note.from_payload(e.kind, e.payload) for e in await house.outbox() if e.kind == "badges_earned"]
+    assert isinstance(post, note.BadgesEarned)
+    assert [n.person.name for n in post.news] == ["Alex", "Riley", "Sam"]
 
 
 async def test_a_guest_unlinked_before_the_post_is_left_out_of_it_and_of_the_newest_badges(house: House) -> None:

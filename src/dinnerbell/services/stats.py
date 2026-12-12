@@ -129,7 +129,7 @@ async def household_stats(db: AsyncSession, actor: Member) -> HouseholdStats:
     badges = BadgeRepository(db)
     everyone = await MemberRepository(db).list(household_id)
     names = {m.id: m.display_name for m in everyone}
-    hide = [m.id for m in everyone if not m.earns_badges]  # a guest since unlinked from Slack (#201)
+    hide = [m.id for m in everyone if not m.earns_badges]  # a guest who stopped earning them (#201)
     recent = tuple(
         RecentBadge(names.get(a.member_id, "A former member"), a)
         for a in await badges.recent(household_id, RECENT_BADGES, hide=hide)

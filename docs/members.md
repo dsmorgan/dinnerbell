@@ -134,7 +134,7 @@ A guest without Slack can use the web app too, so they can answer and offer role
 4. On their phone, they open your Dinnerbell address, select **Get the app**, follow its steps, and [sign in with the code](#sign-in-with-a-code) in the installed app.
 5. On their **Your dietary needs** page, they turn on notifications.
 
-Signed in, a guest sees only the calls they're invited to, and their **Your dietary needs** and **Badges** pages. Every other page refuses them, the Assistant included. On **Badges**, a guest without Slack sees their counts, and earns badges once they're linked to Slack. They can't make their own sign-in code; when they need a new one, you make it. **Sign out everywhere** on their row signs them out of every device and deletes an unused code. **Remove** does both too. If you make a guest a member, a code you made for them as a guest stops working; make a new one.
+Signed in, a guest sees only the calls they're invited to, and their **Your dietary needs** and **Badges** pages. Every other page refuses them, the Assistant included. On **Badges**, a guest sees their counts and their badges. A guest without Slack starts earning badges when they first sign in with a code, and gets the badges their counts already reach, without a post. After that, a badge post in the channel names them in plain text, and they keep earning after they sign out. They can't make their own sign-in code; when they need a new one, you make it. **Sign out everywhere** on their row signs them out of every device and deletes an unused code. **Remove** does both too. If you make a guest a member, a code you made for them as a guest stops working; make a new one.
 
 ### A guest's notifications
 

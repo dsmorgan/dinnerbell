@@ -17,7 +17,8 @@ two taps can't both win, checks the member again, and opens an ordinary session 
 ``services.auth.open_session``, the same path Sign in with Slack takes. Every failure looks the
 same to the person typing: wrong, expired, used, or a deactivated member's or removed guest's.
 A guest's session is an ordinary session, limited by ``GuestOrMember`` like a Slack-signed-in
-guest's.
+guest's. A guest's first code sign-in also records ``signed_in_with_code_at``, so they earn badges
+from then on, and awards the badges their counts already reach, quietly (#440).
 
 Everything here answers NotFound while Admin's **Web app** switch is off.
 """
@@ -40,6 +41,7 @@ from dinnerbell.db.sign_in_codes import SignInCodeRepository
 from dinnerbell.domain.members import Member, MemberRuleViolation
 from dinnerbell.domain.sessions import device_label
 from dinnerbell.domain.sign_in_codes import ALPHABET, CODE_LENGTH, CODE_LIFETIME, display_code, normalize_code
+from dinnerbell.services import contributions
 from dinnerbell.services.auth import open_session
 from dinnerbell.services.common import audit, require_admin, require_member
 from dinnerbell.services.errors import NotFound
@@ -178,7 +180,8 @@ async def redeem(
     db: AsyncSession, typed: str, *, key: bytes, now: datetime, replaces_token: str | None, user_agent: str | None
 ) -> CodeSignIn | None:
     """Step 2, **Continue**: use the code and sign the device in. None for every kind of
-    failure. A code whose member was deactivated or removed since is used up all the same."""
+    failure. A code whose member was deactivated or removed since is used up all the same. A
+    guest's first one catches up their badges (#440)."""
     household_id = await _household_id(db)
     code = normalize_code(typed)
     if code is None:
@@ -198,7 +201,15 @@ async def redeem(
             return None
         token = await open_session(db, member, now=now, replaces_token=replaces_token, user_agent=user_agent)
         # Signed in, though never linked to an OIDC subject: Admin > Members shows them active.
-        member = await MemberRepository(db).update(household_id, member.id, now, code_signed_in_at=now)
+        changes: dict[str, datetime] = {"code_signed_in_at": now}
+        first = member.is_guest and member.signed_in_with_code_at is None
+        if first:
+            changes["signed_in_with_code_at"] = now  # a guest earns badges from now on (#440)
+        member = await MemberRepository(db).update(household_id, member.id, now, **changes)
+        if first:
+            # The badges their counts reached while they earned none, quietly, as linking a
+            # guest to Slack does (#201).
+            await contributions.catch_up(db, member, now=now)
         payload = {"device": device_label(user_agent)}
         await audit(db, household_id, member, "member.signed_in_with_code", f"member:{member.id}", payload, now)
         await db.commit()
