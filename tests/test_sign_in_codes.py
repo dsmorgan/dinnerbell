@@ -333,7 +333,7 @@ def test_deactivated_members_and_removed_guests_get_no_code(
     pat = next(m for m in rows(migrated, MemberRow) if m.display_name == "Pat").id
     assert submit(on, f"/admin/guests/{pat}/remove").status_code == 303
     refused = submit(on, f"/admin/members/{pat}/sign-in-code")
-    assert refused.status_code == 400 and "Reactivate them first." in page(refused)
+    assert refused.status_code == 400 and "Add them back first. A removed guest can't sign in." in page(refused)
     assert f"/admin/members/{pat}/sign-in-code" not in on.get("/admin/members").text
     assert submit(on, f"/admin/members/{sam}/deactivate").status_code == 303
     refused = submit(on, f"/admin/members/{sam}/sign-in-code")

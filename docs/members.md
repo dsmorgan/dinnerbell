@@ -126,7 +126,7 @@ Their **Notifications** choice is **Web app**. If they join Slack later with the
 
 ### Add a guest without Slack
 
-A guest without Slack can use the web app too, so they answer for themselves instead of the member who invited them.
+A guest without Slack can use the web app too, so they can answer and offer roles for themselves. The member who invited them still can too.
 
 1. On **Admin** > **Web app**, turn on the web app, if it's off.
 2. On **Admin** > **Members**, under **Guests**, add the guest, or find them if a member already invited them.
@@ -134,7 +134,7 @@ A guest without Slack can use the web app too, so they answer for themselves ins
 4. On their phone, they open your Dinnerbell address, select **Get the app**, follow its steps, and [sign in with the code](#sign-in-with-a-code) in the installed app.
 5. On their **Your dietary needs** page, they turn on notifications.
 
-Signed in, a guest sees only the calls they're invited to, and their **Your dietary needs** and **Badges** pages. Every other page refuses them, the Assistant included. They can't make their own sign-in code; when they need a new one, you make it. **Sign out everywhere** on their row signs them out of every device and deletes an unused code. **Remove** does both too. If you make a guest a member, a code you made for them as a guest stops working; make a new one.
+Signed in, a guest sees only the calls they're invited to, and their **Your dietary needs** and **Badges** pages. Every other page refuses them, the Assistant included. On **Badges**, a guest without Slack sees their counts, and earns badges once they're linked to Slack. They can't make their own sign-in code; when they need a new one, you make it. **Sign out everywhere** on their row signs them out of every device and deletes an unused code. **Remove** does both too. If you make a guest a member, a code you made for them as a guest stops working; make a new one.
 
 ### A guest's notifications
 
@@ -142,7 +142,7 @@ Signed in, a guest sees only the calls they're invited to, and their **Your diet
 
 - They're invited.
 - A reminder to answer, as Slack sends a guest with Slack. A guest without Slack is counted in when invited, so they get none.
-- A role they're given or no longer have, and a decided call called off while they have a role.
+- A role they're given or no longer have, and a decided call called off or started over while they have a role.
 - The decision, and a change of place, while they're in.
 - A call off, while they're in.
 

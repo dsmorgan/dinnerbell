@@ -6,9 +6,8 @@ The push queue is apart from the Slack outbox, so an outage of either never dela
 ``OutboxRepository.enqueue_with_push`` fills it; this drains it. Each row is claimed with a lease,
 as the outbox's are, and checked just before it's sent: the switch is on, the member is active
 and still on **Web app** or **Both**, a guest is still invited to the call (#437), and the call
-hasn't moved past it. A row that fails a check
-closes unsent. Logs carry the subscription's ID and the member's, never the endpoint, which
-identifies the device.
+hasn't moved past it. A row that fails a check closes unsent. Logs carry the subscription's ID
+and the member's, never the endpoint, which identifies the device.
 """
 
 from __future__ import annotations
@@ -36,7 +35,14 @@ from dinnerbell.db.push import (
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain import push
 from dinnerbell.domain.members import Member
-from dinnerbell.domain.notifications import DecisionMade, GoingOutNominated, Notification, PayloadError, from_payload
+from dinnerbell.domain.notifications import (
+    DecisionMade,
+    GoingOutNominated,
+    GuestInvited,
+    Notification,
+    PayloadError,
+    from_payload,
+)
 from dinnerbell.domain.push import Outcome, PushSender
 from dinnerbell.services import outbox
 from dinnerbell.services.clock import Clock
@@ -371,6 +377,11 @@ async def _checked(db: AsyncSession, queued: QueuedPush, now: datetime) -> Notif
             return current
         if isinstance(current, GoingOutNominated) and await PushRepository(db).newer_exists(queued):
             return outbox.TOLD_AGAIN  # one push about going out (#57)
+        if isinstance(current, GuestInvited):  # only while answers are open (#437)
+            event = await EventRepository(db).get(current.event.household_id, current.event.id)
+            stale = push.invitation_stale(current.event, event.state if event else None, event.run if event else None)
+            if stale is not None:
+                return stale
         notification = current
     else:
         event_info = getattr(notification, "event", None)
