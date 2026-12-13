@@ -457,6 +457,8 @@ def walk_every_page(
         "/schedule",
         "/stats",
         "/assistant",
+        "/assistant/notes",
+        "/assistant/clear",
         "/app",
     )
     for path in admin_pages:

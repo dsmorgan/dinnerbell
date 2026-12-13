@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The **Assistant** page (ADR 0009, spec 6.14): one private conversation per member, its draft
-cards with **Confirm** and **Cancel**, and **Start over**.
+cards with **Confirm** and **Cancel**, **Clear**, and the member's **Notes** (#446).
 
 Every route here is a 404 unless the assistant answers this member: the operator's key, Admin's
 switch, and an active member or admin (``runtime.available``). A guest is refused before that,
 as on every member page.
 
-Each form works without JavaScript. With HTMX, sending a message appends the exchange to the
+Each form works without JavaScript. **Clear** asks first: with HTMX, in the browser's own
+confirmation, and without it, on a page of its own (``/assistant/clear``). **Notes** opens the
+member's notes as a sheet over the conversation where ``app.js`` runs, and is a link to the notes
+page (``/assistant/notes``) where it doesn't. With HTMX, sending a message appends the exchange to the
 conversation (or replaces it, at Conversation hours 0, when nothing is kept), and Confirm or
 Cancel swaps the draft's card for its result, as **Undo** does a direct action's record (#374).
 Where the browser can read a response as it
@@ -31,6 +34,7 @@ from dinnerbell.domain.assistant import web_key
 from dinnerbell.domain.assistant_drafts import PROPOSAL_CONFIRMED, day_words, offer_confirmed_text
 from dinnerbell.domain.assistant_memory import EXPERIENCE_DAYS, KEEP_FOR_DAYS, KIND_LABELS, MAX_FACT_CHARS
 from dinnerbell.domain.events import EventRuleViolation, IllegalTransition, InvalidResponse, friendly
+from dinnerbell.domain.labels import web_confirm
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.offers import OfferPath
 from dinnerbell.services import activity
@@ -53,7 +57,7 @@ from dinnerbell.web import assistant_stream
 from dinnerbell.web.auth import Context, CSRFChecked, Database, Principal, SignedIn
 from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import RowId, parse_id
-from dinnerbell.web.redirects import local_redirect
+from dinnerbell.web.redirects import local_path, local_redirect
 from dinnerbell.web.render import is_htmx, render
 from dinnerbell.web.routes.catalog import draft_import_page
 
@@ -67,14 +71,21 @@ SEND_TIMEOUT_MS = 120_000
 """How long the page waits for a reply. A message can take several model calls, well past the
 15 seconds base.html gives every other request."""
 NOTICES = {
-    "cleared": (
-        "Started over. The conversation is gone, and its drafts are cancelled. What the assistant did stays done."
-    ),
+    "cleared": "Cleared. The conversation is gone, and its drafts are cancelled. What the assistant did stays done.",
+}
+NOTE_NOTICES = {
     "forgot": "Removed. The assistant won't read that note again.",
-    "forgot_many": "Removed. The assistant won't read those notes again.",
-    "none_selected": "Nothing removed: select the notes to remove first.",
     "edited": "Saved. The assistant reads your note as you wrote it.",
 }
+"""What a note's **Remove** or **Save** did, shown with the notes: in the sheet, which opens with
+it, or on the notes page."""
+CLEAR_TITLE = "Clear this conversation?"
+CLEAR_EFFECT = "It's deleted, and its drafts are cancelled. What the assistant did stays done."
+"""What **Clear** asks before it deletes the conversation: in the browser's confirmation with
+HTMX, and on ``/assistant/clear`` without it."""
+FROM_NOTES = "notes"
+"""A note's forms on the notes page send ``back`` with this, so their answer goes back there;
+in the sheet, they go back to the Assistant page, which opens the sheet again."""
 MAX_NOTE_FORM_CHARS = 2_000
 """A note's text field's limit on the server: well above ``MAX_FACT_CHARS``, so a long note gets
 the service's reason, not a bare 400."""
@@ -110,6 +121,22 @@ def _normalized(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+async def _notes(
+    db: Database, assistant: Assistant, principal: Principal, now: datetime, note: NoteForm | None, notice: str | None
+) -> dict[str, Any]:
+    """What the notes need, in the sheet and on the notes page: the member's own notes (#367),
+    the note **Edit**'s form shows, if any (#380), and what **Remove** or **Save** just did."""
+    return {
+        "memory": await memory.my_memory(db, assistant.config, principal.member, now),
+        "note": note,
+        "note_notice": notice,
+        "kind_labels": KIND_LABELS,
+        "keep_for": KEEP_FOR_DAYS,
+        "experience_days": EXPERIENCE_DAYS,
+        "max_fact_chars": MAX_FACT_CHARS,
+    }
+
+
 async def _page(
     request: Request,
     context: AppContext,
@@ -121,11 +148,13 @@ async def _page(
     notice: str | None = None,
     outcome: Outcome | None = None,
     note: NoteForm | None = None,
+    note_notice: str | None = None,
     status_code: int = 200,
 ) -> Response:
     """The whole page. ``latest`` is an exchange the page shows once, after ``conversation``:
     one the service didn't keep, such as at Conversation hours 0 or a message at the cap.
-    ``note`` is the note being edited, if any, in place of its row."""
+    ``note`` is the note being edited, if any, in place of its row; with it, or with
+    ``note_notice``, the notes sheet opens as the page loads."""
     assistant = await _require(request, db, principal)
     member, now = principal.member, context.clock()
     if conversation is None:
@@ -140,27 +169,70 @@ async def _page(
         "notice": notice,
         "outcome": outcome,
         "cap_notice": await at_cap_notice(db, assistant.config, member, now),
-        "memory": await memory.my_memory(db, assistant.config, member, now),
-        "note": note,
-        "kind_labels": KIND_LABELS,
-        "keep_for": KEEP_FOR_DAYS,
-        "experience_days": EXPERIENCE_DAYS,
-        "max_fact_chars": MAX_FACT_CHARS,
+        "clear_confirm": web_confirm(CLEAR_TITLE, CLEAR_EFFECT),
         "send_timeout": SEND_TIMEOUT_MS,
         "max_chars": MAX_MESSAGE_CHARS,
+        **await _notes(db, assistant, principal, now, note, note_notice),
     }
     return await render(request, "assistant.html", page, status_code=status_code)
+
+
+async def _notes_page(
+    request: Request,
+    context: AppContext,
+    db: Database,
+    principal: Principal,
+    *,
+    note: NoteForm | None = None,
+    notice: str | None = None,
+    status_code: int = 200,
+) -> Response:
+    """The notes on a page of their own (#446): where **Notes** goes without JavaScript."""
+    assistant = await _require(request, db, principal)
+    page = await _notes(db, assistant, principal, context.clock(), note, notice)
+    return await render(request, "assistant_notes.html", page, status_code=status_code)
+
+
+def _note_form(edit: str) -> NoteForm | None:
+    """**Edit**'s form for the note ``?edit=`` names (#380). Anything else, such as someone
+    else's note, shows the notes as they are."""
+    fact_id = parse_id(edit)
+    return NoteForm(fact_id) if fact_id is not None else None
 
 
 @router.get("")
 async def assistant_page(
     request: Request, principal: SignedIn, context: Context, db: Database, notice: str = "", edit: str = ""
 ) -> Response:
-    """The page. ``?edit=`` names one of the member's notes to show **Edit**'s form for (#380);
-    anything else, such as someone else's note, shows the page as it is."""
-    fact_id = parse_id(edit)
-    note = NoteForm(fact_id) if fact_id is not None else None
-    return await _page(request, context, db, principal, notice=NOTICES.get(notice), note=note)
+    """The page. ``?edit=`` names one of the member's notes to show **Edit**'s form for, in the
+    sheet, which then opens as the page loads, as it does with a note's notice."""
+    return await _page(
+        request,
+        context,
+        db,
+        principal,
+        notice=NOTICES.get(notice),
+        note=_note_form(edit),
+        note_notice=NOTE_NOTICES.get(notice),
+    )
+
+
+@router.get("/notes")
+async def notes_page(
+    request: Request, principal: SignedIn, context: Context, db: Database, notice: str = "", edit: str = ""
+) -> Response:
+    """**Notes** without JavaScript (#446): the member's notes, with **Edit** and **Remove**."""
+    return await _notes_page(request, context, db, principal, note=_note_form(edit), notice=NOTE_NOTICES.get(notice))
+
+
+@router.get("/clear")
+async def clear_page(request: Request, principal: SignedIn, context: Context, db: Database) -> Response:
+    """**Clear** without JavaScript (#446): what it deletes, and the button that does it. With
+    HTMX, **Clear** asks in the browser's confirmation instead and never comes here."""
+    assistant = await _require(request, db, principal)
+    notes = await memory.my_memory(db, assistant.config, principal.member, context.clock())
+    page = {"clear_title": CLEAR_TITLE, "clear_effect": CLEAR_EFFECT, "memory_on": notes.on}
+    return await render(request, "assistant_clear.html", page)
 
 
 async def _cards(
@@ -259,8 +331,13 @@ async def _streamed(
 
 @router.post("/start-over")
 async def start_over(request: Request, principal: CSRFChecked, context: Context, db: Database) -> Response:
+    """**Clear** (#446, **Start over** before it): delete the conversation and cancel its drafts.
+    HTMX asked first, and loads the page afresh (``HX-Redirect``), so nothing of the old
+    conversation stays in it; the plain form post, from ``/assistant/clear``, redirects."""
     assistant = await _require(request, db, principal)
     await web_history.start_over(db, assistant.config, principal.member, context.clock())
+    if is_htmx(request):
+        return Response(headers={"HX-Redirect": local_path("/assistant?notice=cleared")})
     return local_redirect("/assistant?notice=cleared")
 
 
@@ -407,10 +484,6 @@ async def _record_card(
 # Memory (#367, #380) ----------------------------------------------------------------------------
 
 
-MAX_FACTS_FORM = 100
-"""The most checked notes **Remove selected** reads: a member has at most 20."""
-
-
 @dataclass(frozen=True, slots=True)
 class NoteForm:
     """**Edit**'s form for one note, in place of its row (#380): empty values show the note as
@@ -433,9 +506,11 @@ async def edit_fact(
     text: Annotated[str, Form(max_length=MAX_NOTE_FORM_CHARS)] = "",
     kind: Annotated[str, Form(max_length=40)] = "",
     keep: Annotated[str, Form(max_length=10)] = "",
+    back: Annotated[str, Form(max_length=10)] = "",
 ) -> Response:
     """**Save** an edit of one of the member's own notes. A refused edit shows the form again,
-    filled in, with why; someone else's note, or one that's gone, is a 404 and changes nothing."""
+    filled in, with why; someone else's note, or one that's gone, is a 404 and changes nothing.
+    ``back`` says where the form was: the notes page, or the sheet on the Assistant page."""
     assistant = await _require(request, db, principal)
     try:
         await memory.edit_my_fact(
@@ -450,32 +525,26 @@ async def edit_fact(
         )
     except memory.EditRefused as exc:
         note = NoteForm(fact_id, text=text, kind=kind, keep=keep, error=str(exc))
+        if back == FROM_NOTES:
+            return await _notes_page(request, context, db, principal, note=note, status_code=400)
         return await _page(request, context, db, principal, note=note, status_code=400)
+    if back == FROM_NOTES:
+        return local_redirect("/assistant/notes?notice=edited#fact-{}", fact_id)
     return local_redirect("/assistant?notice=edited#fact-{}", fact_id)
-
-
-@router.post("/memory/remove")
-async def remove_facts(
-    request: Request,
-    principal: CSRFChecked,
-    db: Database,
-    fact_id: Annotated[list[str] | None, Form()] = None,
-) -> Response:
-    """**Remove selected**: the member's own notes among those checked. Anyone else's changes
-    nothing."""
-    assistant = await _require(request, db, principal)
-    chosen = [i for v in (fact_id or [])[:MAX_FACTS_FORM] if (i := parse_id(v)) is not None]
-    if not chosen:
-        return local_redirect("/assistant?notice=none_selected#memory")
-    await memory.remove_my_facts(db, assistant.config, principal.member, chosen)
-    return local_redirect("/assistant?notice=forgot_many#memory")
 
 
 @router.post("/memory/{fact_id}/remove")
 async def remove_fact(
-    request: Request, principal: CSRFChecked, context: Context, db: Database, fact_id: RowId
+    request: Request,
+    principal: CSRFChecked,
+    db: Database,
+    fact_id: RowId,
+    back: Annotated[str, Form(max_length=10)] = "",
 ) -> Response:
-    """**Remove** one of the member's own notes. Someone else's, or one that's gone, changes nothing."""
+    """**Remove** one of the member's own notes. Someone else's, or one that's gone, changes
+    nothing. The answer goes back where the form was, as **Save**'s does."""
     assistant = await _require(request, db, principal)
     await memory.remove_my_fact(db, assistant.config, principal.member, fact_id)
-    return local_redirect("/assistant?notice=forgot#memory")
+    if back == FROM_NOTES:
+        return local_redirect("/assistant/notes?notice=forgot")
+    return local_redirect("/assistant?notice=forgot")

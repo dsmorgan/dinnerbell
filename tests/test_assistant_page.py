@@ -29,6 +29,7 @@ from dinnerbell.db.models import (
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import EventRuleViolation, EventState, IllegalTransition, Proposal, ProposalSource
+from dinnerbell.domain.labels import web_confirm
 from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.offers import OfferPath
 from dinnerbell.services.assistant import direct, draft_log, drafts, tools
@@ -140,6 +141,8 @@ def member_id(settings: Settings, name: str) -> int:
     return next(m.id for m in rows(settings, MemberRow) if m.display_name == name)
 
 
+CLEAR = 'href="/assistant/clear"'
+"""**Clear** (#446), shown while there's a conversation, a draft, or a record to clear."""
 ROUTES = (
     ("post", "/assistant"),
     ("post", "/assistant/start-over"),
@@ -152,7 +155,8 @@ ROUTES = (
 def closed(client: TestClient) -> None:
     """No link, and every route, a POST with a good CSRF token included, is a 404."""
     assert 'href="/assistant"' not in client.get("/").text
-    assert client.get("/assistant").status_code == 404
+    for path in ("/assistant", "/assistant/notes", "/assistant/clear"):
+        assert client.get(path).status_code == 404, path
     token = csrf_from(client)
     for _, path in ROUTES:
         response = client.post(path, data={"message": "Hi", "csrf_token": token})
@@ -259,7 +263,8 @@ def test_a_message_gets_a_reply_with_htmx_and_history_survives_a_reload(
     as_who(client, provider, "kim")
     empty = page(client.get("/assistant"))
     assert "No messages yet." in empty and 'role="log"' in empty and 'aria-live="polite"' in empty
-    assert "keeps this conversation for 24 hours" in empty
+    assert "Kept for 24 hours after your last message" in empty
+    assert "keeps this conversation for 24 hours" in empty  # How it works says more
     model.script = [answer("Siam Garden is open tonight, Member 1.")]
     response = send(client, "What Thai places do we have?", **HX)
     assert response.status_code == 200 and "HX-Reswap" not in response.headers
@@ -298,7 +303,7 @@ def test_without_javascript_a_kept_exchange_redirects_and_shows_on_the_page(
     # The form posts without HTMX too, and HTMX gives it a longer wait than other requests.
     assert 'method="post" action="/assistant"' in shown and '"timeout": 120000' in shown
     assert 'hx-disabled-elt="find button"' in shown and "data-reset-on-success" in shown
-    assert '<label class="field">\n      <span>Message</span>\n      <textarea name="message"' in shown
+    assert '<span class="visually-hidden">Message</span>\n        <textarea name="message"' in shown
     # Enter sends from a keyboard, and the help line says so (#285).
     assert "data-enter-sends" in shown and "Enter sends and Shift+Enter starts a new line" in shown
     script = client.get("/static/app.js").text
@@ -393,15 +398,70 @@ def test_start_over_deletes_the_conversation_and_cancels_its_drafts(
     as_who(client, provider, "kim")
     model.script = [tool_call("draft_offer", offer_tool()), answer("Here's a draft.")]
     send(client, "I'll pick up Siam Garden tonight", **HX)
-    assert "Start over" in page(client.get("/assistant"))
+    assert CLEAR in page(client.get("/assistant"))
     response = submit(client, "/assistant/start-over")
     assert response.status_code == 303 and response.headers["location"] == "/assistant?notice=cleared"
     shown = page(client.get("/assistant?notice=cleared"))
-    assert "Started over." in shown and "No messages yet." in shown
+    assert "Cleared." in shown and "No messages yet." in shown
     assert "pick up Siam Garden" not in shown and draft_ids(shown) == []
     assert rows(migrated, AssistantConversationRow) == []
     [draft] = rows(migrated, AssistantDraftRow)
     assert draft.used_at is not None
+
+
+def test_the_page_reads_like_a_chat(client: TestClient, provider: FakeProvider, model: FakeModel) -> None:
+    """#446: one line under the heading, the details folded under How it works, the conversation
+    in a scroll of its own with how long it's kept at its top, and Clear beside Send. No Start
+    over card, and no Notes while Memory is off with no notes."""
+    furnish(client, provider)
+    as_who(client, provider, "kim")
+    shown = page(client.get("/assistant"))
+    assert '<p class="small muted">Ask in plain words. Only you see this.</p>' in shown
+    start = shown.index('<details class="assistant-help')
+    help_ = shown[start : shown.index("</details>", start)]
+    assert "<summary>How it works</summary>" in help_ and '<details class="assistant-help small">' in help_
+    for detail in ("undo them for 30 minutes", "<strong>Confirm</strong>", "for 24 hours after your last message"):
+        assert detail in help_, detail
+    assert "Enter sends and Shift+Enter starts a new line" in help_ and "Links in replies aren't clickable" in help_
+    scroll = shown[shown.index('class="assistant-scroll"') : shown.index('id="ask"')]
+    assert scroll.index("Kept for 24 hours") < scroll.index('id="assistant-log"') < scroll.index("No messages yet.")
+    assert 'tabindex="0"' in scroll  # a keyboard can scroll it
+    form = shown[shown.index('id="ask"') : shown.index("</form>", shown.index('id="ask"'))]
+    assert form.index(CLEAR) < form.index('class="button primary">Send')
+    assert "<h2>Start over</h2>" not in shown and "Start over" not in shown
+    assert 'data-sheet="notes"' not in shown and "<dialog" not in shown
+
+
+def test_clear_asks_first_with_htmx_and_without_javascript(
+    client: TestClient, provider: FakeProvider, model: FakeModel, migrated: Settings
+) -> None:
+    """#446: Clear is a secondary button. With HTMX, the browser asks (hx-confirm, as a meal's
+    Delete does), then it posts only the token and the page loads afresh (HX-Redirect). Without
+    JavaScript, it's a link to a page that asks, whose Clear is danger."""
+    furnish(client, provider)
+    as_who(client, provider, "kim")
+    model.script = [tool_call("draft_offer", offer_tool()), answer("Here's a draft.")]
+    send(client, "I'll pick up Siam Garden tonight", **HX)
+    shown = page(client.get("/assistant"))
+    [clear] = re.findall(r'<a class="button" href="/assistant/clear"[^>]*>Clear</a>', shown)
+    assert 'hx-post="/assistant/start-over"' in clear and 'hx-params="csrf_token"' in clear
+    confirm = web_confirm(assistant_page.CLEAR_TITLE, assistant_page.CLEAR_EFFECT)
+    assert confirm == (
+        "Clear this conversation? It's deleted, and its drafts are cancelled. What the assistant did stays done."
+    )
+    assert f'hx-confirm="{confirm}"' in clear
+    asking = page(client.get("/assistant/clear"))
+    assert "<h1>Clear this conversation?</h1>" in asking and assistant_page.CLEAR_EFFECT in asking
+    assert 'method="post" action="/assistant/start-over"' in asking and 'name="csrf_token"' in asking
+    assert '<button type="submit" class="button danger">Clear</button>' in asking
+    assert '<a class="button" href="/assistant">Cancel</a>' in asking
+    assert "Memory keeps notes" not in asking  # Memory is off
+    assert rows(migrated, AssistantConversationRow) != []  # asking changes nothing
+    cleared = htmx(client, "/assistant/start-over", {})
+    assert cleared.status_code == 200 and cleared.headers["HX-Redirect"] == "/assistant?notice=cleared"
+    assert rows(migrated, AssistantConversationRow) == []
+    assert all(d.used_at is not None for d in rows(migrated, AssistantDraftRow))
+    assert "Cleared." in page(client.get("/assistant?notice=cleared"))
 
 
 def test_one_member_never_sees_anothers_conversation(
@@ -446,7 +506,7 @@ def test_at_hours_zero_nothing_is_kept_and_only_the_latest_exchange_shows(
     assert third.headers["HX-Reswap"] == "innerHTML" and "Third answer." in page(third)
     assert "First" not in page(client.get("/assistant")) and "Third" not in page(client.get("/assistant"))
     assert rows(migrated, AssistantConversationRow) == []
-    assert "Start over" not in page(client.get("/assistant"))
+    assert CLEAR not in page(client.get("/assistant"))
 
 
 def test_at_hours_zero_waiting_drafts_stay_on_the_page(
@@ -615,7 +675,7 @@ def test_at_hours_zero_a_record_stays_on_the_page_and_undoes(
     [record] = record_ids(page(send(client, "I love Siam Garden", **HX)))
     assert rows(migrated, AssistantConversationRow) == []
     reloaded = page(client.get("/assistant"))
-    assert record_ids(reloaded) == [record] and "Start over" in reloaded
+    assert record_ids(reloaded) == [record] and CLEAR in reloaded
     asked = len(model.requests)
     assert "Undone." in page(htmx(client, f"/assistant/records/{record}/undo", {}))
     assert len(model.requests) == asked

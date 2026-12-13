@@ -683,6 +683,98 @@
     field.form.requestSubmit(send || undefined);
   });
 
+  // The Assistant page's conversation (#446) scrolls by itself, bottom up (app.css), so it stays on
+  // the newest message while you're at the bottom, as a message or a reply as it's written
+  // arrives. Sending brings you back to the bottom from wherever you'd scrolled to, so your
+  // message and its reply show. Bottom up, the bottom is a scrollTop of 0. This runs on the
+  // submit, before HTMX or the reply as it's written (above) takes it.
+  document.addEventListener(
+    "submit",
+    function (event) {
+      var form = event.target;
+      var scroller = document.querySelector(".assistant-scroll");
+      if (form instanceof HTMLFormElement && form.id === "ask" && scroller) {
+        scroller.scrollTop = 0;
+      }
+    },
+    true
+  );
+
+  // Notes on the Assistant page (#446): a link to the notes page, which works without script,
+  // whose data-sheet names a <dialog> with the same notes. This opens that dialog as a modal
+  // sheet over the conversation instead. Close (a method="dialog" form), Escape, or a tap on the
+  // dimmed page around it closes it, and the browser puts focus back on Notes. Remove, Save, and
+  // Cancel in it load the Assistant page again, which opens the sheet as it loads: the server
+  // marks it data-open with Edit's form or what Remove or Save did, and Cancel's address points
+  // into it (#fact-12). Closing it takes the notice or Edit out of the address, so a reload
+  // doesn't open it again. A browser without <dialog> follows the link.
+  function sheetOf(id) {
+    var dialog = id ? document.getElementById(id) : null;
+    return dialog instanceof HTMLElement && typeof dialog.showModal === "function" ? dialog : null;
+  }
+
+  document.addEventListener("click", function (event) {
+    var link = event.target instanceof Element ? event.target.closest("a[data-sheet]") : null;
+    if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    var dialog = sheetOf(link.getAttribute("data-sheet"));
+    if (dialog) {
+      event.preventDefault();
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    }
+  });
+
+  // The sheet's card fills its dialog, so a tap on the dialog itself is a tap on the backdrop. A
+  // press that started inside the card, such as selecting text, doesn't count.
+  var pressedOn = null;
+  document.addEventListener(
+    "pointerdown",
+    function (event) {
+      pressedOn = event.target;
+    },
+    true
+  );
+  document.addEventListener("click", function (event) {
+    var dialog = event.target;
+    if (dialog instanceof HTMLElement && dialog.matches("dialog.sheet[open]") && pressedOn === dialog) {
+      dialog.close();
+    }
+  });
+
+  // close doesn't bubble, so listen as it goes down.
+  document.addEventListener(
+    "close",
+    function (event) {
+      var dialog = event.target;
+      var marked = window.location.search || window.location.hash;
+      if (dialog instanceof HTMLElement && dialog.matches("dialog.sheet") && marked) {
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+    },
+    true
+  );
+
+  Array.prototype.forEach.call(document.querySelectorAll("dialog.sheet[id]"), function (dialog) {
+    var hash = window.location.hash.slice(1);
+    var target = null;
+    try {
+      target = hash ? document.getElementById(decodeURIComponent(hash)) : null;
+    } catch (e) {
+      target = null;
+    }
+    var inside = target !== null && dialog.contains(target);
+    if (!sheetOf(dialog.id) || !(dialog.hasAttribute("data-open") || inside)) {
+      return;
+    }
+    dialog.showModal();
+    if (inside) {
+      target.scrollIntoView({ block: "nearest" });
+    }
+  });
+
   // Calls still in progress (scheduled, collecting, voting, or decided) carry data-poll, the URL
   // of their card. Refresh them now and then, so a page left open shows the call opening,
   // voting, the decision, and Mark done at meal time. Skip a card while someone is using it, so
