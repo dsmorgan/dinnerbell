@@ -26,7 +26,7 @@ from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import AssignmentRole, EventState, RoleOffer, Status
 from dinnerbell.services import calls, coordinator, guests, push
 from dinnerbell.services.database import Database, open_database
-from dinnerbell.services.outbox import TOLD_AGAIN
+from dinnerbell.services.outbox import AS_LAST_HEARD, TOLD_AGAIN
 from tests.conftest import BASE_URL
 from tests.support.calls import RESPOND_BY, House, furnish, make_house
 from tests.support.clock import FakeClock
@@ -351,8 +351,9 @@ async def test_a_later_meal_time_replaces_a_push_not_sent_yet(house: House) -> N
     sender = FakeSender()
     await drain_all(house, sender)
     for name in ("Lee", "Pat"):
-        moved = [n["title"] for n in shown(sender, await device(house, name)) if "moved to" in n["title"]]
-        assert moved == ["Dinner moved to 7:30 PM"], name
+        moved = [(n["title"], n["body"]) for n in shown(sender, await device(house, name)) if "moved to" in n["title"]]
+        # It was 6:30 PM as far as they know: nobody heard 7:00 PM.
+        assert moved == [("Dinner moved to 7:30 PM", "Taqueria, picked up. It was 6:30 PM.")], name
     async with house.sessionmaker() as db:
         closed = await db.execute(
             text(
@@ -361,6 +362,49 @@ async def test_a_later_meal_time_replaces_a_push_not_sent_yet(house: House) -> N
             )
         )
         assert {error for (error,) in closed} == {TOLD_AGAIN}
+
+
+async def test_a_meal_time_changed_back_before_its_push_went_pushes_nothing(house: House) -> None:
+    """6:30 PM to 7:00 PM and back before the drainer ran: no device ever showed 7:00 PM, so
+    nobody gets "moved to 6:30 PM". Pat's push-only rows close too."""
+    event_id = await decided_with_guests(house)
+    await act(house, calls.set_meal_time, house["Sam"], event_id, time(19, 0))
+    house.clock.now += timedelta(minutes=1)
+    await act(house, calls.set_meal_time, house["Sam"], event_id, time(18, 30))
+    sender = FakeSender()
+    await drain_all(house, sender)
+    for name in ("Lee", "Pat", "Jo"):
+        assert not [n for n in shown(sender, await device(house, name)) if "moved to" in n["title"]], name
+    async with house.sessionmaker() as db:
+        closed = await db.execute(
+            text(
+                "SELECT p.last_error FROM push_queue p JOIN outbox o ON o.id = p.outbox_id "
+                "WHERE o.kind = 'meal_time_changed' AND p.member_id = :m ORDER BY p.id"
+            ),
+            {"m": house["Pat"].id},
+        )
+        assert [error for (error,) in closed] == [TOLD_AGAIN, AS_LAST_HEARD]
+
+
+async def test_when_the_inviter_changes_the_time_their_guest_hears_by_push(house: House) -> None:
+    """Alex invited Jo and changes the time, so nobody needs to tell Alex about Jo: Jo's message
+    is a push only, with the new time. Pat's inviter, Lee, is in and hears it, so Pat's is a push
+    only too."""
+    event_id = await decided_with_guests(house)
+    await act(house, calls.set_meal_time, house["Alex"], event_id, time(19, 0))
+    async with house.sessionmaker() as db:
+        rows = list(await db.scalars(select(OutboxRow).where(OutboxRow.kind == "meal_time_changed")))
+    by_member = {from_member(r): r for r in rows}
+    for guest in ("Jo", "Pat"):
+        row = by_member[house[guest].id]
+        found = note.from_payload(row.kind, row.payload)
+        assert isinstance(found, note.MealTimeChanged) and found.via is None, guest
+        assert row.last_error == PUSH_ONLY, guest
+    assert house["Alex"].id not in by_member  # whoever changed it hears nothing
+    sender = FakeSender()
+    await drain_all(house, sender)
+    (jos,) = [n for n in shown(sender, await device(house, "Jo")) if "moved to" in n["title"]]
+    assert jos["title"] == "Dinner moved to 7:00 PM"
 
 
 async def test_a_call_off_closes_a_meal_time_push_not_sent_yet(house: House) -> None:

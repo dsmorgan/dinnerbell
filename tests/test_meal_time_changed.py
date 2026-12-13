@@ -6,24 +6,36 @@ message nobody needs any more. Pushes, guests' included, are in ``test_guest_pus
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from dinnerbell.channels.slack.messages import render
+from dinnerbell.config import Settings
 from dinnerbell.db.models import OutboxRow
-from dinnerbell.domain.events import RoleOffer, Status
-from dinnerbell.domain.notifications import MealTimeChanged, from_payload
-from dinnerbell.services import calls, guests
-from dinnerbell.services.outbox import TOLD_AGAIN
+from dinnerbell.domain.catalog import Mode
+from dinnerbell.domain.events import AssignmentRole, RoleOffer, Status
+from dinnerbell.domain.notifications import DeliveryResult, MealTimeChanged, MessageRef, Notification, from_payload
+from dinnerbell.services import call_context as cc
+from dinnerbell.services import calls, coordinator, guests
+from dinnerbell.services.coordinator import Adjustment
+from dinnerbell.services.outbox import AS_LAST_HEARD, TOLD_AGAIN
+from tests.conftest import invite
 from tests.support.calls import RESPOND_BY, House, RecordingChannel
+from tests.support.clock import FakeClock
+from tests.support.fake_oidc import FakeProvider
+from tests.support.web import htmx, submit
+from tests.test_auth_flow import member, rows
 from tests.test_coordinator import CTX, act, add_guest, open_dinner, pick_ids, sent
 from tests.test_coordinator import database as database  # the fixtures, re-exported for pytest
 from tests.test_coordinator import house as house
-from tests.test_slack_adjust import adjust, as_is, decided
+from tests.test_events_web import admin as admin
+from tests.test_events_web import proposal_ids, sign_in_as, start, tick
+from tests.test_slack_adjust import adjust, as_is, decided, opened_now
 
 pytestmark = pytest.mark.anyio
 
@@ -100,6 +112,11 @@ async def test_a_guest_without_slack_is_told_through_whoever_invited_them_only_i
     assert (through.member.id, through.via.id) == (jo.id, house["Kim"].id)
     text = json.dumps(render(through, CTX).payload())
     assert "Hi Kim!" in text and "Your guest Jo is in for it." in text
+    # Had Kim, who is out, made the change, Jo's message would be a push only, to Jo.
+    ctx = await house.context(event_id)
+    told_now, pushed = cc.meal_time_changed(ctx, through.was, house["Kim"], house.clock())
+    assert jo.id not in {m.member.id for m in told_now}
+    assert [(m.member.id, m.via) for m in pushed if m.member.id == jo.id] == [(jo.id, None)]
 
 
 async def test_a_call_off_closes_the_message_unsent(house: House) -> None:
@@ -137,3 +154,145 @@ async def test_adjust_in_slack_tells_everyone_too(house: House) -> None:
     wanted = replace(as_is(house), meal_time=time(19, 0))
     await adjust(house, "Sam", event_id, wanted)
     assert await told(house) == {house["Alex"].id, house["Lee"].id}
+
+
+# What the message says it was --------------------------------------------------------------------
+
+
+@dataclass
+class Keeping(RecordingChannel):
+    """Keeps each direct message about the meal time as it went."""
+
+    went: list[MealTimeChanged] = field(default_factory=list)
+
+    async def deliver(self, notification: Notification, *, thread: MessageRef | None = None) -> DeliveryResult:
+        if isinstance(notification, MealTimeChanged):
+            self.went.append(notification)
+        return await super().deliver(notification, thread=thread)
+
+
+def local(moment: object, message: MealTimeChanged) -> time:
+    assert hasattr(moment, "astimezone")
+    return moment.astimezone(ZoneInfo(message.event.timezone)).time()  # type: ignore[no-any-return]
+
+
+async def closed_notes(house: House) -> list[str | None]:
+    async with house.sessionmaker() as db:
+        found = await db.scalars(select(OutboxRow).where(OutboxRow.kind == "meal_time_changed").order_by(OutboxRow.id))
+        return [row.last_error for row in found]
+
+
+async def test_a_change_undone_before_its_message_went_tells_nobody(house: House) -> None:
+    """6:30 PM to 7:00 PM and back to 6:30 PM before the drainer ran: nobody heard 7:00 PM, so
+    "moved to 6:30 PM, it was 7:00 PM" would only confuse. Both messages close unsent."""
+    event_id = await decided(house)
+    await move(house, "Sam", event_id, time(19, 0))
+    house.clock.now += timedelta(minutes=1)
+    await move(house, "Sam", event_id, time(18, 30))
+    channel = Keeping()
+    await house.drain(channel)
+    assert channel.went == []
+    assert await closed_notes(house) == [TOLD_AGAIN, TOLD_AGAIN, AS_LAST_HEARD, AS_LAST_HEARD]
+
+
+async def test_two_changes_before_the_message_went_say_the_time_they_last_heard(house: House) -> None:
+    """6:30 PM to 7:00 PM to 7:30 PM: the one message says it was 6:30 PM, not 7:00 PM."""
+    event_id = await decided(house)
+    await move(house, "Sam", event_id, time(19, 0))
+    house.clock.now += timedelta(minutes=1)
+    await move(house, "Sam", event_id, time(19, 30))
+    channel = Keeping()
+    await house.drain(channel)
+    assert sorted(m.recipient_id for m in channel.went) == sorted([house["Alex"].id, house["Lee"].id])
+    for message in channel.went:
+        assert (local(message.decision.meal_time, message), local(message.was, message)) == (time(19, 30), time(18, 30))
+
+
+async def test_once_a_message_went_the_next_says_the_time_it_named(house: House) -> None:
+    """7:00 PM went out; then back to 6:30 PM: that's news, and it was 7:00 PM."""
+    event_id = await decided(house)
+    await move(house, "Sam", event_id, time(19, 0))
+    await house.drain(Keeping())
+    house.clock.now += timedelta(minutes=1)
+    await move(house, "Sam", event_id, time(18, 30))
+    channel = Keeping()
+    await house.drain(channel)
+    assert len(channel.went) == 2
+    for message in channel.went:
+        assert (local(message.decision.meal_time, message), local(message.was, message)) == (time(18, 30), time(19, 0))
+
+
+# Who hears, more ----------------------------------------------------------------------------------
+
+
+async def test_someone_inactive_who_is_in_hears_nothing(house: House) -> None:
+    event_id = await decided(house)
+    await move(house, "Sam", event_id, time(19, 0))
+    ctx = await house.context(event_id)
+    lee = house["Lee"].id
+    ctx.members[lee] = replace(ctx.members[lee], active=False)
+    event = await house.event(event_id)
+    assert event.meal_time is not None
+    told_now, pushed = cc.meal_time_changed(ctx, event.meal_time - timedelta(minutes=30), house["Sam"], house.clock())
+    assert {m.recipient_id for m in told_now} == {house["Alex"].id} and pushed == []
+
+
+def test_change_the_plan_on_the_web_tells_everyone_in(
+    admin: TestClient, provider: FakeProvider, clock: FakeClock, migrated: Settings
+) -> None:
+    """The admin is in and picks up; Sam coordinates and changes the time on the call's page."""
+    event_id = start(admin)
+    submit(admin, f"/events/{event_id}/respond", {"status": "in"})
+    submit(admin, f"/events/{event_id}/offer", {"role": "pickup", "offered": "1"})
+    invite(admin, "sam@example.com", "Sam")
+    sign_in_as(admin, provider, "sam@example.com")
+    submit(admin, f"/events/{event_id}/respond", {"status": "in"})
+    submit(admin, f"/events/{event_id}/coordinate")
+    clock.advance(timedelta(minutes=90))
+    tick(admin, clock)
+    first, *_ = proposal_ids(migrated)
+    assert htmx(admin, f"/events/{event_id}/proposals/{first}/lock", {}).status_code == 200
+    assert htmx(admin, f"/events/{event_id}/meal-time", {"at": "19:15"}).status_code == 200
+    found = [from_payload(r.kind, r.payload) for r in rows(migrated, OutboxRow) if r.kind == "meal_time_changed"]
+    (message,) = found
+    assert isinstance(message, MealTimeChanged)
+    assert message.recipient_id == member(migrated, "admin@example.com").id
+    assert local(message.decision.meal_time, message) == time(19, 15)
+
+
+async def shown(house: House, event_id: int) -> Adjustment:
+    origin = await opened_now(house, event_id)
+    assert origin.opened is not None
+    o = origin.opened
+    return Adjustment(o.meal_time, o.assignee_id, o.coordinator_id, o.mode, o.pickup_id, item_id=o.item_id)
+
+
+async def test_adjusting_the_time_and_the_place_sends_both_messages(house: House) -> None:
+    event_id = await decided(house)
+    opened = await shown(house, event_id)
+    wanted = Adjustment(time(19, 0), item_id=house.items["Taqueria"].id, place_mode=Mode.PICKUP)
+    await act(house, coordinator.adjust, house["Sam"], event_id, wanted, opened=opened, run=1)
+    assert await told(house) == {house["Alex"].id, house["Lee"].id}
+    place = await sent(house, "place_changed")
+    assert place and all(local(m.decision.meal_time, m) == time(19, 0) for m in place)  # it names the new time
+
+
+async def test_adjusting_the_time_and_handing_off_sends_both_messages(house: House) -> None:
+    """Lee takes over coordinating: Lee hears about the time, then gets the hand-off's message."""
+    event_id = await decided(house)
+    opened = await shown(house, event_id)
+    await act(
+        house,
+        coordinator.adjust,
+        house["Sam"],
+        event_id,
+        Adjustment(time(19, 0), coordinator_id=house["Lee"].id),
+        opened=opened,
+        run=1,
+    )
+    assert await told(house) == {house["Alex"].id, house["Lee"].id}
+    handed = [n for n in await sent(house, "assignment_made") if n.member.id == house["Lee"].id][-1]
+    assert AssignmentRole.COORDINATOR in handed.roles  # the hand-off's own message
+    lees = [e for e in await house.outbox() if e.payload.get("member", {}).get("id") == house["Lee"].id]
+    order = [e.kind for e in lees if e.kind in ("meal_time_changed", "assignment_made")]
+    assert order[-2:] == ["meal_time_changed", "assignment_made"]  # the time first, then the hand-off

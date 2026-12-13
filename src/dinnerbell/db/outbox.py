@@ -433,6 +433,24 @@ class OutboxRepository:
         )
         return newer is not None
 
+    async def earlier_to_member(self, entry: OutboxEntry, member_id: int) -> list[tuple[dict[str, Any], bool]]:
+        """Each earlier direct message of ``entry``'s kind, about its call, to ``member_id``,
+        oldest first: its payload, and whether the channel delivered it (#439). Rows only pushes
+        carry (``PUSH_ONLY``) aren't the channel's, so they're left out."""
+        found = await self._session.execute(
+            select(OutboxRow.payload, OutboxRow.delivered_at.is_not(None) & OutboxRow.last_error.is_(None))
+            .where(
+                OutboxRow.household_id == entry.household_id,
+                OutboxRow.event_id == entry.event_id,
+                OutboxRow.kind == entry.kind,
+                OutboxRow.id < entry.id,
+                OutboxRow.payload[("member", "id")].as_integer() == member_id,
+                OutboxRow.last_error.is_distinct_from(PUSH_ONLY),  # never the channel's to send
+            )
+            .order_by(OutboxRow.id)
+        )
+        return [(payload, bool(heard)) for payload, heard in found]
+
     async def older_update_in_flight(self, entry: OutboxEntry, now: datetime) -> bool:
         """Whether an earlier update to the same message is claimed by a live drainer. Sending
         ``entry`` now could land before that one does and then be overwritten by it."""

@@ -933,8 +933,9 @@ async def set_meal_time(
         # The call message names the result, time included.
         await publish(db, ctx, *cc.decision_updated(ctx), cc.message_updated(ctx), now=now)
         if was is not None and was != meal and (ahead or cc.before_the_meal(event, now)):
-            await publish(db, ctx, *cc.meal_time_changed(ctx, was, actor, now), now=now)
-            await cc.publish_push_only(db, ctx, *cc.meal_time_changed(ctx, was, actor, now, push_only=True), now=now)
+            told, pushed = cc.meal_time_changed(ctx, was, actor, now)
+            await publish(db, ctx, *told, now=now)
+            await cc.publish_push_only(db, ctx, *pushed, now=now)
         payload = {"meal_time": meal.isoformat()}
         await audit(db, actor.household_id, actor, "event.meal_time_changed", _target(event), payload, now)
         activity.action(db, "meal_time", event, actor, meal_time=meal.isoformat())

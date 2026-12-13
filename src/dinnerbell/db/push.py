@@ -399,6 +399,23 @@ class PushRepository:
         )
         return newer is not None
 
+    async def earlier_on_device(self, queued: QueuedPush) -> list[tuple[dict[str, Any], bool]]:
+        """Each earlier push of ``queued``'s kind, about its call, to its member's device, oldest
+        first: its outbox row's payload, and whether it was sent (#439)."""
+        found = await self._session.execute(
+            select(OutboxRow.payload, PushRow.sent_at.is_not(None))
+            .join(OutboxRow, OutboxRow.id == PushRow.outbox_id)
+            .where(
+                PushRow.subscription_id == queued.target.subscription_id,
+                PushRow.member_id == queued.member_id,
+                PushRow.id < queued.id,
+                OutboxRow.event_id == queued.event_id,
+                OutboxRow.kind == queued.kind,
+            )
+            .order_by(PushRow.id)
+        )
+        return [(payload, bool(sent)) for payload, sent in found]
+
     async def sent(self, push_id: int, token: str, now: datetime) -> bool:
         return await self._finish(push_id, token, sent_at=now, last_error=None)
 

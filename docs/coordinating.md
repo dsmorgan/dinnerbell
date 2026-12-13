@@ -85,7 +85,7 @@ You can change any of these until the meal is marked done.
 
 Before the meal time, whoever you assign is told, and so is whoever loses the role; if they hadn't offered, the message says you assigned them and that they can ask you to pick someone else. From the meal time on, a change corrects the record and messages nobody, except whoever you hand off to. Contributions and badges count who did what when the meal is marked done, so a correction you make before then is what counts.
 
-When you change the meal time, everyone else who's in gets one message with the new time and the old one, so nobody shows up at the old time. This includes a push on the web app, and guests who are in. If you change it again before that message goes, they get only the newest. Once both the old and the new time have passed, the change corrects the record and messages nobody.
+When you change the meal time, everyone else who's in gets one message with the new time and the old one, so nobody shows up at the old time. This includes a push on the web app, and guests who are in. If you change it again before that message goes, they get only the newest, and it names the time they last heard; if you change it back, they get nothing. One **Adjust** that changes the time and also a role, the coordinator, or the place sends the message about the time on its own, as well as the message about the other change. Once both the old and the new time have passed, the change corrects the record and messages nobody.
 
 ### When you end up eating somewhere else
 

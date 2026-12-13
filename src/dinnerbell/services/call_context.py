@@ -832,29 +832,28 @@ def place_changed(
 
 
 def meal_time_changed(
-    ctx: CallContext, was: datetime, by: Member, now: datetime, *, push_only: bool = False
-) -> list[note.MealTimeChanged]:
+    ctx: CallContext, was: datetime, by: Member, now: datetime
+) -> tuple[list[note.MealTimeChanged], list[note.MealTimeChanged]]:
     """The direct messages about a decided call's meal time, changed from ``was`` (#439): one to
     each person who's in, but not whoever changed it. A guest without Slack is told through
     whoever invited them, unless that person made the change, or is in and so hears it already.
 
-    With ``push_only``, only the messages that leaves out for a guest without Slack, to the guest
-    themselves: their pushes still carry the change (#437, ``publish_push_only``), as with
-    ``place_changed``."""
+    Returns those messages, for ``publish``, and the ones that leaves out for a guest without
+    Slack, to the guest themselves, which only their pushes carry (#437, ``publish_push_only``),
+    as with ``place_changed``."""
     decision = decision_info(ctx)
     if decision is None:  # pragma: no cover - the call was decided, and its time is what changed
-        return []
+        return [], []
     inside = {r.member_id for r in ctx.participants}
     told: list[note.MealTimeChanged] = []
-    for member_id in inside:
+    pushed: list[note.MealTimeChanged] = []
+    for member_id in sorted(inside):
         member = ctx.members.get(member_id)
         if member is None or not member.active or member.id == by.id:
             continue
         via = answering_for(ctx, member.id)
         their_own = via is not None and (via.id == by.id or via.id in inside)
-        if their_own != push_only:
-            continue
-        told.append(
+        (pushed if their_own else told).append(
             note.MealTimeChanged(
                 event_info(ctx),
                 ctx.person(member.id),
@@ -865,7 +864,7 @@ def meal_time_changed(
                 via=None if their_own else via,
             )
         )
-    return told
+    return told, pushed
 
 
 def messages_for_state(ctx: CallContext) -> list[note.Notification]:
