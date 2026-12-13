@@ -53,8 +53,11 @@ class Buttons(HTMLParser):
         classes = (values.get("class") or "").split()
         if "button" in classes and tag in {"a", "button"}:
             self.label = Button(tag, classes, values, self.innermost("card"), self.innermost(None, tag="details"))
-            # In a row of buttons, or on a list's row, such as a level's no-script Save.
-            self.label.in_row = self.innermost("button-row") is not None or self.innermost(None, tag="li") is not None
+            # In a row of buttons, or on a row of a list inside the card, such as a level's no-script
+            # Save. A list item that opened before the card doesn't count.
+            card, item = self.label.card, self.innermost(None, tag="li")
+            in_list = item is not None and card is not None and item > card
+            self.label.in_row = self.innermost("button-row") is not None or in_list
             self.buttons.append(self.label)
             self.label_depth = len(self.open)
         if tag in VOID:
@@ -196,6 +199,7 @@ def test_the_width_check_finds_a_cards_only_button_at_its_own_width() -> None:
         '<form class="card"><button class="button primary">Save</button></form>'
         '<form class="card"><button class="button admin">Turn on</button></form>'
         '<section class="card"><ul><li><button class="button small">Save</button></li></ul></section>'
+        '<ul><li><form class="card"><button class="button">Keep</button></form></li></ul>'
         '<form class="card"><button class="button primary block">Add tag</button></form>'
         '<section class="card"><div class="button-row"><button class="button primary">Preview</button></div></section>'
         '<section class="card event"><details><summary>Away</summary><button class="button primary">Save away days'
@@ -203,7 +207,7 @@ def test_the_width_check_finds_a_cards_only_button_at_its_own_width() -> None:
         '<section class="card"><button class="button primary">Count me in</button><button class="button">Out</button>'
         "</section>"
     )
-    assert narrow_lone_buttons(html) == ["Save", "Turn on"]
+    assert narrow_lone_buttons(html) == ["Save", "Turn on", "Keep"]
 
 
 def test_the_check_finds_a_primary_outside_a_card_and_a_toggle_without_its_state() -> None:
