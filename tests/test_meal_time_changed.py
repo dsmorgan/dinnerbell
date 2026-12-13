@@ -227,9 +227,9 @@ async def test_once_a_message_went_the_next_says_the_time_it_named(house: House)
 
 async def test_on_both_slack_and_the_device_each_say_what_they_told(house: House) -> None:
     """Lee is on **Both**. 7:00 PM went to Slack but not yet to Lee's phone; then back to
-    6:30 PM. Slack told Lee 7:00 PM, so it says 6:30 PM, and it was 7:00 PM. The phone never
-    showed 7:00 PM, so it shows nothing: the undo closes as the time Lee last heard there, and
-    the 7:00 PM push as superseded."""
+    6:30 PM. Slack told Lee 7:00 PM, so Slack now says the time moved to 6:30 PM. It also says
+    the time was 7:00 PM. The phone never showed 7:00 PM, so it shows nothing: the undo closes
+    as the time Lee last heard there, and the 7:00 PM push as superseded."""
     event_id = await decided(house)
     await switch(house, True)
     await link(house, "Lee", SLACK_IDS["Lee"])

@@ -435,9 +435,8 @@ def as_last_heard(
     what that path told them. The newest that reached them names the time they last heard; with
     none, the oldest one's ``was``, the time they knew before any message. Messages about another
     run don't count. When that's the time this one names, nothing changed for them: it closes
-    unsent, so a change and its undoing before either went tell nobody. This assumes one
-    process drains: if two drain at once, a message still sending in the other doesn't count
-    yet, so this one can name a time from before it. One instance is the supported setup."""
+    unsent, so a change and its undoing before either went tell nobody. It assumes one instance
+    (the supported setup): a message another process is still sending doesn't count yet."""
     told: list[tuple[MealTimeChanged, bool]] = []
     for payload, reached in earlier:
         try:
