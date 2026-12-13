@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import logging
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -99,6 +101,9 @@ member has a newer one for the call."""
 TOLD_ONCE = (GoingOutNominated, MealTimeChanged)
 """Direct messages that only the newest one to a member about a call is worth sending: one about
 going out (#57), and a meal time changed again before the earlier message went (#439)."""
+AS_LAST_HEARD = "superseded: the meal time is back to what they last heard"
+"""Why a drainer closes a ``MealTimeChanged`` whose new time is the one its member last heard,
+such as after a change and its undoing before either went (#439)."""
 TAKEN_BACK = "superseded: every badge in it was taken back"
 SKIPPED_WEB_APP = "skipped: the member gets the web app, not Slack"
 KEEP_FOR = timedelta(days=90)
@@ -269,6 +274,8 @@ async def _deliver(
     current = await as_it_stands(db, notification)
     if isinstance(current, TOLD_ONCE) and await repo.newer_to_member(entry, current.member.id):
         current = TOLD_AGAIN  # one message about going out (#57), or the latest meal time (#439)
+    if isinstance(current, MealTimeChanged):
+        current = as_last_heard(current, await repo.earlier_to_member(entry, current.member.id))
     if isinstance(current, str):
         # Called off (or started again) since this row was queued, perhaps while a drainer held
         # it and the channel failed or held it: "You're cooking" must not follow "It's off".
@@ -417,6 +424,33 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
         held = await _roles_held(db, notification)
         return replace(notification, roles=held) if held else SUPERSEDED_BY_ROLE_MOVE
     return notification
+
+
+def as_last_heard(
+    notification: MealTimeChanged, earlier: Iterable[tuple[dict[str, Any], bool]]
+) -> MealTimeChanged | str:
+    """``notification`` saying the time its member last heard as ``was`` (#439), or why it's no
+    longer worth sending. ``earlier`` is each earlier message of its kind to them about its call,
+    oldest first, with whether it reached them: on one path, Slack or a device, so each path says
+    what that path told them. The newest that reached them names the time they last heard; with
+    none, the oldest one's ``was``, the time they knew before any message. Messages about another
+    run don't count. When that's the time this one names, nothing changed for them: it closes
+    unsent, so a change and its undoing before either went tell nobody."""
+    told: list[tuple[MealTimeChanged, bool]] = []
+    for payload, reached in earlier:
+        try:
+            found = from_payload(MealTimeChanged.kind, payload)
+        except PayloadError:  # pragma: no cover - a row this drainer wrote
+            continue
+        if isinstance(found, MealTimeChanged) and found.event.run == notification.event.run:
+            told.append((found, reached))
+    if not told:
+        return notification
+    heard = [found for found, reached in told if reached]
+    last = heard[-1].decision.meal_time if heard else told[0][0].was
+    if last == notification.decision.meal_time:
+        return AS_LAST_HEARD
+    return replace(notification, was=last)
 
 
 def _nominated(ctx: CallContext, notification: GoingOutNominated) -> GoingOutNominated | None:
