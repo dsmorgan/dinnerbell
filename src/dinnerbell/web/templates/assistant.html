@@ -32,13 +32,15 @@
     </details>
   </div>
   {% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
+  {#- The last note removed while Memory is off leaves no Notes to show the notice in. #}
+  {% if note_notice and not show_notes %}<p class="alert ok" role="status">{{ note_notice }}</p>{% endif %}
   {% if outcome %}<p class="alert assistant-outcome {{ 'ok' if outcome.ok else 'error' }}" role="{{ 'status' if outcome.ok else 'alert' }}">{{ outcome.text }}{% if outcome.link %} <a href="{{ outcome.link[0] }}">{{ outcome.link[1] }}</a>{% endif %}</p>{% endif %}
 
   <div class="assistant">
     <h2 id="conversation-heading" class="visually-hidden">Conversation</h2>
     {#- The conversation scrolls by itself, newest at the bottom (app.css), so the message box
         stays in view. #}
-    <div class="assistant-scroll" tabindex="0" role="group" aria-labelledby="conversation-heading">
+    <div class="assistant-scroll" tabindex="0">
       <div class="assistant-thread">
         {% if conversation.keeps_history %}
         <p class="assistant-kept small muted">Kept for {{ hours }} after your last message</p>
@@ -65,7 +67,10 @@
       <p id="ask-help" class="visually-hidden">On a keyboard, Enter sends and Shift+Enter starts a new line. Links in replies aren't clickable.</p>
       <div class="button-row assistant-actions">
         {#- Clear (#446): without JavaScript, a link to a page that asks first; with HTMX, the
-            browser asks, then it posts the token alone, never the message being typed. #}
+            browser asks, then it posts the token alone, never the message being typed. Inside
+            form#ask it inherits the form's hx- attributes (target, swap, disabled-elt, timeout),
+            which is harmless: the server answers with HX-Redirect, which loads the page afresh
+            before any swap. #}
         {% if can_clear %}<a class="button" href="/assistant/clear" hx-post="/assistant/start-over" hx-params="csrf_token" hx-confirm="{{ clear_confirm }}">Clear</a>{% endif %}
         <p class="assistant-thinking small muted" aria-hidden="true">The assistant is thinking…</p>
         <button type="submit" class="button primary">Send</button>
@@ -76,12 +81,13 @@
 
 {% if show_notes %}
 {#- Notes (#446): app.js opens this as a sheet over the conversation, and opens it as the page
-    loads when it shows Edit's form or what Remove or Save did (data-open). Without JavaScript,
+    loads when it shows Edit's form or what Remove or Save did (data-open), with focus on what
+    Remove or Save did, Edit's field, or the heading. Without JavaScript,
     Notes is a link to the notes page instead. Close needs no script (method="dialog"). #}
 <dialog id="notes" class="sheet" aria-labelledby="notes-heading"{% if note or note_notice %} data-open{% endif %}>
   <section class="card stack assistant-notes" id="memory">
     <div class="sheet-head">
-      <h2 id="notes-heading">Notes the assistant keeps</h2>
+      <h2 id="notes-heading" tabindex="-1">Notes the assistant keeps</h2>
       <form method="dialog"><button type="submit" class="button icon" aria-label="Close notes"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
     </div>
     {% with notes_url = "/assistant" %}{% include "_assistant_notes.html" %}{% endwith %}

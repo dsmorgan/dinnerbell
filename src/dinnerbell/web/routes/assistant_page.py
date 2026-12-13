@@ -32,7 +32,7 @@ from starlette.responses import Response, StreamingResponse
 
 from dinnerbell.domain.assistant import web_key
 from dinnerbell.domain.assistant_drafts import PROPOSAL_CONFIRMED, day_words, offer_confirmed_text
-from dinnerbell.domain.assistant_memory import EXPERIENCE_DAYS, KEEP_FOR_DAYS, KIND_LABELS, MAX_FACT_CHARS
+from dinnerbell.domain.assistant_memory import EXPERIENCE_DAYS, KEEP_FOR_DAYS, KIND_LABELS, MAX_FACT_CHARS, Fact
 from dinnerbell.domain.events import EventRuleViolation, IllegalTransition, InvalidResponse, friendly
 from dinnerbell.domain.labels import web_confirm
 from dinnerbell.domain.members import Member
@@ -533,18 +533,35 @@ async def edit_fact(
     return local_redirect("/assistant?notice=edited#fact-{}", fact_id)
 
 
+def _beside(facts: Sequence[Fact], fact_id: int) -> int | None:
+    """The note to come back to after ``fact_id`` is removed: the one after it, or else the one
+    before it, so the list opens where the member was. None when it was the last, or isn't one
+    of theirs."""
+    ids = [f.id for f in facts]
+    if fact_id not in ids:
+        return None
+    at = ids.index(fact_id)
+    rest = ids[at + 1 :] or ids[:at][-1:]
+    return rest[0] if rest else None
+
+
 @router.post("/memory/{fact_id}/remove")
 async def remove_fact(
     request: Request,
     principal: CSRFChecked,
+    context: Context,
     db: Database,
     fact_id: RowId,
     back: Annotated[str, Form(max_length=10)] = "",
 ) -> Response:
     """**Remove** one of the member's own notes. Someone else's, or one that's gone, changes
-    nothing. The answer goes back where the form was, as **Save**'s does."""
+    nothing. The answer goes back where the form was, as **Save**'s does, at the note beside the
+    one removed."""
     assistant = await _require(request, db, principal)
+    shown = await memory.my_memory(db, assistant.config, principal.member, context.clock())
+    beside = _beside(shown.facts, fact_id)
     await memory.remove_my_fact(db, assistant.config, principal.member, fact_id)
-    if back == FROM_NOTES:
-        return local_redirect("/assistant/notes?notice=forgot")
-    return local_redirect("/assistant?notice=forgot")
+    where = "/assistant/notes?notice=forgot" if back == FROM_NOTES else "/assistant?notice=forgot"
+    if beside is None:
+        return local_redirect(where)
+    return local_redirect(where + "#fact-{}", beside)

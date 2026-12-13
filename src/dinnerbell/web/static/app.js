@@ -705,9 +705,13 @@
   // sheet over the conversation instead. Close (a method="dialog" form), Escape, or a tap on the
   // dimmed page around it closes it, and the browser puts focus back on Notes. Remove, Save, and
   // Cancel in it load the Assistant page again, which opens the sheet as it loads: the server
-  // marks it data-open with Edit's form or what Remove or Save did, and Cancel's address points
-  // into it (#fact-12). Closing it takes the notice or Edit out of the address, so a reload
-  // doesn't open it again. A browser without <dialog> follows the link.
+  // marks it data-open with Edit's form or what Remove or Save did, and each address points at
+  // the note to come back to (#fact-12): the one edited, or the one beside the note removed. The
+  // sheet scrolls to that note. Focus goes to what Remove or Save did, so a screen reader reads
+  // it (a status already on the page as it loads isn't announced), or else to Edit's field
+  // (autofocus), the note's Edit after Cancel, or the sheet's heading. Closing it puts the
+  // address back to /assistant, so a reload neither opens it again nor sends a refused Edit's
+  // form again. A browser without <dialog> follows the link.
   function sheetOf(id) {
     var dialog = id ? document.getElementById(id) : null;
     return dialog instanceof HTMLElement && typeof dialog.showModal === "function" ? dialog : null;
@@ -749,9 +753,9 @@
     "close",
     function (event) {
       var dialog = event.target;
-      var marked = window.location.search || window.location.hash;
-      if (dialog instanceof HTMLElement && dialog.matches("dialog.sheet") && marked) {
-        window.history.replaceState(null, "", window.location.pathname);
+      var here = window.location.pathname + window.location.search + window.location.hash;
+      if (dialog instanceof HTMLElement && dialog.matches("dialog.sheet") && here !== "/assistant") {
+        window.history.replaceState(null, "", "/assistant");
       }
     },
     true
@@ -772,6 +776,14 @@
     dialog.showModal();
     if (inside) {
       target.scrollIntoView({ block: "nearest" });
+    }
+    var notice = dialog.querySelector("[data-notice]");
+    var field = dialog.querySelector("[autofocus]");
+    var edit = inside ? target.querySelector("a[href]") : null;
+    var heading = dialog.querySelector("h2[tabindex]");
+    var first = notice || field || edit || heading;
+    if (first) {
+      first.focus({ preventScroll: true });
     }
   });
 

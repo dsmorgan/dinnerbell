@@ -1036,7 +1036,7 @@ def test_a_member_sees_and_removes_their_own_notes(
 ) -> None:
     fact_id = _add_fact(migrated, migrated.admin_email, "loves pho")
     shown = page(remembering.get("/assistant"))
-    assert '<h2 id="notes-heading">Notes the assistant keeps</h2>' in shown and "loves pho" in shown
+    assert '<h2 id="notes-heading" tabindex="-1">Notes the assistant keeps</h2>' in shown and "loves pho" in shown
     assert '<dialog id="notes" class="sheet" aria-labelledby="notes-heading">' in shown  # closed
     removed = remembering.post(f"/assistant/memory/{fact_id}/remove", data={"csrf_token": csrf_from(remembering)})
     assert removed.status_code == 303 and removed.headers["location"] == "/assistant?notice=forgot"
@@ -1258,9 +1258,40 @@ def test_notes_work_on_a_page_of_their_own_without_javascript(remembering: TestC
     removed = remembering.post(
         f"/assistant/memory/{other}/remove", data={"back": "notes", "csrf_token": csrf_from(remembering)}
     )
-    assert removed.headers["location"] == "/assistant/notes?notice=forgot"
+    assert removed.headers["location"] == f"/assistant/notes?notice=forgot#fact-{fact_id}"  # the note beside it
     assert [r.text for r in rows(migrated, AssistantMemoryFactRow)] == ["loves brothy pho"]
     assert "Removed." in page(remembering.get("/assistant/notes?notice=forgot"))
+
+
+def test_remove_comes_back_at_the_note_beside_the_one_removed(remembering: TestClient, migrated: Settings) -> None:
+    """#446: newest first, Remove lands on the note after the one removed, or, for the last row,
+    the one before it, so the sheet opens where the member was, with focus on the notice."""
+    oldest = _add_fact(migrated, migrated.admin_email, "loves pho")
+    middle = _add_fact(migrated, migrated.admin_email, "loves ramen")
+    newest = _add_fact(migrated, migrated.admin_email, "loves tacos")
+
+    def remove(fact_id: int) -> str:
+        response = remembering.post(f"/assistant/memory/{fact_id}/remove", data={"csrf_token": csrf_from(remembering)})
+        assert response.status_code == 303
+        return str(response.headers["location"])
+
+    assert remove(middle) == f"/assistant?notice=forgot#fact-{oldest}"
+    assert remove(oldest) == f"/assistant?notice=forgot#fact-{newest}"
+    assert remove(newest) == "/assistant?notice=forgot"
+    shown = page(remembering.get("/assistant?notice=forgot"))
+    notes = shown[shown.index('<dialog id="notes"') : shown.index("</dialog>")]
+    assert '<p class="alert ok" role="status" tabindex="-1" data-notice>Removed.' in notes
+
+
+def test_removing_the_last_note_with_memory_off_keeps_the_notice(remembering: TestClient, migrated: Settings) -> None:
+    """With Memory off and no notes left, Notes is gone, so the Assistant page shows the notice."""
+    fact_id = _add_fact(migrated, migrated.admin_email, "loves pho")
+    data = {"enabled": "on", "cap_dollars": "5", "conversation_hours": "24", "rollup_model": ROLLUP_MODEL}
+    assert remembering.post("/admin/assistant", data=data | {"csrf_token": csrf_from(remembering)}).status_code == 303
+    gone = remembering.post(f"/assistant/memory/{fact_id}/remove", data={"csrf_token": csrf_from(remembering)})
+    assert gone.headers["location"] == "/assistant?notice=forgot"
+    shown = page(remembering.get("/assistant?notice=forgot"))
+    assert "<dialog" not in shown and "Removed. The assistant won't read that note again." in shown
 
 
 def test_a_refused_edit_in_the_sheet_opens_it_again(remembering: TestClient, migrated: Settings) -> None:
