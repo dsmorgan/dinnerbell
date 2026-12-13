@@ -250,6 +250,8 @@ TIED_PROPOSALS = (
 SHUFFLED_VOTING = replace(VOTING, shuffle_note="Alex shuffled the proposals (2 replaced).")
 TIE_DECISION = replace(DELIVERY, tie_note="Tied; Alex (coordinator) chose")
 ROLES_DUE = datetime(2026, 10, 22, 23, 0, tzinfo=UTC)
+EARLIER_MEAL = datetime(2026, 10, 22, 23, 15, tzinfo=UTC)
+"""The meal time before a change (#439), half an hour before ``DECISION``'s."""
 PENDING_DECISION = replace(
     DECISION,
     assignments=(note.AssignmentInfo(AssignmentRole.COORDINATOR, ALEX),),
@@ -591,6 +593,10 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
     ),
     "place_changed_role_ended": lambda: note.PlaceChanged(
         DECIDED, SAM, "Siam Garden", DECISION, ALEX, ROLES_DUE, ended_roles=(AssignmentRole.PICKUP,)
+    ),
+    "meal_time_changed": lambda: note.MealTimeChanged(DECIDED, SAM, EARLIER_MEAL, DECISION, ALEX, ROLES_DUE),
+    "meal_time_changed_for_guest": lambda: note.MealTimeChanged(
+        DECIDED, SAM, EARLIER_MEAL, DECISION, ALEX, ROLES_DUE, via=LEE
     ),
     "assignment_made_at_a_new_place": lambda: note.AssignmentMade(
         DECIDED, 31, SAM, (AssignmentRole.COOK,), DECISION, was="Siam Garden"

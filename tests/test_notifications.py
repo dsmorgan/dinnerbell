@@ -206,6 +206,13 @@ EXAMPLES: list[tuple[n.Notification, str, str | None, str | None, int | None]] =
         SAM.id,  # for a guest without Slack, whoever invited them
     ),
     (
+        n.MealTimeChanged(EVENT, PAT, WHEN, DECISION, ALEX, WHEN, via=SAM),
+        f"event:7:run2:meal_time_changed:member{PAT.id}:{int(WHEN.timestamp() * 1_000_000)}",
+        None,
+        None,
+        SAM.id,  # for a guest without Slack, whoever invited them (#439)
+    ),
+    (
         n.AssignmentEnded(EVENT, PAT, (AssignmentRole.PICKUP,), ALEX, WHEN, via=SAM),
         f"event:7:run2:assignment_ended:member{PAT.id}:{int(WHEN.timestamp() * 1_000_000)}",
         None,

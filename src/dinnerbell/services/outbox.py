@@ -56,6 +56,7 @@ from dinnerbell.domain.notifications import (
     GuestJoined,
     HeldDelivery,
     LinkNeeded,
+    MealTimeChanged,
     MessageRef,
     MonthlyRecap,
     Notification,
@@ -93,7 +94,11 @@ MIN_HOLD = timedelta(seconds=5)
 """The shortest a held row waits, even if the channel asks for less."""
 SUPERSEDED = "superseded by a newer update"
 TOLD_AGAIN = "superseded by a newer message"
-"""Why a drainer closes a ``GoingOutNominated`` when its member has a newer one for the call (#57)."""
+"""Why a drainer closes a ``GoingOutNominated`` (#57) or a ``MealTimeChanged`` (#439) when its
+member has a newer one for the call."""
+TOLD_ONCE = (GoingOutNominated, MealTimeChanged)
+"""Direct messages that only the newest one to a member about a call is worth sending: one about
+going out (#57), and a meal time changed again before the earlier message went (#439)."""
 TAKEN_BACK = "superseded: every badge in it was taken back"
 SKIPPED_WEB_APP = "skipped: the member gets the web app, not Slack"
 KEEP_FOR = timedelta(days=90)
@@ -262,8 +267,8 @@ async def _deliver(
         log.info("notification closed", extra=_about(entry, note=SUPERSEDED))
         return True
     current = await as_it_stands(db, notification)
-    if isinstance(current, GoingOutNominated) and await repo.newer_to_member(entry, current.member.id):
-        current = TOLD_AGAIN  # one message about going out (#57)
+    if isinstance(current, TOLD_ONCE) and await repo.newer_to_member(entry, current.member.id):
+        current = TOLD_AGAIN  # one message about going out (#57), or the latest meal time (#439)
     if isinstance(current, str):
         # Called off (or started again) since this row was queued, perhaps while a drainer held
         # it and the channel failed or held it: "You're cooking" must not follow "It's off".

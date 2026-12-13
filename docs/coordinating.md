@@ -85,6 +85,8 @@ You can change any of these until the meal is marked done.
 
 Before the meal time, whoever you assign is told, and so is whoever loses the role; if they hadn't offered, the message says you assigned them and that they can ask you to pick someone else. From the meal time on, a change corrects the record and messages nobody, except whoever you hand off to. Contributions and badges count who did what when the meal is marked done, so a correction you make before then is what counts.
 
+When you change the meal time, everyone else who's in gets one message with the new time and the old one, so nobody shows up at the old time. This includes a push on the web app, and guests who are in. If you change it again before that message goes, they get only the newest. Once both the old and the new time have passed, the change corrects the record and messages nobody.
+
 ### When you end up eating somewhere else
 
 Change the place to record where you're really eating: any place in the catalog, or a new name, even one nobody offered or someone vetoed. Pick a way the place allows; a new name needs one, because **Cook** makes it a home meal and **Pickup** or **Delivery** a restaurant. People keep their roles if the new way still has them. A role nobody has yet goes to the first person who offered, or to nobody, for you to assign. Before the meal time, everyone else who's in gets one message about the new place, saying if they lost or gained a role. Once the meal is marked done, only an admin can correct the place, on the web.

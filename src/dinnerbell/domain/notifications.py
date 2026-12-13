@@ -937,6 +937,33 @@ class PlaceChanged(_Notification):
 
 
 @dataclass(frozen=True, slots=True)
+class MealTimeChanged(_Notification):
+    """The coordinator, or an admin (``by``), changed a decided call's meal time while the meal
+    was still ahead, by the old time or the new one (#439): one direct message to each person who's
+    in, so nobody shows up at the old time. ``was`` is the old meal time; ``at`` keeps each change
+    its own row. A newer one to the same person about the same call replaces one not sent yet."""
+
+    kind: ClassVar[str] = "meal_time_changed"
+    event: EventInfo
+    member: PersonInfo
+    was: datetime
+    decision: DecisionInfo
+    by: PersonInfo
+    at: datetime
+    via: PersonInfo | None = None
+    """For a guest without Slack (#38), the member who invited them, who gets the message."""
+
+    @property
+    def idempotency_key(self) -> str:
+        stamp = int(self.at.timestamp() * 1_000_000)
+        return f"{self.event.key}:{self.kind}:member{self.member.id}:{stamp}"
+
+    @property
+    def recipient_id(self) -> int | None:
+        return self.via.id if self.via is not None else self.member.id
+
+
+@dataclass(frozen=True, slots=True)
 class AssignmentEnded(_Notification):
     """The coordinator, or an admin (``by``), gave ``member``'s role to someone else, or switched
     the way of getting the meal, before the meal time (#154): one direct message, so nobody
@@ -1240,6 +1267,7 @@ Notification = Union[  # noqa: UP007 - a runtime union, used for isinstance chec
     CoordinatorPicked,
     AssignmentEnded,
     PlaceChanged,
+    MealTimeChanged,
     RolesToChoose,
     PicksShuffled,
     BadgesEarned,
@@ -1263,6 +1291,7 @@ CALL_OFF_SUPERSEDES = frozenset(
         CoordinatorPicked.kind,
         AssignmentEnded.kind,
         PlaceChanged.kind,
+        MealTimeChanged.kind,
         GoingOutNominated.kind,
         GoingOutToChoose.kind,
         GoingOutNoPlace.kind,
