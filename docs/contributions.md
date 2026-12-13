@@ -52,7 +52,7 @@ A guest sees **Your badges** only: the badges for cooking, picking up, and order
 
 ## App Home
 
-Each member's App Home has a short **Your badges** section with their badges at their highest tiers, and the badge closest to its next tier, such as "Next: Chef · Silver, 7 to go (43 of 50 meals cooked)". A guest's App Home has no badge section, though a registered guest's badges are still announced in the channel.
+Each member's App Home has a short **Your badges** section with their badges at their highest tiers, and the badge closest to its next tier, such as "Next: Chef · Silver, 7 to go (43 of 50 meals cooked)". A guest's App Home has no badge section, though once a guest earns badges (linked to Slack or signed in with a code), they're announced in the channel like anyone's.
 
 ## Changing the counts
 
