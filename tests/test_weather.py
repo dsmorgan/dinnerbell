@@ -691,7 +691,7 @@ def test_the_card_uses_the_admin_style(admin: TestClient) -> None:
     html = admin.get("/admin/web-app").text
     assert '<main class="page admin-page" id="content" tabindex="-1">' in html
     card = weather_card(html)
-    assert 'class="button admin"' in card and "primary" not in card
+    assert 'class="button admin block"' in card and "primary" not in card  # full width (#447)
 
 
 # The refresh ----------------------------------------------------------------------------------------

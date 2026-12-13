@@ -341,11 +341,11 @@ p { margin: 0 0 0.75rem; }
 .button:is(.choice, .answer-option):not(.primary, .quiet, .danger, .admin) { background: var(--surface); border-color: var(--line); }
 .button.small { min-height: 40px; padding: 0 0.8rem; font-size: 0.9rem; }
 /* Width (#447): a card's only button, the one that completes its form, is full width, whatever
-   its role, a no-script Save included. Buttons in a row with others, on a list row, and in a
-   call's card keep their own width. A full-width button that ends its card leaves no space under
-   it. */
+   its role, a no-script Save included. Buttons in a row of buttons (.button-row), on a list's
+   row, and in a call's card keep their own width. A full-width button, or a row of buttons, that
+   ends its card leaves no space under it. tests/test_buttons.py checks this. */
 .button.block { width: 100%; margin: 0.5rem 0 1rem; }
-.card .button.block:last-child { margin-bottom: 0; }
+.card .button.block:last-child, .card > .button-row:last-child { margin-bottom: 0; }
 
 button.link { border: 0; background: none; font-weight: 400; padding: 0 0.6rem; }
 

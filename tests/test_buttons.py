@@ -53,7 +53,8 @@ class Buttons(HTMLParser):
         classes = (values.get("class") or "").split()
         if "button" in classes and tag in {"a", "button"}:
             self.label = Button(tag, classes, values, self.innermost("card"), self.innermost(None, tag="details"))
-            self.label.in_row = self.innermost("button-row") is not None
+            # In a row of buttons, or on a list's row, such as a level's no-script Save.
+            self.label.in_row = self.innermost("button-row") is not None or self.innermost(None, tag="li") is not None
             self.buttons.append(self.label)
             self.label_depth = len(self.open)
         if tag in VOID:
@@ -113,11 +114,11 @@ def primaries_per_card(html: str) -> Counter[tuple[int, int | None]]:
     return Counter((b.card, b.section) for b in parse(html).buttons if b.card is not None and b.primary)
 
 
-def narrow_lone_primaries(html: str) -> list[str]:
-    """Width (#447, app.css): a card's only button, when it's primary, is full width (``block``),
-    counting each expandable section as a card of its own and not counting toggles. A call's card
-    and a row of buttons (``.button-row``) keep their buttons' own width. Returns the labels of
-    the primaries that break the rule."""
+def narrow_lone_buttons(html: str) -> list[str]:
+    """Width (#447, app.css): a card's only button, whatever its role, is full width (``block``),
+    counting each expandable section as a card of its own and not counting toggles. A call's card,
+    a row of buttons (``.button-row``), and a list's rows keep their buttons' own width. Returns
+    the labels of the buttons that break the rule."""
     parsed = parse(html)
     groups: dict[tuple[int, int | None], list[Button]] = {}
     for b in parsed.buttons:
@@ -126,11 +127,7 @@ def narrow_lone_primaries(html: str) -> list[str]:
     return [
         only.text
         for (card, _), (only, *others) in groups.items()
-        if not others
-        and only.primary
-        and "block" not in only.classes
-        and not only.in_row
-        and "event" not in parsed.card_classes[card]
+        if not others and "block" not in only.classes and not only.in_row and "event" not in parsed.card_classes[card]
     ]
 
 
@@ -194,9 +191,11 @@ def test_the_check_counts_each_section_and_skips_toggles() -> None:
     assert sorted(primaries_per_card(html).values()) == [1, 1, 1]
 
 
-def test_the_width_check_finds_a_cards_only_primary_at_its_own_width() -> None:
+def test_the_width_check_finds_a_cards_only_button_at_its_own_width() -> None:
     html = (
         '<form class="card"><button class="button primary">Save</button></form>'
+        '<form class="card"><button class="button admin">Turn on</button></form>'
+        '<section class="card"><ul><li><button class="button small">Save</button></li></ul></section>'
         '<form class="card"><button class="button primary block">Add tag</button></form>'
         '<section class="card"><div class="button-row"><button class="button primary">Preview</button></div></section>'
         '<section class="card event"><details><summary>Away</summary><button class="button primary">Save away days'
@@ -204,7 +203,7 @@ def test_the_width_check_finds_a_cards_only_primary_at_its_own_width() -> None:
         '<section class="card"><button class="button primary">Count me in</button><button class="button">Out</button>'
         "</section>"
     )
-    assert narrow_lone_primaries(html) == ["Save"]
+    assert narrow_lone_buttons(html) == ["Save", "Turn on"]
 
 
 def test_the_check_finds_a_primary_outside_a_card_and_a_toggle_without_its_state() -> None:
@@ -489,8 +488,8 @@ def test_each_card_has_at_most_one_primary(
     for where, html in walk_every_page(admin, provider, voting, migrated):
         # Admin > Channel lists people from Slack, as rows, not cards; without Slack it has none.
         primaries = check_page(where, html, min_cards=0 if where == "/admin/channel" else 1)
-        if "/assistant" not in where:  # the Assistant page has its own layout (#446)
-            assert not narrow_lone_primaries(html), f"{where}: a card's only primary isn't full width"
+        if not (where == "/assistant" or where.startswith("/assistant/")):  # its own layout (#446)
+            assert not narrow_lone_buttons(html), f"{where}: a card's only button isn't full width"
         if where.startswith("signed out: "):
             assert primaries, where  # each has its one primary
         seen |= {b.text for b in primaries}
@@ -505,5 +504,5 @@ def test_a_guests_own_page_has_one_primary_per_card(client: TestClient, provider
     guest = as_guest(client, provider)
     html = guest.get("/me").text
     primaries = check_page("/me", html, min_cards=3)
-    assert not narrow_lone_primaries(html)  # each is full width (#447)
+    assert not narrow_lone_buttons(html)  # each is full width (#447)
     assert [b.text for b in primaries] == ["Save needs", "Save", "Save"]  # needs, fun mode, light or dark
