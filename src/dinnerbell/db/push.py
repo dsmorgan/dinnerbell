@@ -406,6 +406,7 @@ class PushRepository:
             select(OutboxRow.payload, PushRow.sent_at.is_not(None))
             .join(OutboxRow, OutboxRow.id == PushRow.outbox_id)
             .where(
+                PushRow.household_id == queued.household_id,
                 PushRow.subscription_id == queued.target.subscription_id,
                 PushRow.member_id == queued.member_id,
                 PushRow.id < queued.id,
