@@ -60,7 +60,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="on" value="{{ '0' if joining else '1' }}">
   <p class="small">{% if joining %}<strong>Join from the channel is on.</strong> People in the Dinnerbell channel can join as guests from Slack, or by signing in with Slack. You get a message for each.{% else %}<strong>Join from the channel is off.</strong> Only you add people.{% endif %}</p>
-  <button type="submit" class="button small admin">{{ key_icon() }}{{ "Turn it off" if joining else "Turn it on" }}</button>
+  <button type="submit" class="button small admin block">{{ key_icon() }}{{ "Turn it off" if joining else "Turn it on" }}</button>
 </form>
 {% if slack_connected %}<p><a class="button small admin" href="/admin/channel">{{ key_icon() }}Add people from the channel</a></p>{% endif %}
 <ul class="members guests">
