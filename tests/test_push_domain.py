@@ -292,6 +292,7 @@ SAMPLES: dict[str, note.Notification] = {
         note.AssignmentEnded(EVENT, KIM, (AssignmentRole.PICKUP,), SAM, NOW),
         note.GuestJoined(1, KIM, PAT, "web"),
         note.PlaceChanged(EVENT, KIM, "Taqueria", DECISION, SAM, NOW),
+        note.MealTimeChanged(EVENT, KIM, NOW + timedelta(hours=3), DECISION, SAM, NOW),
         note.MaybeResolved(EVENT, KIM),
         note.LateJoinChanged(EVENT, KIM, False, SAM, NOW),
         note.StartedCallCancelled(EVENT, KIM, SAM),
@@ -446,6 +447,23 @@ def test_a_push_names_the_meal_the_time_and_what_to_do_and_opens_the_call() -> N
     assert payload(note.PlaceChanged(EVENT, KIM, "X", home, SAM, NOW))["body"] == "Cooked at home, at 6:30 PM."
     delivery = replace(DECISION, proposal=replace(PICK, mode=Mode.DELIVERY))
     assert payload(note.PlaceChanged(EVENT, KIM, "X", delivery, SAM, NOW))["body"].startswith("Ordered for delivery")
+
+
+def test_a_changed_meal_time_names_the_new_time_the_old_one_and_the_place() -> None:
+    """#439: the new time, then the place and the way, and the old time. A guest's own push, of
+    the message Slack sends whoever invited them, says the same: it names nobody."""
+    later = note.MealTimeChanged(EVENT, KIM, NOW + timedelta(hours=3), DECISION, SAM, NOW)
+    shown = payload(later)
+    assert (shown["title"], shown["body"]) == ("Dinner moved to 6:30 PM", "Siam Garden, picked up. It was 6:00 PM.")
+    assert shown["navigate"] == "https://dinnerbell.test/events/7" and "tag" not in shown
+    home = replace(DECISION, proposal=replace(PICK, mode=Mode.COOK))
+    assert payload(replace(later, decision=home))["body"].startswith("Siam Garden, cooked at home.")
+    through = replace(later, member=PAT, via=SAM)
+    assert push.audience(through) == (SAM.id, PAT.id)
+    for to in (SAM.id, PAT.id):
+        text = push.message(through, NOW, to=to)
+        assert (text.title, text.body) == (shown["title"], shown["body"])
+        assert "Sam" not in text.body and "Pat" not in text.body
 
 
 def test_a_push_never_names_anyones_answer_or_note() -> None:

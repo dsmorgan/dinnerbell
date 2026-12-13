@@ -40,6 +40,7 @@ DIRECT_PUSHES = frozenset(
         note.FeedbackReminder.kind,
         note.GuestJoined.kind,  # the admin's guest-join notices
         note.PlaceChanged.kind,  # changes to the member's own plan
+        note.MealTimeChanged.kind,
         note.MaybeResolved.kind,
         note.LateJoinChanged.kind,
         note.StartedCallCancelled.kind,  # call-offs that tell the member themselves
@@ -90,14 +91,16 @@ GUEST_PUSHES = frozenset(
         note.AssignmentEnded.kind,
         note.AssignmentCancelled.kind,
         note.PlaceChanged.kind,
+        note.MealTimeChanged.kind,  # #439
         note.DecisionMade.kind,
         note.EventCancelled.kind,
     }
 )
 """The only kinds a guest gets a push of (#437), and only about a call they're invited to when it
-goes (``wants_push``): their invitation, their reminder, their roles, a change of place, the
-decision, and a call off. Never a call opening, voting, a shuffle, everyone on their own, or an
-offer: those are about calls a guest may not be invited to, or steps a guest takes no part in."""
+goes (``wants_push``): their invitation, their reminder, their roles, a change of place or meal
+time, the decision, and a call off. Never a call opening, voting, a shuffle, everyone on their own,
+or an offer: those are about calls a guest may not be invited to, or steps a guest takes no part
+in."""
 
 
 def pushes(kind: str) -> bool:
@@ -421,11 +424,11 @@ def message(
     call's page. Every kind in ``PUSHED_KINDS`` has its own words; any other raises ValueError.
 
     Most of the text is fixed, but a push can carry two things people typed: a catalog item's
-    name (a decision, an offer, an assignment, a change of place, a feedback reminder), which a
-    member may have entered as a free-text pick or an offer, and, in the admin's guest-join
-    notice, the guest's name, which starts as their Slack display name. A push never carries
-    anyone's answer, note, suggestion, or vote, a call-off reason, feedback, dietary needs, or
-    the name of a member.
+    name (a decision, an offer, an assignment, a change of place or meal time, a feedback
+    reminder), which a member may have entered as a free-text pick or an offer, and, in the
+    admin's guest-join notice, the guest's name, which starts as their Slack display name. A push
+    never carries anyone's answer, note, suggestion, or vote, a call-off reason, feedback, dietary
+    needs, or the name of a member.
 
     ``coordinating`` is whether the member it's for coordinates the call, as it stands when the
     push goes. A decision to go out tells them so, since no other message does (#57). ``to`` is
@@ -519,6 +522,11 @@ def message(
         body = f"{_WAYS[decision.proposal.mode]}, at {at(decision.meal_time)}."
         if notification.ended_roles:
             body += f" {whose(notification.via).capitalize()} no longer {_roles(notification.ended_roles)}."
+    elif isinstance(notification, note.MealTimeChanged):
+        decision = notification.decision
+        title = f"{meal} moved to {at(decision.meal_time)}"
+        way = _WAYS[decision.proposal.mode].lower()
+        body = f"{decision.proposal.item.name}, {way}. It was {at(notification.was)}."
     elif isinstance(notification, note.MaybeResolved):
         title = f"{meal}: you're out for now"
         late = f" before {at(event.vote_deadline)}" if event.vote_deadline else ""

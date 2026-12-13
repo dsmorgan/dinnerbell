@@ -198,6 +198,8 @@ def _render(notification: note.Notification, ctx: RenderContext) -> Message:
             return assignment_ended_message(notification, ctx)
         case note.PlaceChanged():
             return place_changed_message(notification, ctx)
+        case note.MealTimeChanged():
+            return meal_time_changed_message(notification, ctx)
         case note.RolesToChoose():
             return roles_to_choose_message(notification, ctx)
         case note.PicksShuffled():
@@ -1694,6 +1696,23 @@ def place_changed_message(notification: note.PlaceChanged, ctx: RenderContext) -
     buttons = [*_item_buttons(proposal.item, proposal.mode), _web_button(ctx, event)]
     blocks = [section(join_lines(lines)), actions(*buttons, block_id="more")]
     return _finish(f"{slot.capitalize()} on {day} is {proposal.item.name} now, not {notification.was}.", blocks)
+
+
+def meal_time_changed_message(notification: note.MealTimeChanged, ctx: RenderContext) -> Message:
+    """To each person who's in, when a decided call's meal time changed while the meal was still
+    ahead (#439), so nobody shows up at the old time."""
+    event, decision, via = notification.event, notification.decision, notification.via
+    proposal = decision.proposal
+    slot, day, by = _slot(event), day_label(event.day), escape(notification.by.name)
+    when, was = local_clock(decision.meal_time, event.timezone), local_clock(notification.was, event.timezone)
+    headline = f"*{by} changed the time for {slot} on {day}.*"
+    lines = [f"Hi {escape(via.name)}! {headline}" if via else headline, _place(proposal), ""]
+    if via:
+        lines += [f"Your guest {escape(notification.member.name)} is in for it.", ""]
+    lines += [f"• *When:* {when} (it was {was})", f"• *Eating:* {_head_count(decision)}"]
+    buttons = [*_item_buttons(proposal.item, proposal.mode), _web_button(ctx, event)]
+    blocks = [section(join_lines(lines)), actions(*buttons, block_id="more")]
+    return _finish(f"{slot.capitalize()} on {day} is at {when} now, not {was}.", blocks)
 
 
 def _was(place: str) -> str:

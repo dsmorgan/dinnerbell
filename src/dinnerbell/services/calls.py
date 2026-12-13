@@ -908,7 +908,13 @@ async def set_meal_time(
 ) -> None:
     """FR-19: the coordinator (or an admin) changes the meal time, on the call's date.
     ``as_coordinator``, from Slack's Adjust, allows only the coordinator (spec 5.7), and
-    ``expect`` checks under the lock that the call is still as the modal showed it."""
+    ``expect`` checks under the lock that the call is still as the modal showed it.
+
+    The call's messages update in place. A new time while the meal is still ahead, by the old
+    time or the new one, also tells each person who's in, except whoever changed it
+    (``cc.meal_time_changed``, #439), and a guest without Slack hears through whoever invited them,
+    or by push alone. The time it already has, or a change once both times have passed, which only
+    corrects the record, messages nobody."""
     async with locked_event(db, actor.household_id, event_id, now) as event:
         await guest_rules.gate(db, event, actor, GuestAction.COORDINATE)
         check_run(event, run)
@@ -921,10 +927,14 @@ async def set_meal_time(
         if expect is not None:
             expect(ctx)
         meal = meal_at(ctx, at)
+        was, ahead = event.meal_time, cc.before_the_meal(event, now)
         event = await EventRepository(db).save(replace(event, meal_time=meal), now)
         ctx = await load(db, event)
         # The call message names the result, time included.
         await publish(db, ctx, *cc.decision_updated(ctx), cc.message_updated(ctx), now=now)
+        if was is not None and was != meal and (ahead or cc.before_the_meal(event, now)):
+            await publish(db, ctx, *cc.meal_time_changed(ctx, was, actor, now), now=now)
+            await cc.publish_push_only(db, ctx, *cc.meal_time_changed(ctx, was, actor, now, push_only=True), now=now)
         payload = {"meal_time": meal.isoformat()}
         await audit(db, actor.household_id, actor, "event.meal_time_changed", _target(event), payload, now)
         activity.action(db, "meal_time", event, actor, meal_time=meal.isoformat())

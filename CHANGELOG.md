@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Added
+
+- **A changed meal time tells everyone who's in** (#439). When the coordinator or an admin changes a decided call's meal time, with **Adjust** in Slack or **Change the plan** on the web, each person who's in gets one message with the new time and the old one, except whoever made the change. Members on **Web app** or **Both** get it as a push, and so do guests who are invited to the call and in. A guest without Slack is told through whoever invited them, unless that person made the change or is in, and gets the push either way. If the time changes again before the message goes, people get only the newest, and calling the meal off closes it unsent. Saving the time the call already has, or changing it once both the old and the new time have passed, messages nobody.
+
 ## [0.26.0] - 2026-12-12
 
 ### Added
