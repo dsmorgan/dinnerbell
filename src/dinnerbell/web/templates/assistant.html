@@ -1,112 +1,91 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
-{#- Expects: memory (the member's own notes, #367), note (the note Edit's form shows, #380, with kind_labels, keep_for, experience_days, max_fact_chars), conversation (hours, keeps_history), turns (what the log shows), records (direct actions' cards by ID, #374, shown where their entries are), drafts (cards still waiting, and records no entry shows), notice, outcome (a draft's result, for a page posted without HTMX), cap_notice (why no message can be answered this month, or none), send_timeout, max_chars. -#}
+{#- Expects: memory (the member's own notes, #367), note (the note Edit's form shows, #380, with note_notice, kind_labels, keep_for, experience_days, max_fact_chars; see _assistant_notes.html), clear_confirm (what Clear asks, #446), conversation (hours, keeps_history), turns (what the log shows), records (direct actions' cards by ID, #374, shown where their entries are), drafts (cards still waiting, and records no entry shows), notice, outcome (a draft's result, for a page posted without HTMX), cap_notice (why no message can be answered this month, or none), send_timeout, max_chars. -#}
 {% extends "base.html" %}
 {% block title %}Assistant{% endblock %}
 {% block content %}
-<h1>Assistant</h1>
-<p class="muted">Ask in plain words, such as "something we haven't had in a month" or "tacos at 7, I'll cook." Only you see this conversation. Most of your answers, votes, and roles, and some changes to your own preferences, happen at once, and you can undo them for 30 minutes. The rest are drafts: nothing changes until you tap <strong>Confirm</strong>.</p>
-{% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
-{% if outcome %}<p class="alert assistant-outcome {{ 'ok' if outcome.ok else 'error' }}" role="{{ 'status' if outcome.ok else 'alert' }}">{{ outcome.text }}{% if outcome.link %} <a href="{{ outcome.link[0] }}">{{ outcome.link[1] }}</a>{% endif %}</p>{% endif %}
-
-<section class="assistant" aria-labelledby="conversation-heading">
-  <h2 id="conversation-heading">Conversation</h2>
-  {% if conversation.keeps_history %}
-  <p class="small muted">Dinnerbell keeps this conversation for {{ conversation.hours }} hour{{ "" if conversation.hours == 1 else "s" }} after your last message, so you can follow up.</p>
-  {% else %}
-  <p class="small muted assistant-hours-zero" role="note">Nothing is kept: each message stands alone, and only your latest message and its answer show here.</p>
-  {% endif %}
-  <div id="assistant-log" class="assistant-log" role="log" aria-live="polite" aria-relevant="additions" aria-labelledby="conversation-heading">
-    {%- for t in turns %}{% if t.record and t.record in records %}{% with r = records[t.record], outcome = none %}{% include "_assistant_record.html" %}{% endwith %}{% else %}{% include "_assistant_turn.html" %}{% endif %}{% endfor %}
-    {%- for d in drafts %}{% include "_assistant_card.html" %}{% endfor %}
+{%- set show_notes = memory.on or memory.facts %}
+{%- set can_clear = conversation.keeps_history or drafts or records %}
+{%- set hours = "%d hour%s"|format(conversation.hours, "" if conversation.hours == 1 else "s") %}
+<div class="assistant-page">
+  <div class="assistant-head">
+    <h1>Assistant</h1>
+    {% if show_notes %}
+    <a class="button assistant-notes-button" href="/assistant/notes" data-sheet="notes" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h12l4 4v12H4z"/><path d="M8 12h8M8 16h5"/></svg>Notes{% if memory.facts %} {{ memory.facts|length }}{% endif %}</a>
+    {% endif %}
   </div>
-  <p class="assistant-empty small muted">No messages yet.</p>
-  {% if cap_notice %}<p class="alert error" role="status" id="assistant-cap">{{ cap_notice }}</p>{% endif %}
+  <div class="assistant-intro">
+    <p class="small muted">Ask in plain words. Only you see this.</p>
+    <details class="assistant-help small">
+      <summary>How it works</summary>
+      <ul>
+        <li>Ask as you'd say it, such as "something we haven't had in a month" or "tacos at 7, I'll cook."</li>
+        <li>Most of your answers, votes, and roles, and some changes to your own preferences, happen at once, and you can undo them for 30 minutes.</li>
+        <li>The rest are drafts: nothing changes until you tap <strong>Confirm</strong>.</li>
+        {% if conversation.keeps_history %}
+        <li>Dinnerbell keeps this conversation for {{ hours }} after your last message, so you can follow up. <strong>Clear</strong> deletes it and cancels its drafts; what the assistant did stays done.{% if memory.on %} Memory keeps notes from it, normally within about 5 minutes.{% endif %}</li>
+        {% else %}
+        <li>Nothing is kept: each message stands alone, and only your latest message and its answer show here.</li>
+        {% endif %}
+        <li>On a keyboard, Enter sends and Shift+Enter starts a new line.</li>
+        <li>Links in replies aren't clickable.</li>
+      </ul>
+    </details>
+  </div>
+  {% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
+  {% if outcome %}<p class="alert assistant-outcome {{ 'ok' if outcome.ok else 'error' }}" role="{{ 'status' if outcome.ok else 'alert' }}">{{ outcome.text }}{% if outcome.link %} <a href="{{ outcome.link[0] }}">{{ outcome.link[1] }}</a>{% endif %}</p>{% endif %}
 
-  <form id="ask" method="post" action="/assistant" class="card stack assistant-form"
-        hx-post="/assistant" hx-target="#assistant-log" hx-swap="beforeend" hx-disabled-elt="find button"
-        hx-request='{"timeout": {{ send_timeout }}}' data-reset-on-success data-stream-timeout="{{ send_timeout }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="field">
-      <span>Message</span>
-      <textarea name="message" rows="3" maxlength="{{ max_chars }}" required autocomplete="off" aria-describedby="ask-help" data-enter-sends></textarea>
-    </label>
-    <p id="ask-help" class="small muted">On a keyboard, Enter sends and Shift+Enter starts a new line. Links in replies aren't clickable.</p>
-    <div class="button-row">
-      <button type="submit" class="button primary">Send</button>
-      <p class="assistant-thinking small muted" aria-hidden="true">The assistant is thinking…</p>
-    </div>
-  </form>
-</section>
-
-{% if memory.on or memory.facts %}
-{% set tz = principal.household.timezone %}
-{% set many = memory.facts|length > 1 %}
-<section class="card stack" id="memory" aria-labelledby="memory-heading">
-  <h2 id="memory-heading">What the assistant remembers about you</h2>
-  <p class="small muted">{% if memory.on %}Dinnerbell keeps short notes from your own messages about your tastes and habits, and the assistant reads everyone's notes when it answers anyone in the household. Ask the assistant to remember something and it saves a note at once. Edit or remove any you want changed.{% else %}Memory is off: the assistant doesn't read these notes, and keeps no new ones. You can still edit or remove them, and an admin can delete them all.{% endif %}</p>
-  {% if memory.facts %}
-  <ul class="memory-facts">
-    {% for f in memory.facts %}
-    <li id="fact-{{ f.id }}">
-      {% if note and note.fact_id == f.id %}
-      {% set kind = note.kind or f.kind %}
-      <form method="post" action="/assistant/memory/{{ f.id }}/edit" class="stack memory-edit">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        {% if note.error %}<p class="alert error" role="alert" id="fact-{{ f.id }}-error">{{ note.error }}</p>{% endif %}
-        <label class="field">
-          <span>Note</span>
-          <input type="text" name="text" maxlength="{{ max_fact_chars }}" required autocomplete="off" value="{{ f.text if note.text is none else note.text }}" aria-describedby="fact-{{ f.id }}-help{% if note.error %} fact-{{ f.id }}-error{% endif %}">
-        </label>
-        <label class="field">
-          <span>Kind</span>
-          <select name="kind">{% for value, label in kind_labels.items() %}<option value="{{ value }}"{% if value == kind %} selected{% endif %}>{{ label|capitalize }}</option>{% endfor %}</select>
-        </label>
-        <label class="field">
-          <span>Keep for</span>
-          <select name="keep" aria-describedby="fact-{{ f.id }}-keep">
-            {% if f.kind == "experience" and f.expires_at %}<option value=""{% if not note.keep %} selected{% endif %}>[As now, until {{ f.expires_at|local_date(tz)|day }}]</option>{% endif %}
-            {% for days in keep_for %}<option value="{{ days }}"{% if note.keep == days|string or (not note.keep and days == experience_days and not (f.kind == "experience" and f.expires_at)) %} selected{% endif %}>{{ days }} days</option>{% endfor %}
-          </select>
-        </label>
-        <p class="small muted" id="fact-{{ f.id }}-keep">Only a note about how a meal went expires. Other kinds stay until you remove them.</p>
-        <p class="small muted" id="fact-{{ f.id }}-help">Up to {{ max_fact_chars }} characters, about you alone. Leave out medical reasons, other people, and links: everyone's assistant reads your notes. Dinnerbell keeps your wording: the assistant never rewords this note, and drops it only when you bring it up in a conversation.</p>
-        <div class="button-row">
-          <button type="submit" class="button primary">Save</button>
-          <a class="button" href="/assistant#fact-{{ f.id }}">Cancel</a>
+  <div class="assistant">
+    <h2 id="conversation-heading" class="visually-hidden">Conversation</h2>
+    {#- The conversation scrolls by itself, newest at the bottom (app.css), so the message box
+        stays in view. #}
+    <div class="assistant-scroll" tabindex="0" role="group" aria-labelledby="conversation-heading">
+      <div class="assistant-thread">
+        {% if conversation.keeps_history %}
+        <p class="assistant-kept small muted">Kept for {{ hours }} after your last message</p>
+        {% else %}
+        <p class="assistant-kept small muted assistant-hours-zero" role="note">Nothing is kept: each message stands alone.</p>
+        {% endif %}
+        <div id="assistant-log" class="assistant-log" role="log" aria-live="polite" aria-relevant="additions" aria-labelledby="conversation-heading">
+          {%- for t in turns %}{% if t.record and t.record in records %}{% with r = records[t.record], outcome = none %}{% include "_assistant_record.html" %}{% endwith %}{% else %}{% include "_assistant_turn.html" %}{% endif %}{% endfor %}
+          {%- for d in drafts %}{% include "_assistant_card.html" %}{% endfor %}
         </div>
-      </form>
-      {% else %}
-      <div class="button-row memory-fact">
-        {% set about %}<span id="fact-{{ f.id }}-text">{{ f.text }}</span> <span class="small muted">({{ kind_labels.get(f.kind, f.kind) }}, {% if f.by_member %}edited {% elif f.asked_to_keep %}kept at your request, {% endif %}{{ f.written_at|local_date(tz)|day }}{% if f.expires_at %}, kept until {{ f.expires_at|local_date(tz)|day }}{% endif %})</span>{% endset %}
-        {% if many %}<label class="check"><input type="checkbox" name="fact_id" value="{{ f.id }}" form="memory-remove"> <span>{{ about }}</span></label>{% else %}<span>{{ about }}</span>{% endif %}
-        <a class="button" href="/assistant?edit={{ f.id }}#fact-{{ f.id }}" aria-describedby="fact-{{ f.id }}-text">Edit</a>
-        <form method="post" action="/assistant/memory/{{ f.id }}/remove" class="inline">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="button danger" aria-describedby="fact-{{ f.id }}-text">Remove</button>
-        </form>
+        <p class="assistant-empty small muted">No messages yet.</p>
       </div>
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% if many %}
-  <form method="post" action="/assistant/memory/remove" id="memory-remove" class="button-row">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="button danger">Remove selected</button>
-  </form>
-  {% endif %}
-  {% else %}
-  <p class="small muted">No notes yet.</p>
-  {% endif %}
-</section>
-{% endif %}
+    </div>
+    {% if cap_notice %}<p class="alert error" role="status" id="assistant-cap">{{ cap_notice }}</p>{% endif %}
 
-{% if conversation.keeps_history or drafts or records %}
-<form method="post" action="/assistant/start-over" class="card stack">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <h2>Start over</h2>
-  <p class="small muted">Deletes this conversation and cancels its drafts. What the assistant did stays done.{% if memory.on %} It's gone from here at once; Memory keeps notes from it normally within about 5 minutes.{% endif %} Your next message starts fresh.</p>
-  <div class="button-row"><button type="submit" class="button danger">Start over</button></div>
-</form>
+    <form id="ask" method="post" action="/assistant" class="card assistant-form"
+          hx-post="/assistant" hx-target="#assistant-log" hx-swap="beforeend" hx-disabled-elt="find button"
+          hx-request='{"timeout": {{ send_timeout }}}' data-reset-on-success data-stream-timeout="{{ send_timeout }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label class="field">
+        <span class="visually-hidden">Message</span>
+        <textarea name="message" rows="2" maxlength="{{ max_chars }}" required autocomplete="off" placeholder="Message the assistant" aria-describedby="ask-help" data-enter-sends></textarea>
+      </label>
+      <p id="ask-help" class="visually-hidden">On a keyboard, Enter sends and Shift+Enter starts a new line. Links in replies aren't clickable.</p>
+      <div class="button-row assistant-actions">
+        {#- Clear (#446): without JavaScript, a link to a page that asks first; with HTMX, the
+            browser asks, then it posts the token alone, never the message being typed. #}
+        {% if can_clear %}<a class="button" href="/assistant/clear" hx-post="/assistant/start-over" hx-params="csrf_token" hx-confirm="{{ clear_confirm }}">Clear</a>{% endif %}
+        <p class="assistant-thinking small muted" aria-hidden="true">The assistant is thinking…</p>
+        <button type="submit" class="button primary">Send</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if show_notes %}
+{#- Notes (#446): app.js opens this as a sheet over the conversation, and opens it as the page
+    loads when it shows Edit's form or what Remove or Save did (data-open). Without JavaScript,
+    Notes is a link to the notes page instead. Close needs no script (method="dialog"). #}
+<dialog id="notes" class="sheet" aria-labelledby="notes-heading"{% if note or note_notice %} data-open{% endif %}>
+  <section class="card stack assistant-notes" id="memory">
+    <div class="sheet-head">
+      <h2 id="notes-heading">Notes the assistant keeps</h2>
+      <form method="dialog"><button type="submit" class="button icon" aria-label="Close notes"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+    </div>
+    {% with notes_url = "/assistant" %}{% include "_assistant_notes.html" %}{% endwith %}
+  </section>
+</dialog>
 {% endif %}
 {% endblock %}

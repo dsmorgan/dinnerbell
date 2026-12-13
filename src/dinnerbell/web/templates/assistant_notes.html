@@ -1,0 +1,11 @@
+{#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
+{#- Expects what _assistant_notes.html does, but notes_url. The Assistant page's Notes on a page of their own (#446): where Notes goes without JavaScript. With it, Notes opens the same notes as a sheet over the conversation instead. -#}
+{% extends "base.html" %}
+{% block title %}Notes · Assistant{% endblock %}
+{% block content %}
+<p class="small"><a href="/assistant">Back to the conversation</a></p>
+<h1>Notes the assistant keeps</h1>
+<section class="card stack assistant-notes" id="memory" aria-label="Your notes">
+  {% with notes_url = "/assistant/notes" %}{% include "_assistant_notes.html" %}{% endwith %}
+</section>
+{% endblock %}

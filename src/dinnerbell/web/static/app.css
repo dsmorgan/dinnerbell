@@ -658,11 +658,17 @@ ul.chips { list-style: none; padding: 0; margin: 0.35rem 0 0.75rem; }
 .tag-line > a { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; margin: 0.4rem 0; }
 .inline-form .field { flex: 1 1 12rem; }
-/* What the assistant remembers (#367, #380): each note, then Edit and Remove beside it. */
+/* The assistant's notes (#367, #380, #446): one row per note, its text and a muted line about it,
+   then Edit and Remove as 44px icon buttons beside it. Edit's form takes the row's place. */
 .memory-facts { list-style: none; padding: 0; margin: 0; }
-.memory-fact { align-items: center; margin-bottom: 0.5rem; }
-.memory-fact > .check, .memory-fact > span { flex: 1 1 14rem; overflow-wrap: anywhere; }
-.memory-edit { margin-bottom: 1rem; }
+.memory-facts > li + li { border-top: 1px solid var(--hair); }
+.memory-fact { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 0; }
+.memory-fact-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.memory-fact-text p { margin: 0; }
+.memory-fact-text p + p { margin-top: 0.1rem; }
+.memory-fact > form { flex: none; }
+.memory-edit { padding: 0.6rem 0 1rem; }
+.assistant-notes .button.icon { flex: none; width: 44px; padding: 0; }
 
 /* Import preview */
 .problems li, .summary li { padding: 0.3rem 0; overflow-wrap: anywhere; }
@@ -1001,8 +1007,9 @@ fieldset.card > .field + .small, fieldset.card > .alert + * { margin-top: 0.35re
 /* The conversation reads like a chat: your messages sit right on the soft accent, the
    assistant's sit left on the surface. Text is plain and keeps its line breaks; a long URL wraps
    rather than widening the page. Draft cards are ordinary cards between them. */
-.assistant-log { display: flex; flex-direction: column; gap: 0.6rem; margin: 0.75rem 0 1rem; }
+.assistant-log { display: flex; flex-direction: column; gap: 0.6rem; margin: 0; }
 .assistant-log:has(> *) + .assistant-empty { display: none; }
+.assistant-empty { margin: 1rem 0 0; text-align: center; }
 .turn { max-width: min(34rem, 88%); padding: 0.55rem 0.8rem; border-radius: var(--radius-card); }
 .turn p { margin: 0; }
 .turn-who { font-weight: 600; margin-bottom: 0.15rem; }
@@ -1039,8 +1046,60 @@ fieldset.card > .field + .small, fieldset.card > .alert + * { margin-top: 0.35re
 .draft-lines li + li { margin-top: 0.2rem; }
 .draft .button-row { margin-bottom: 0; }
 
+/* A chat on a phone (#446): the page fills the screen below the top bar, the conversation scrolls
+   by itself, and the message box stays at the bottom. The page's footer would only add a scroll, so
+   it's left out here. The conversation's scroll runs bottom up (column-reverse), so it opens on the
+   newest message, and a new message or a reply as it's written stays in view while you're at the
+   bottom, with or without script; app.js brings you back to the bottom when you send. A short
+   conversation still starts at the top (the thread's auto margin). The height falls back to vh
+   where dvh isn't known, and never gets so short the conversation has no room: then the page
+   scrolls. On a wide screen the page keeps its usual width. */
+.page:has(> .assistant-page) { padding-bottom: 0.75rem; }
+body:has(.assistant-page) > .site-footer { display: none; }
+.assistant-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--topbar-height) - 1.75rem - env(safe-area-inset-bottom));
+  height: calc(100dvh - var(--topbar-height) - 1.75rem - env(safe-area-inset-bottom));
+  min-height: 24rem;
+}
+.assistant-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.assistant-head h1 { margin: 0; }
+.assistant-notes-button { flex: none; gap: 0.4rem; }
+.assistant-notes-button > svg { flex: none; }
+/* The one line under the heading, with How it works beside it while it's folded, and under it,
+   full width, while it's open. Its text scrolls on its own on a short screen. */
+.assistant-intro { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.75rem; margin-bottom: 0.25rem; }
+.assistant-intro > p { margin: 0; }
+.assistant-help[open] { flex-basis: 100%; }
+.assistant-help[open] > summary { margin-bottom: 0; }
+.assistant-help ul { max-height: 40vh; margin: 0 0 0.5rem; padding-left: 1.2rem; overflow-y: auto; }
+.assistant-help li + li { margin-top: 0.25rem; }
+.assistant-page > .alert { margin-bottom: 0.5rem; }
+.assistant { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.assistant-scroll { display: flex; flex: 1 1 auto; flex-direction: column-reverse; min-height: 8rem; overflow-y: auto; overscroll-behavior: contain; }
+.assistant-thread { margin-bottom: auto; padding: 0.25rem 0 0.75rem; }
+.assistant-kept { margin: 0 0 0.6rem; text-align: center; }
+.assistant #assistant-cap { margin: 0.5rem 0 0; }
+.assistant-form.card { flex: none; margin: 0.5rem 0 0; padding: 0.6rem; }
+.assistant-form textarea { display: block; min-height: 44px; max-height: 40vh; }
 .assistant-form .button-row { align-items: center; margin-bottom: 0; }
 .assistant-form .button-row p { margin: 0; }
+.assistant-actions { flex-wrap: nowrap; margin-top: 0.5rem; }
+.assistant-actions .assistant-thinking { flex: 1 1 auto; min-width: 0; }
+.assistant-actions .button.primary { min-width: 6rem; margin-left: auto; }
+/* Notes as a sheet (#446): a modal <dialog> that rises from the bottom on a phone and sits in the
+   middle on a wide screen. Its card scrolls when the notes are longer than the screen. */
+.sheet { width: 100%; max-width: min(40rem, 100%); max-height: 85vh; margin: auto auto 0; padding: 0; border: 0; background: none; color: var(--text); overflow: visible; }
+.sheet::backdrop { background: rgb(10 7 5 / 0.6); }
+.sheet > .card { max-height: 85vh; margin: 0; overflow-y: auto; overscroll-behavior: contain; border-radius: var(--radius-card) var(--radius-card) 0 0; padding-bottom: calc(1.1rem + env(safe-area-inset-bottom)); }
+.sheet-head { display: flex; align-items: center; gap: 0.75rem; }
+.sheet-head h2 { flex: 1 1 auto; margin: 0; }
+.sheet-head form { margin: 0; }
+@media (min-width: 48rem) {
+  .sheet { margin: auto; }
+  .sheet > .card { border-radius: var(--radius-card); padding-bottom: 1.1rem; }
+}
 /* Shown only while the message is on its way: HTMX marks the form with htmx-request, and app.js
    marks it with streaming while it reads the reply as it's written (#370), and with writing while
    the reply's text shows, which says enough on its own. */

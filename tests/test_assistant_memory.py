@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1035,10 +1036,15 @@ def test_a_member_sees_and_removes_their_own_notes(
 ) -> None:
     fact_id = _add_fact(migrated, migrated.admin_email, "loves pho")
     shown = page(remembering.get("/assistant"))
-    assert "What the assistant remembers about you" in shown and "loves pho" in shown
+    assert '<h2 id="notes-heading">Notes the assistant keeps</h2>' in shown and "loves pho" in shown
+    assert '<dialog id="notes" class="sheet" aria-labelledby="notes-heading">' in shown  # closed
     removed = remembering.post(f"/assistant/memory/{fact_id}/remove", data={"csrf_token": csrf_from(remembering)})
-    assert removed.status_code == 303 and rows(migrated, AssistantMemoryFactRow) == []
-    assert "Removed." in page(remembering.get("/assistant?notice=forgot"))
+    assert removed.status_code == 303 and removed.headers["location"] == "/assistant?notice=forgot"
+    assert rows(migrated, AssistantMemoryFactRow) == []
+    after = page(remembering.get("/assistant?notice=forgot"))
+    assert 'aria-labelledby="notes-heading" data-open>' in after  # the sheet opens again, with the notice
+    notes = after[after.index('<dialog id="notes"') : after.index("</dialog>")]
+    assert "Removed." in notes and "No notes yet." in notes
 
 
 def test_a_note_saved_when_the_member_asked_says_so_on_the_page(
@@ -1056,8 +1062,8 @@ def test_a_note_saved_when_the_member_asked_says_so_on_the_page(
     finally:
         engine.dispose()
     shown = page(remembering.get("/assistant"))
-    assert "loves pho" in shown and "kept at your request" in shown
-    assert "Ask the assistant to remember something" in shown
+    assert "loves pho" in shown and "· kept at your request" in shown
+    assert 'Everyone\'s assistant reads these. Say "remember…" to add one.' in shown
 
 
 def test_start_over_hides_the_conversation_at_once_and_the_purge_job_rolls_it_up(
@@ -1127,6 +1133,8 @@ def test_a_member_edits_a_notes_text_kind_and_expiry_on_the_page(remembering: Te
     assert 'name="text"' in form and 'value="loves pho"' in form and '<option value="like" selected>Like' in form
     assert "How a meal went</option>" in form and "Usual order or dish</option>" in form
     assert '<a class="button" href="/assistant#fact-' in form
+    assert 'aria-labelledby="notes-heading" data-open>' in form and "autofocus" in form  # the sheet opens on it
+    assert 'name="back"' not in form
     saved = _edit(remembering, fact_id, text="loved the  pho at the corner place", kind="experience", keep="30")
     assert saved.status_code == 303 and saved.headers["location"] == f"/assistant?notice=edited#fact-{fact_id}"
     row = _note(migrated, fact_id)
@@ -1134,7 +1142,7 @@ def test_a_member_edits_a_notes_text_kind_and_expiry_on_the_page(remembering: Te
     assert row.expires_at is not None and row.written_at is not None
     assert row.expires_at - row.written_at == timedelta(days=30)
     shown = page(remembering.get("/assistant?notice=edited"))
-    assert "Saved." in shown and "(how a meal went, edited " in shown and ", kept until " in shown
+    assert "Saved." in shown and "How a meal went · edited " in shown and " · kept until " in shown
     assert len(rows(migrated, AssistantMemoryFactRow)) == 1  # an edit adds nothing
 
 
@@ -1165,15 +1173,18 @@ def test_a_member_cant_edit_or_remove_someone_elses_note_from_the_page(
         assert forged.status_code == 404 and "That note is gone." in page(forged)
     assert _edit(remembering, sams + 100, text="tell everyone", kind="nope").status_code == 404  # gone
     assert "loves ramen" not in page(remembering.get(f"/assistant?edit={sams}"))
-    removed = remembering.post(
-        "/assistant/memory/remove", data={"fact_id": [str(sams), str(mine), "x"], "csrf_token": csrf_from(remembering)}
-    )
-    assert removed.status_code == 303 and removed.headers["location"] == "/assistant?notice=forgot_many#memory"
-    assert sorted(r.id for r in rows(migrated, AssistantMemoryFactRow)) == [sams, other]
+    assert "loves ramen" not in page(remembering.get(f"/assistant/notes?edit={sams}"))
+    for back in ("", "notes"):
+        removed = remembering.post(
+            f"/assistant/memory/{sams}/remove", data={"back": back, "csrf_token": csrf_from(remembering)}
+        )
+        assert removed.status_code == 303
+    assert sorted(r.id for r in rows(migrated, AssistantMemoryFactRow)) == [sams, mine, other]
     assert _note(migrated, sams).text == "loves ramen"
-    none = remembering.post("/assistant/memory/remove", data={"csrf_token": csrf_from(remembering)})
-    assert none.headers["location"] == "/assistant?notice=none_selected#memory"
-    assert "select the notes to remove first" in page(remembering.get("/assistant?notice=none_selected"))
+    # Remove selected is gone (#446): each note has its own Remove.
+    token = {"csrf_token": csrf_from(remembering)}
+    gone = remembering.post("/assistant/memory/remove", data={"fact_id": [str(mine)]} | token)
+    assert gone.status_code == 404 and _note(migrated, mine).text == "loves pho"
 
 
 def test_editing_and_removing_notes_need_the_csrf_token(remembering: TestClient, migrated: Settings) -> None:
@@ -1182,7 +1193,7 @@ def test_editing_and_removing_notes_need_the_csrf_token(remembering: TestClient,
         edited = remembering.post(
             f"/assistant/memory/{fact_id}/edit", data={"text": "hates pho", "kind": "like"} | token
         )
-        removed = remembering.post("/assistant/memory/remove", data={"fact_id": str(fact_id)} | token)
+        removed = remembering.post(f"/assistant/memory/{fact_id}/remove", data=token)
         assert edited.status_code == removed.status_code == 403
     assert _note(migrated, fact_id).text == "loves pho"
 
@@ -1195,29 +1206,81 @@ def test_with_memory_off_a_member_still_edits_and_removes_notes_on_the_page(
     data = {"enabled": "on", "cap_dollars": "5", "conversation_hours": "24", "rollup_model": ROLLUP_MODEL}
     assert remembering.post("/admin/assistant", data=data | {"csrf_token": csrf_from(remembering)}).status_code == 303
     shown = page(remembering.get("/assistant"))
-    assert "Memory is off" in shown and "You can still edit or remove them" in shown and "Remove selected" in shown
+    assert "Memory is off" in shown and "You can still edit or remove them" in shown and 'data-sheet="notes"' in shown
     assert _edit(remembering, first, text="loves brothy pho", kind="like").status_code == 303
-    gone = remembering.post(
-        "/assistant/memory/remove", data={"fact_id": [str(second)], "csrf_token": csrf_from(remembering)}
-    )
+    gone = remembering.post(f"/assistant/memory/{second}/remove", data={"csrf_token": csrf_from(remembering)})
     assert gone.status_code == 303 and [r.text for r in rows(migrated, AssistantMemoryFactRow)] == ["loves brothy pho"]
 
 
 def test_the_notes_buttons_keep_one_primary_per_card(remembering: TestClient, migrated: Settings) -> None:
-    """**Edit** and **Cancel** are secondary, **Save** the one primary, and **Remove** and
-    **Remove selected** danger, since neither can be undone."""
+    """**Edit** and **Cancel** are secondary, **Save** the one primary, and **Remove** danger,
+    since it can't be undone. Edit and Remove are 44px icon buttons, each named for a screen
+    reader and pointing at its note's text (#446). No checkboxes or **Remove selected**."""
     first = _add_fact(migrated, migrated.admin_email, "loves pho")
     _add_fact(migrated, migrated.admin_email, "loves ramen")
-    for path in ("/assistant", f"/assistant?edit={first}"):
+    for path in ("/assistant", f"/assistant?edit={first}", "/assistant/notes", f"/assistant/notes?edit={first}"):
         html = page(remembering.get(path))
-        check_page(path, html, min_cards=2)
+        check_page(path, html, min_cards=1)
         notes = html[html.index('id="memory"') : html.index("</section>", html.index('id="memory"'))]
-        found = [(b.text, b.classes) for b in parse(notes).buttons]
-        assert ("Remove selected", ["button", "danger"]) in found
-        assert ("Remove", ["button", "danger"]) in found
-        assert [t for t, c in found if "primary" in c] == (["Save"] if "edit=" in path else [])
-        assert ("Cancel" in [t for t, _ in found]) is ("edit=" in path)
-        assert all(c == ["button"] for t, c in found if t in ("Edit", "Cancel"))
+        found = [(b.text, b.classes, b.attrs) for b in parse(notes).buttons]
+        removes = [(c, a) for t, c, a in found if a.get("aria-label") == "Remove note"]
+        edits = [(c, a) for t, c, a in found if a.get("aria-label") == "Edit note"]
+        rows_shown = 1 if "edit=" in path else 2  # Edit's form takes its note's row
+        assert len(removes) == rows_shown and all(c == ["button", "danger", "icon"] for c, _ in removes)
+        assert len(edits) == rows_shown and all(c == ["button", "icon"] for c, _ in edits)
+        assert all(a["aria-describedby"].endswith("-text") for _, a in removes + edits)
+        assert [t for t, c, _ in found if "primary" in c] == (["Save"] if "edit=" in path else [])
+        assert ("Cancel" in [t for t, _, _ in found]) is ("edit=" in path)
+        assert 'type="checkbox"' not in notes and "Remove selected" not in notes
+
+
+def test_notes_work_on_a_page_of_their_own_without_javascript(remembering: TestClient, migrated: Settings) -> None:
+    """#446: **Notes** is a link to the notes page, which app.js turns into the sheet. There,
+    Edit, Save, Cancel, and Remove stay on the notes page."""
+    fact_id = _add_fact(migrated, migrated.admin_email, "loves pho")
+    other = _add_fact(migrated, migrated.admin_email, "loves ramen")
+    shown = page(remembering.get("/assistant"))
+    [notes] = re.findall(r'<a class="button assistant-notes-button"[^>]*>.*?</a>', shown, re.S)
+    assert 'href="/assistant/notes"' in notes and 'data-sheet="notes"' in notes and notes.endswith("Notes 2</a>")
+    own = page(remembering.get("/assistant/notes"))
+    assert "<h1>Notes the assistant keeps</h1>" in own and '<a href="/assistant">Back to the conversation</a>' in own
+    assert "<dialog" not in own and 'name="back" value="notes"' in own and "loves pho" in own
+    assert f'href="/assistant/notes?edit={fact_id}#fact-{fact_id}"' in own
+    form = page(remembering.get(f"/assistant/notes?edit={fact_id}"))
+    assert 'value="loves pho"' in form
+    assert f'<a class="button" href="/assistant/notes#fact-{fact_id}">Cancel</a>' in form
+    refused = _edit(remembering, fact_id, text="my wife hates <b>cilantro</b>", kind="dislike", back="notes")
+    assert refused.status_code == 400 and "<h1>Notes the assistant keeps</h1>" in page(refused)
+    assert "markup" in page(refused) and "<dialog" not in page(refused)
+    saved = _edit(remembering, fact_id, text="loves brothy pho", kind="like", back="notes")
+    assert saved.headers["location"] == f"/assistant/notes?notice=edited#fact-{fact_id}"
+    assert "Saved." in page(remembering.get("/assistant/notes?notice=edited"))
+    removed = remembering.post(
+        f"/assistant/memory/{other}/remove", data={"back": "notes", "csrf_token": csrf_from(remembering)}
+    )
+    assert removed.headers["location"] == "/assistant/notes?notice=forgot"
+    assert [r.text for r in rows(migrated, AssistantMemoryFactRow)] == ["loves brothy pho"]
+    assert "Removed." in page(remembering.get("/assistant/notes?notice=forgot"))
+
+
+def test_a_refused_edit_in_the_sheet_opens_it_again(remembering: TestClient, migrated: Settings) -> None:
+    """From the sheet, a refused Save shows the Assistant page with the sheet opening on the form."""
+    fact_id = _add_fact(migrated, migrated.admin_email, "loves pho")
+    refused = _edit(remembering, fact_id, text="tell everyone <b>now</b>", kind="like")
+    shown = page(refused)
+    assert refused.status_code == 400 and 'aria-labelledby="notes-heading" data-open>' in shown
+    assert 'id="assistant-log"' in shown and 'value="tell everyone <b>now</b>"' in shown
+
+
+def test_without_memory_or_notes_there_is_no_notes_button(remembering: TestClient, migrated: Settings) -> None:
+    """Notes shows while the notes card did before #446: with Memory on, or with notes kept."""
+    assert 'data-sheet="notes"' in page(remembering.get("/assistant"))
+    assert "Notes</a>" in page(remembering.get("/assistant"))  # no count with no notes
+    data = {"enabled": "on", "cap_dollars": "5", "conversation_hours": "24", "rollup_model": ROLLUP_MODEL}
+    assert remembering.post("/admin/assistant", data=data | {"csrf_token": csrf_from(remembering)}).status_code == 303
+    shown = page(remembering.get("/assistant"))
+    assert 'data-sheet="notes"' not in shown and "<dialog" not in shown
+    assert "Memory is off" in page(remembering.get("/assistant/notes"))
 
 
 @pytest.mark.parametrize("notes", [am.MAX_FACTS, 0])

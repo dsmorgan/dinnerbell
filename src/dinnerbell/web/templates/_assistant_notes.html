@@ -1,0 +1,64 @@
+{#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
+{#- Expects: memory (the member's own notes, #367), note (the note Edit's form shows, #380), note_notice (what Remove or Save just did), kind_labels, keep_for, experience_days, max_fact_chars, and notes_url: "/assistant" in the sheet (#446), where each answer opens the sheet again, or "/assistant/notes" on the notes page, whose forms send back=notes. One row per note: its text, a muted line about it, and Edit and Remove as icon buttons that name the note for a screen reader. -#}
+{%- set tz = principal.household.timezone %}
+{%- set on_page = notes_url == "/assistant/notes" %}
+{%- macro edit_icon() -%}
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>
+{%- endmacro -%}
+{%- macro remove_icon() -%}
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+{%- endmacro -%}
+{% if note_notice %}<p class="alert ok" role="status">{{ note_notice }}</p>{% endif %}
+<p class="small muted">{% if memory.on %}Everyone's assistant reads these. Say "remember…" to add one.{% else %}Memory is off: the assistant doesn't read these notes or keep new ones. You can still edit or remove them.{% endif %}</p>
+{% if memory.facts %}
+<ul class="memory-facts">
+  {% for f in memory.facts %}
+  <li id="fact-{{ f.id }}">
+    {% if note and note.fact_id == f.id %}
+    {% set kind = note.kind or f.kind %}
+    <form method="post" action="/assistant/memory/{{ f.id }}/edit" class="stack memory-edit">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if on_page %}<input type="hidden" name="back" value="notes">{% endif %}
+      {% if note.error %}<p class="alert error" role="alert" id="fact-{{ f.id }}-error">{{ note.error }}</p>{% endif %}
+      <label class="field">
+        <span>Note</span>
+        <input type="text" name="text" maxlength="{{ max_fact_chars }}" required autocomplete="off" autofocus value="{{ f.text if note.text is none else note.text }}" aria-describedby="fact-{{ f.id }}-help{% if note.error %} fact-{{ f.id }}-error{% endif %}">
+      </label>
+      <label class="field">
+        <span>Kind</span>
+        <select name="kind">{% for value, label in kind_labels.items() %}<option value="{{ value }}"{% if value == kind %} selected{% endif %}>{{ label|capitalize }}</option>{% endfor %}</select>
+      </label>
+      <label class="field">
+        <span>Keep for</span>
+        <select name="keep" aria-describedby="fact-{{ f.id }}-keep">
+          {% if f.kind == "experience" and f.expires_at %}<option value=""{% if not note.keep %} selected{% endif %}>[As now, until {{ f.expires_at|local_date(tz)|day }}]</option>{% endif %}
+          {% for days in keep_for %}<option value="{{ days }}"{% if note.keep == days|string or (not note.keep and days == experience_days and not (f.kind == "experience" and f.expires_at)) %} selected{% endif %}>{{ days }} days</option>{% endfor %}
+        </select>
+      </label>
+      <p class="small muted" id="fact-{{ f.id }}-keep">Only a note about how a meal went expires. Other kinds stay until you remove them.</p>
+      <p class="small muted" id="fact-{{ f.id }}-help">Up to {{ max_fact_chars }} characters, about you alone. Leave out medical reasons, other people, and links: everyone's assistant reads your notes. Dinnerbell keeps your wording: the assistant never rewords this note, and drops it only when you bring it up in a conversation.</p>
+      <div class="button-row">
+        <button type="submit" class="button primary">Save</button>
+        <a class="button" href="{{ notes_url }}#fact-{{ f.id }}">Cancel</a>
+      </div>
+    </form>
+    {% else %}
+    <div class="memory-fact">
+      <div class="memory-fact-text">
+        <p id="fact-{{ f.id }}-text">{{ f.text }}</p>
+        <p class="small muted">{{ kind_labels.get(f.kind, f.kind)|capitalize }} · {% if f.by_member %}edited {% endif %}{{ f.written_at|local_date(tz)|day }}{% if f.asked_to_keep and not f.by_member %} · kept at your request{% endif %}{% if f.expires_at %} · kept until {{ f.expires_at|local_date(tz)|day }}{% endif %}</p>
+      </div>
+      <a class="button icon" href="{{ notes_url }}?edit={{ f.id }}#fact-{{ f.id }}" aria-label="Edit note" aria-describedby="fact-{{ f.id }}-text">{{ edit_icon() }}</a>
+      <form method="post" action="/assistant/memory/{{ f.id }}/remove" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% if on_page %}<input type="hidden" name="back" value="notes">{% endif %}
+        <button type="submit" class="button danger icon" aria-label="Remove note" aria-describedby="fact-{{ f.id }}-text">{{ remove_icon() }}</button>
+      </form>
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="small muted">No notes yet.</p>
+{% endif %}

@@ -356,8 +356,8 @@ async def purge_expired_facts(sessionmaker: async_sessionmaker[AsyncSession], no
 
 @dataclass(frozen=True, slots=True)
 class MyMemory:
-    """The Assistant page's **What the assistant remembers**: the member's own facts, newest
-    first, and whether Memory is on."""
+    """The Assistant page's **Notes** (#446): the member's own facts, newest first, and whether
+    Memory is on."""
 
     facts: tuple[Fact, ...]
     on: bool
@@ -380,8 +380,8 @@ async def remove_my_fact(db: AsyncSession, config: AssistantConfig, member: Memb
 
 
 async def remove_my_facts(db: AsyncSession, config: AssistantConfig, member: Member, fact_ids: Sequence[int]) -> int:
-    """**Remove selected** (#380): delete those of ``fact_ids`` that are ``member``'s own, and
-    leave anyone else's alone. Returns how many it removed. Not audited, as **Remove** isn't."""
+    """Delete those of ``fact_ids`` that are ``member``'s own, and leave anyone else's alone, for
+    **Remove** (#380). Returns how many it removed. Not audited."""
     if not await available(db, config, member):
         raise NotFound(NOT_HERE)
     async with write_transaction(db):

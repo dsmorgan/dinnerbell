@@ -43,7 +43,7 @@ from dinnerbell.domain.members import Member
 
 log = logging.getLogger(__name__)
 
-PAGE = "The member sees, edits, and removes it on the Assistant page, under What the assistant remembers."
+PAGE = "The member sees, edits, and removes it on the Assistant page, under Notes."
 NOT_SAVED = "Not saved: "
 REFUSALS = {
     "kind": "kind is one of " + ", ".join(repr(k) for k in KIND_LABELS) + ".",
