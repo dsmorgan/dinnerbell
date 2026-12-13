@@ -79,7 +79,10 @@ def proposal_ids(settings: Settings) -> list[int]:
 
 
 def test_start_a_call_and_respond(admin: TestClient, migrated: Settings) -> None:
-    assert "Start a call" in admin.get("/").text
+    today = page(admin.get("/"))
+    assert "Start a call" in today
+    # With no call yet, a card says what's empty (#447).
+    assert "<h2>No calls yet today</h2>" in today and "<h2>Today</h2>" not in today
     event_id = start(admin)
     html = page(admin.get(f"/events/{event_id}"))
     assert "Answer by" in html and "2:30 PM" in html  # opened at 13:00 Chicago, 90 minutes to answer
@@ -283,6 +286,10 @@ def test_today_folds_start_a_call_and_make_an_offer_until_one_fails(admin: TestC
     html = page(admin.get("/"))
     folds = re.findall(r'<details class="card today-action"( open)?>\s*<summary><h2>([^<]+)</h2><span', html)
     assert folds == [("", "Start a call"), ("", "Make an offer")]
+    # Each form's button says what its heading says (#447).
+    assert '<button type="submit" class="button primary block">Start a call</button>' in html
+    assert '<button type="submit" class="button primary block">Make an offer</button>' in html
+    assert "Start the call" not in html and "Post the offer" not in html
     assert "vote on it" in html and "so others can join" in html
     assert html.count('href="/admin/members"') == 1 and html.count('href="/schedule"') == 1  # the menu's
     start(admin)

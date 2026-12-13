@@ -284,8 +284,8 @@ async def delete_meal(
     principal: CSRFChecked, context: Context, db: Database, meal_id: RowId, shown_meal: FormText = ""
 ) -> Response:
     """Delete a meal. A form that showed it as it no longer is returns to the page that lists it,
-    with why at the top, as a delete does. The delete forms are boosted, and HTMX drops a redirect's
-    fragment, so a notice in the meal's entry would land off screen."""
+    with why at the top, as a delete does. Edit meal's delete form is boosted, and HTMX drops a
+    redirect's fragment, so a notice in the meal's entry would land off screen."""
     meal = await meal_service.get_meal(db, principal.member, meal_id)
     page = await meal_service.history_page_of(db, principal.member, meal)  # where it was: its neighbors stay there
     try:

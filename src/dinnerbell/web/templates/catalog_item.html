@@ -106,10 +106,12 @@
 </form>
 {% if item %}
 {% set action = "deactivate" if item.active else "reactivate" %}
-<form method="post" action="/catalog/items/{{ item.id }}/{{ action }}" class="card">
+{#- Boosted, so Deactivate asks first, as other destructive actions do (#447). -#}
+<form method="post" action="/catalog/items/{{ item.id }}/{{ action }}" class="card" hx-boost="true"
+      {%- if item.active %} hx-confirm="Deactivate {{ item.name }}? It's hidden from proposals until someone reactivates it. Its history stays."{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <p class="small muted">{% if item.active %}Deactivate to hide it from proposals without losing its history.{% else %}Reactivate to offer it in proposals again.{% endif %}</p>
-  <button type="submit" class="button{% if item.active %} danger{% endif %}">{{ action|capitalize }}</button>
+  <button type="submit" class="button{% if item.active %} danger{% endif %} block">{{ action|capitalize }}</button>
 </form>
 {% endif %}
 {% endblock %}

@@ -626,6 +626,13 @@ def test_preferences_lists_my_devices_and_signs_one_out(
     assert cards.index("iPhone · Safari") < cards.index("Mac · Chrome")  # most recently seen first
     assert cards.count("This device") == 1
     assert cards.index("This device") < cards.index("Mac · Chrome")
+    # Each device is a plain line in the card, with its Sign out on that line, and the card comes
+    # after the ratings (#447).
+    assert 'class="member' not in cards and cards.count('<li class="device"') == 2
+    for line in cards.split('<li class="device"')[1:]:
+        line = line.split("</li>", 1)[0]
+        assert "/sign-out" in line and '<button type="submit" class="button small">Sign out</button>' in line
+    assert html.index("<h2>How it works</h2>") < html.index('id="devices"')
     by_label = {s.device: s for s in sessions_of(migrated, sam)}
     for session in by_label.values():
         assert session.public_id not in (session.id,) and len(session.public_id) == 22

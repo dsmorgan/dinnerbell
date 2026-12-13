@@ -18,6 +18,7 @@
       hx-confirm="Delete this meal from history? Its badge counts go too, with any badges people no longer reach. This can't be undone.">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="shown_meal" value="{{ stamp }}">
-  <button type="submit" class="button danger">Delete this meal</button>
+  <p class="small muted">Delete to take it out of history for good, with its badge counts and any badges people no longer reach.</p>
+  <button type="submit" class="button danger block">Delete this meal</button>
 </form>
 {% endblock %}

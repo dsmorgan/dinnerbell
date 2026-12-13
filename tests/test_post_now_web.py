@@ -51,6 +51,11 @@ def test_a_scheduled_call_says_when_it_posts_and_posts_now(
     sign_in_as(house, provider, "sam@example.com")  # any member may post it
     today = house.get("/").text
     assert "<h2>Coming up</h2>" in today and f'action="/events/{event_id}/post-now"' in today
+    # Its card's title is a level under Coming up, on the page and in a refresh (#447).
+    title = f'<h3 id="event-{event_id}-title" class="event-title">'
+    assert title in today
+    assert title in house.get(f"/events/{event_id}/card?from=today", headers={"HX-Request": "true"}).text
+    assert f'<h1 id="event-{event_id}-title"' in house.get(f"/events/{event_id}").text
     deadline = event_row(migrated, event_id).respond_deadline
     response = htmx(house, f"/events/{event_id}/post-now", {"run": "1", "from": "today"})
     assert response.status_code == 200

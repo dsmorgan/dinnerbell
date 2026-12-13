@@ -137,7 +137,7 @@ Importing an export into the catalog it came from previews as "The catalog alrea
 
 To copy a catalog between production and a [test instance](test-instance.md), export it from one and import it into the other. An export holds no personal data, but keep it out of public repositories: it's still your household's list of places and notes.
 
-1. On the **Catalog** page, select **Download catalog**. Or, on the host, run the export in a one-off container. Keep `-T`: without it, compose runs the command in a terminal, which changes line endings and mixes messages into the file.
+1. At the bottom of the **Catalog** page, select **Download catalog**. Or, on the host, run the export in a one-off container. Keep `-T`: without it, compose runs the command in a terminal, which changes line endings and mixes messages into the file.
 
    ```sh
    podman-compose run --rm -T dinnerbell catalog export > catalog.yaml           # production

@@ -57,7 +57,7 @@ def test_page_lists_tags_and_items(client: TestClient, provider: FakeProvider, m
 
 def test_empty_catalog(client: TestClient, provider: FakeProvider) -> None:
     sign_in(client, provider)
-    assert "nothing to rate yet" in page(client.get("/preferences"))
+    assert '<h2 id="nothing-to-rate">Nothing to rate yet</h2>' in page(client.get("/preferences"))  # #447
 
 
 def test_set_stance_with_htmx(client: TestClient, provider: FakeProvider, migrated: Settings) -> None:

@@ -494,6 +494,8 @@ def test_web_coordinator_switches_the_way_after_the_decision(
     assert submit(admin, f"/events/{event_id}/proposals/{pho}/lock", {}).status_code == 303
     html = page(admin.get(f"/events/{event_id}"))
     assert f'action="/events/{event_id}/roles"' in html and '<select name="mode">' in html
+    roles = html.split(f'action="/events/{event_id}/roles"', 1)[1].split("</form>", 1)[0]
+    assert '<button type="submit" class="button primary">Assign</button>' in roles  # one size of primary (#447)
     kim = member(migrated, "kim@example.com")
     switched = {"mode": "delivery", "member_id": str(kim.id), "run": "1"}
     assert submit(admin, f"/events/{event_id}/roles", switched).status_code == 303

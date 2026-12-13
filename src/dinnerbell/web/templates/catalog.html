@@ -8,7 +8,6 @@
 <div class="button-row">
   <a class="button" href="/catalog/new?kind=restaurant">Add restaurant</a>
   <a class="button" href="/catalog/new?kind=home">Add home meal</a>
-  <a class="button" href="/catalog/export.yaml">Download catalog</a>
 </div>
 <form method="get" action="/catalog" class="card filters" role="search"
       hx-get="/catalog" hx-trigger="input changed delay:300ms from:input[name=q], change"
@@ -61,9 +60,11 @@
   {% if not items %}
   <section class="card">
     {% if total == 0 and search.is_default %}
-    <p>The catalog is empty. Add a restaurant or home meal, or <a href="/catalog/import">import a catalog file</a>.</p>
+    <h2>The catalog is empty</h2>
+    <p>Add a restaurant or home meal, or <a href="/catalog/import">import a catalog file</a>.</p>
     {% else %}
-    <p>Nothing matches. Try fewer filters.</p>
+    <h2>Nothing matches</h2>
+    <p>Try fewer filters.</p>
     {% endif %}
   </section>
   {% endif %}
@@ -95,5 +96,5 @@
   </ul>
   {{ pager(page, page_url, "Catalog pages") }}
 </div>
-<p class="footer-links small"><a href="/catalog/tags">Manage tags</a> · <a href="/catalog/import">Import a catalog file</a></p>
+<p class="footer-links small"><a href="/catalog/tags">Manage tags</a> · <a href="/catalog/import">Import a catalog file</a> · <a href="/catalog/export.yaml">Download catalog</a></p>
 {% endblock %}

@@ -43,6 +43,7 @@ class Buttons(HTMLParser):
         self.open: list[tuple[str, list[str], int]] = []
         self.buttons: list[Button] = []
         self.cards: set[int] = set()
+        self.card_classes: dict[int, list[str]] = {}
         self.count = 0
         self.label: Button | None = None
         self.label_depth = 0
@@ -52,6 +53,7 @@ class Buttons(HTMLParser):
         classes = (values.get("class") or "").split()
         if "button" in classes and tag in {"a", "button"}:
             self.label = Button(tag, classes, values, self.innermost("card"), self.innermost(None, tag="details"))
+            self.label.in_row = self.innermost("button-row") is not None
             self.buttons.append(self.label)
             self.label_depth = len(self.open)
         if tag in VOID:
@@ -60,6 +62,7 @@ class Buttons(HTMLParser):
         self.open.append((tag, classes, self.count))
         if "card" in classes:
             self.cards.add(self.count)
+            self.card_classes[self.count] = classes
 
     def handle_data(self, data: str) -> None:
         if self.label is not None:
@@ -89,6 +92,7 @@ class Button:
     card: int | None
     section: int | None
     text: str = ""
+    in_row: bool = False
 
     @property
     def primary(self) -> bool:
@@ -107,6 +111,27 @@ def primaries_per_card(html: str) -> Counter[tuple[int, int | None]]:
     """How many primaries each card has, counting each expandable section (a ``<details>``, such
     as Invite a guest on a call) as a card of its own."""
     return Counter((b.card, b.section) for b in parse(html).buttons if b.card is not None and b.primary)
+
+
+def narrow_lone_primaries(html: str) -> list[str]:
+    """Width (#447, app.css): a card's only button, when it's primary, is full width (``block``),
+    counting each expandable section as a card of its own and not counting toggles. A call's card
+    and a row of buttons (``.button-row``) keep their buttons' own width. Returns the labels of
+    the primaries that break the rule."""
+    parsed = parse(html)
+    groups: dict[tuple[int, int | None], list[Button]] = {}
+    for b in parsed.buttons:
+        if b.card is not None and not {"choice", "answer-option"} & set(b.classes):
+            groups.setdefault((b.card, b.section), []).append(b)
+    return [
+        only.text
+        for (card, _), (only, *others) in groups.items()
+        if not others
+        and only.primary
+        and "block" not in only.classes
+        and not only.in_row
+        and "event" not in parsed.card_classes[card]
+    ]
 
 
 def assert_one_primary_per_card(html: str) -> None:
@@ -167,6 +192,19 @@ def test_the_check_counts_each_section_and_skips_toggles() -> None:
     primaries = check_page("sections", html, min_cards=2)
     assert [b.text for b in primaries] == ["Count me in", "Invite", "Save"]
     assert sorted(primaries_per_card(html).values()) == [1, 1, 1]
+
+
+def test_the_width_check_finds_a_cards_only_primary_at_its_own_width() -> None:
+    html = (
+        '<form class="card"><button class="button primary">Save</button></form>'
+        '<form class="card"><button class="button primary block">Add tag</button></form>'
+        '<section class="card"><div class="button-row"><button class="button primary">Preview</button></div></section>'
+        '<section class="card event"><details><summary>Away</summary><button class="button primary">Save away days'
+        "</button></details></section>"
+        '<section class="card"><button class="button primary">Count me in</button><button class="button">Out</button>'
+        "</section>"
+    )
+    assert narrow_lone_primaries(html) == ["Save"]
 
 
 def test_the_check_finds_a_primary_outside_a_card_and_a_toggle_without_its_state() -> None:
@@ -451,6 +489,8 @@ def test_each_card_has_at_most_one_primary(
     for where, html in walk_every_page(admin, provider, voting, migrated):
         # Admin > Channel lists people from Slack, as rows, not cards; without Slack it has none.
         primaries = check_page(where, html, min_cards=0 if where == "/admin/channel" else 1)
+        if "/assistant" not in where:  # the Assistant page has its own layout (#446)
+            assert not narrow_lone_primaries(html), f"{where}: a card's only primary isn't full width"
         if where.startswith("signed out: "):
             assert primaries, where  # each has its one primary
         seen |= {b.text for b in primaries}
@@ -463,5 +503,7 @@ def test_a_guests_own_page_has_one_primary_per_card(client: TestClient, provider
     submit(client, "/catalog/tags", {"kind": "dietary", "name": "Vegetarian"})
     add_guest(client, "Pat", slack="U07PAT")
     guest = as_guest(client, provider)
-    primaries = check_page("/me", guest.get("/me").text, min_cards=3)
-    assert [b.text for b in primaries] == ["Save", "Save", "Save"]  # needs, fun mode, light or dark
+    html = guest.get("/me").text
+    primaries = check_page("/me", html, min_cards=3)
+    assert not narrow_lone_primaries(html)  # each is full width (#447)
+    assert [b.text for b in primaries] == ["Save needs", "Save", "Save"]  # needs, fun mode, light or dark

@@ -205,19 +205,49 @@ def test_tag_names_are_unique_in_the_database(migrated: Settings) -> None:
 
 
 def test_merge_needs_confirmation(client: TestClient, provider: FakeProvider, migrated: Settings) -> None:
+    """The dialog confirms a merge, and sends confirm once it's agreed. Without scripts there's no
+    dialog, so the route asks on the page, with a form that sends confirm (#447). Nothing merges
+    without it."""
     sign_in(client, provider)
     add_item(client, "One", cuisines="Thai, Siamese")
     source, target = tag_id(migrated, "Siamese"), tag_id(migrated, "Thai")
     html = client.get("/catalog/tags").text
     merge_form = html.split(f'action="/catalog/tags/{source}/merge"', 1)[1].split("</form>", 1)[0]
     assert "hx-confirm=" in merge_form and 'hx-boost="true"' in merge_form
-    assert 'type="checkbox" name="confirm" required' in merge_form
-    response = submit(client, f"/catalog/tags/{source}/merge", {"into": str(target)})
-    assert response.status_code == 400
-    assert "Tick the box to confirm the merge." in page(response)
+    assert """hx-vals='{"confirm": "1"}'""" in merge_form
+    assert 'type="checkbox"' not in merge_form and 'name="confirm"' not in merge_form
+    assert 'id="merge-confirm"' not in html
+
+    asked = submit(client, f"/catalog/tags/{source}/merge", {"into": str(target)})
+    assert asked.status_code == 200
+    body = page(asked)
+    assert "Merge Siamese into Thai?" in body and "This can't be undone." in body
+    confirm = body.split('id="merge-confirm"', 1)[1].split("</section>", 1)[0]
+    assert f'action="/catalog/tags/{source}/merge"' in confirm and "hx-" not in confirm
+    assert f'name="into" value="{target}"' in confirm and 'name="confirm" value="1"' in confirm
+    assert 'class="button danger">Merge</button>' in confirm
     assert {t.name for t in rows(migrated, TagRow)} == {"Thai", "Siamese"}
-    assert submit(client, f"/catalog/tags/{source}/merge", {"into": str(target), "confirm": "on"}).status_code == 303
+
+    assert submit(client, f"/catalog/tags/{source}/merge", {"into": str(target), "confirm": "1"}).status_code == 303
     assert {t.name for t in rows(migrated, TagRow)} == {"Thai"}
+
+
+def test_asking_to_confirm_a_merge_checks_it_first(
+    client: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    """The page asks only about a merge the service would do, and only an admin gets asked."""
+    sign_in(client, provider)
+    add_item(client, "One", cuisines="Thai", new_tags="spicy")
+    thai, spicy = tag_id(migrated, "Thai"), tag_id(migrated, "spicy")
+    refused = submit(client, f"/catalog/tags/{thai}/merge", {"into": str(spicy)})
+    assert refused.status_code == 400 and "Merge a cuisine only into another cuisine" in page(refused)
+    assert 'id="merge-confirm"' not in page(refused)
+    assert "Pick a tag to merge into." in page(submit(client, f"/catalog/tags/{thai}/merge", {"into": ""}))
+    assert submit(client, f"/catalog/tags/{thai}/merge", {"into": "999"}).status_code == 404
+    invite(client, "sam@example.com", "Sam")
+    sign_in_as(client, provider, "subject-sam", "sam@example.com")
+    assert submit(client, f"/catalog/tags/{spicy}/merge", {"into": str(thai)}).status_code == 403
+    assert {t.name for t in rows(migrated, TagRow)} == {"Thai", "spicy"}
 
 
 def test_boosted_merge_errors_are_swapped_in(client: TestClient, provider: FakeProvider, migrated: Settings) -> None:

@@ -61,7 +61,7 @@ def test_navigation_links_every_page(client: TestClient, provider: FakeProvider)
 def test_empty_catalog(client: TestClient, provider: FakeProvider) -> None:
     sign_in(client, provider)
     text = page(client.get("/catalog"))
-    assert "The catalog is empty" in text
+    assert "<h2>The catalog is empty</h2>" in text  # a card that says what's empty (#447)
     assert 'href="/catalog/import"' in text
 
 
@@ -240,6 +240,27 @@ def test_deactivate_and_reactivate(client: TestClient, provider: FakeProvider, m
     assert actions(migrated).count("catalog.item_reactivated") == 1
 
 
+def test_deactivate_asks_first_as_other_destructive_actions_do(
+    client: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    """Deactivate's card says what it does and asks in a dialog; Reactivate just does it (#447)."""
+    sign_in(client, provider)
+    add_item(client, "Old Place")
+    item = item_row(migrated, "Old Place")
+    html = page(client.get(f"/catalog/items/{item.id}"))
+    form = html.split(f'action="/catalog/items/{item.id}/deactivate"', 1)[1].split("</form>", 1)[0]
+    assert 'hx-boost="true"' in form
+    assert "hx-confirm=\"Deactivate Old Place? It's hidden from proposals until someone reactivates it." in form
+    assert "Deactivate to hide it from proposals without losing its history." in form
+    assert '<button type="submit" class="button danger block">Deactivate</button>' in form
+    # The boosted form follows the redirect, as HTMX does, to the item's page.
+    boosted = submit(client, f"/catalog/items/{item.id}/deactivate", **{"HX-Request": "true", "HX-Boosted": "true"})
+    assert boosted.status_code == 303 and boosted.headers["location"] == f"/catalog/items/{item.id}?notice=deactivated"
+    html = page(client.get(f"/catalog/items/{item.id}"))
+    form = html.split(f'action="/catalog/items/{item.id}/reactivate"', 1)[1].split("</form>", 1)[0]
+    assert "hx-confirm" not in form and '<button type="submit" class="button block">Reactivate</button>' in form
+
+
 def test_any_member_maintains_the_catalog(client: TestClient, provider: FakeProvider, migrated: Settings) -> None:
     sign_in(client, provider)
     invite(client, "sam@example.com", "Sam")
@@ -285,7 +306,7 @@ def test_search_and_filters(client: TestClient, provider: FakeProvider, migrated
     assert found("kind=bogus&mode=bogus&tag=x&status=bogus") == {"Siam Garden", "Luigi's", "Chicken tacos"}
     filtered = page(client.get("/catalog?kind=restaurant"))
     assert "2 matches" in filtered and "Clear filters" in filtered
-    assert "Nothing matches" in page(client.get("/catalog?q=sushi"))
+    assert "<h2>Nothing matches</h2>" in page(client.get("/catalog?q=sushi"))
 
 
 def test_each_way_chip_filters_by_its_way(client: TestClient, provider: FakeProvider) -> None:

@@ -280,15 +280,22 @@ async def rename_tag(db: AsyncSession, actor: Member, tag_id: int, name: str, *,
     return renamed
 
 
-async def merge_tags(db: AsyncSession, actor: Member, source_id: int, target_id: int, *, now: datetime) -> Tag:
-    """Merge ``source`` into ``target``: items, preferences, meal-log snapshots, members' and guests'
-    dietary needs, and free-text proposals that named the source now name the target, and the
-    source tag is removed."""
+async def merge_preview(db: AsyncSession, actor: Member, source_id: int, target_id: int) -> tuple[Tag, Tag]:
+    """The two tags ``merge_tags`` would merge, checked as it checks them, without changing
+    anything: what the Tags page asks the admin to confirm when the form comes without scripts."""
     require_member(actor)
     require_admin(actor, "Only the household admin can merge tags.")
     source = await _tag(db, actor, source_id)
     target = await _tag(db, actor, target_id)
     check_merge(source, target)
+    return source, target
+
+
+async def merge_tags(db: AsyncSession, actor: Member, source_id: int, target_id: int, *, now: datetime) -> Tag:
+    """Merge ``source`` into ``target``: items, preferences, meal-log snapshots, members' and guests'
+    dietary needs, and free-text proposals that named the source now name the target, and the
+    source tag is removed."""
+    source, target = await merge_preview(db, actor, source_id, target_id)
     household = actor.household_id
     items = await CatalogRepository(db).move_tag_links(household, source.id, target.id)
     # Not counted in the audit row: even a count would tell the admin whether anyone rated the tag (FR-29).

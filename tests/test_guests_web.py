@@ -236,6 +236,16 @@ def test_a_guests_page_saves_each_setting_as_its_changed(
     guest = as_guest(admin, provider)
     html = guest.get("/me").text
     assert html.count("Each change saves as you make it.") == 1
+    # The same dietary needs card as a member's Preferences, without the heading its h1 repeats (#447).
+    needs = html.split('id="dietary-needs"', 1)[1].split("</form>", 1)[0]
+    assert "<legend>I need</legend>" in needs and "Only the needs show, never who has them." in needs
+    assert "Every meal you're invited to fits these" in needs and "<h2" not in needs
+    assert '<noscript><button type="submit" class="button primary block">Save needs</button></noscript>' in needs
+    mine = as_admin(admin, provider).get("/preferences").text.split('id="dietary-needs"', 1)[1].split("</form>", 1)[0]
+    assert '<h2 id="dietary-needs-heading">Your dietary needs</h2>' in mine and "<legend>I need</legend>" in mine
+    assert "Every meal you're in or maybe for fits these" in mine and "never who has them." in mine
+    assert '<noscript><button type="submit" class="button primary block">Save needs</button></noscript>' in mine
+    guest = as_guest(admin, provider)
     assert html.count("data-autosave") == html.count("<noscript><button") == html.count("data-save-note") == 3
     veg = re.search(r'data-changed="(\d+)" name="needs" value="\1"', html)
     assert veg is not None
@@ -832,6 +842,7 @@ def test_a_guest_sees_only_their_own_badges(admin: TestClient, provider: FakePro
     engine.dispose()
     html = page(admin.get("/stats"))
     assert "<h1>Your badges</h1>" in html and 'aria-current="page">Badges</a>' in html
+    assert '<h2 id="badges-title">Progress</h2>' in html and html.count("Your badges") == 2  # the title and h1 (#447)
     assert html.count("badge-row") == 4 and "Road Runner<span" in html and "Newly earned" in html
     for hidden in ("Full Table", "Food Critic", "Meals shared", "The household", 'id="lately-title"', "Stats</a>"):
         assert hidden not in html

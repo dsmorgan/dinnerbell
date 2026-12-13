@@ -68,7 +68,7 @@ def household(client: TestClient, provider: FakeProvider, migrated: Settings) ->
 def test_empty_history(client: TestClient, provider: FakeProvider) -> None:
     sign_in(client, provider)
     text = page(client.get("/history"))
-    assert "No meals logged yet." in text
+    assert '<h2 id="no-meals">No meals logged yet</h2>' in text  # a card that says what's empty (#447)
     assert "Nothing logged since Oct 16." in text
     assert "Add something to the catalog first." in re.sub(r"<[^>]+>", "", text)
 
@@ -349,7 +349,7 @@ def test_changes_return_to_the_meals_page(client: TestClient, household: dict[st
     # 31 dinners and 10 lunches are newer than a lunch 31 days ago: page 3.
     later = submit(client, f"/history/meals/{meal}", edit | {"day": (TODAY - timedelta(days=31)).isoformat()})
     assert later.headers["location"] == f"/history?page=3&notice=updated&meal={meal}#meal-{meal}"
-    # History's Delete button is boosted: HTMX follows the same redirect to the same page.
+    # Edit meal's Delete button is boosted: HTMX follows the same redirect to the same page.
     boosted = {"HX-Request": "true", "HX-Boosted": "true", "HX-Current-URL": f"{BASE_URL}/history?page=3"}
     gone = submit(client, f"/history/meals/{meal}/delete", **boosted)
     assert gone.status_code == 303 and gone.headers["location"] == "/history?page=3&notice=deleted"
@@ -501,12 +501,16 @@ def test_editing_keeps_deactivated_participants(
 
 
 def test_delete_asks_for_confirmation(client: TestClient, household: dict[str, int], migrated: Settings) -> None:
+    """Delete is on Edit meal only: a History row has Edit, as a catalog row does (#447)."""
     log(client, household["siam"], [household["admin"]])
     [meal] = rows(migrated, MealLogRow)
-    for path in ("/history", f"/history/meals/{meal.id}"):
-        html = client.get(path).text
-        form = html.split(f'action="/history/meals/{meal.id}/delete"', 1)[1].split(">", 1)[0]
-        assert 'hx-boost="true"' in form and 'hx-confirm="Delete this meal' in form, path
+    html = client.get(f"/history/meals/{meal.id}").text
+    form = html.split(f'action="/history/meals/{meal.id}/delete"', 1)[1].split("</form>", 1)[0]
+    assert 'hx-boost="true"' in form and 'hx-confirm="Delete this meal' in form
+    assert 'class="button danger block">Delete this meal</button>' in form
+    row = client.get("/history").text.split(f'id="meal-{meal.id}"', 1)[1].split("</li>", 1)[0]
+    assert "/delete" not in row and "danger" not in row
+    assert f'<a class="button small" href="/history/meals/{meal.id}">Edit</a>' in row
 
 
 def test_old_meals_stay_editable(client: TestClient, household: dict[str, int], migrated: Settings) -> None:
