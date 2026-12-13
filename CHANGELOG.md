@@ -6,6 +6,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-12
+
 ### Added
 
 - **Guests can sign in with a code and get notifications about the calls they're invited to** (#437, [ADR 0010](docs/adr/0010-optional-web-app.md) as amended). While the web app is on, each active guest's row on **Admin** > **Members** has **Sign-in code** and **Sign out everywhere**, with a member's rules: one use, 15 minutes, and a new code replaces an unused one. Only an admin makes a guest's code. A code stops working if its guest is removed or made a member, and fails like any wrong code. Signed in, a guest sees only the calls they're invited to, as with Sign in with Slack; every other page refuses them, the Assistant included. Their **Your dietary needs** page has **Turn on notifications** and their **Devices**, each with **Sign out**. A guest never sees, or gets notified about, a call they aren't invited to: they get a push only about a call they're invited to, and only for their invitation, a reminder (as Slack sends a guest with Slack), their roles, the decision, a change of place, and a call off, never a call opening, voting, a shuffle, everyone on their own, or an offer. Dinnerbell checks the invitation again just before each push goes, so a guest taken off a call gets nothing more about it. A guest without Slack gets pushes only; a guest with Slack keeps Slack too. The member who invited a guest without Slack still gets that guest's messages. See [Add a guest without Slack](docs/members.md#add-a-guest-without-slack) and [A guest's notifications](docs/members.md#a-guests-notifications).
@@ -973,7 +975,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.26.0
 [0.25.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.25.0
 [0.24.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.24.0
 [0.23.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.23.0
