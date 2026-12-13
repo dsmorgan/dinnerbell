@@ -142,6 +142,8 @@ def test_a_code_fails_like_any_bad_code_after_its_holder_is_removed_or_changes_r
     refused(device(admin), code)
     assert sessions_of(migrated, holder) == []
     assert audits(migrated, "member.signed_in_with_code") == []
+    (row,) = [m for m in rows(migrated, MemberRow) if m.id == holder]
+    assert row.signed_in_with_code_at is None  # a refused code earns no badges (#440)
 
 
 def test_removing_a_guest_signs_them_out_and_deletes_their_code(admin: TestClient, migrated: Settings) -> None:
