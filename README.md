@@ -1,8 +1,8 @@
 # <img src="src/dinnerbell/web/static/logo-mark.svg" width="48" height="48" alt="" align="absmiddle"> Dinnerbell
 
-[![CI](https://github.com/dsmorgan/dinnerbell/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dsmorgan/dinnerbell/actions/workflows/ci.yml?query=branch%3Amain)
-[![Release](https://img.shields.io/github/v/release/dsmorgan/dinnerbell)](https://github.com/dsmorgan/dinnerbell/releases/latest)
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![CI status](https://github.com/dsmorgan/dinnerbell/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dsmorgan/dinnerbell/actions/workflows/ci.yml?query=branch%3Amain)
+[![Latest release](https://img.shields.io/github/v/release/dsmorgan/dinnerbell)](https://github.com/dsmorgan/dinnerbell/releases/latest)
+[![License](https://img.shields.io/github/license/dsmorgan/dinnerbell)](LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/dsmorgan/dinnerbell/badge)](https://scorecard.dev/viewer/?uri=github.com/dsmorgan/dinnerbell)
 
 Dinnerbell answers three questions for your household at the same time each day: who's eating, what are we eating, and who's cooking, picking up, or ordering it.
