@@ -425,7 +425,8 @@ def test_the_page_reads_like_a_chat(client: TestClient, provider: FakeProvider, 
     assert "Enter sends and Shift+Enter starts a new line" in help_ and "Links in replies aren't clickable" in help_
     scroll = shown[shown.index('class="assistant-scroll"') : shown.index('id="ask"')]
     assert scroll.index("Kept for 24 hours") < scroll.index('id="assistant-log"') < scroll.index("No messages yet.")
-    assert 'tabindex="0"' in scroll  # a keyboard can scroll it
+    assert 'class="assistant-scroll" tabindex="0">' in scroll  # a keyboard can scroll it; only the log is named
+    assert scroll.count('aria-labelledby="conversation-heading"') == 1
     form = shown[shown.index('id="ask"') : shown.index("</form>", shown.index('id="ask"'))]
     assert form.index(CLEAR) < form.index('class="button primary">Send')
     assert "<h2>Start over</h2>" not in shown and "Start over" not in shown

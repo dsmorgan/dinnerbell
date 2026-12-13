@@ -8,7 +8,7 @@
 {%- macro remove_icon() -%}
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
 {%- endmacro -%}
-{% if note_notice %}<p class="alert ok" role="status">{{ note_notice }}</p>{% endif %}
+{% if note_notice %}<p class="alert ok" role="status" tabindex="-1" data-notice>{{ note_notice }}</p>{% endif %}
 <p class="small muted">{% if memory.on %}Everyone's assistant reads these. Say "remember…" to add one.{% else %}Memory is off: the assistant doesn't read these notes or keep new ones. You can still edit or remove them.{% endif %}</p>
 {% if memory.facts %}
 <ul class="memory-facts">

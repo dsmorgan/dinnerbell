@@ -4,7 +4,7 @@
 {% block title %}Clear · Assistant{% endblock %}
 {% block content %}
 <h1>{{ clear_title }}</h1>
-<form method="post" action="/assistant/start-over" class="card stack">
+<form method="post" action="/assistant/start-over" class="card assistant-clear">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <p>{{ clear_effect }}{% if memory_on %} Memory keeps notes from it, normally within about 5 minutes.{% endif %}</p>
   <div class="button-row">

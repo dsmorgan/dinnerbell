@@ -1047,22 +1047,30 @@ fieldset.card > .field + .small, fieldset.card > .alert + * { margin-top: 0.35re
 .draft .button-row { margin-bottom: 0; }
 
 /* A chat on a phone (#446): the page fills the screen below the top bar, the conversation scrolls
-   by itself, and the message box stays at the bottom. The page's footer would only add a scroll, so
-   it's left out here. The conversation's scroll runs bottom up (column-reverse), so it opens on the
-   newest message, and a new message or a reply as it's written stays in view while you're at the
-   bottom, with or without script; app.js brings you back to the bottom when you send. A short
-   conversation still starts at the top (the thread's auto margin). The height falls back to vh
-   where dvh isn't known, and never gets so short the conversation has no room: then the page
-   scrolls. On a wide screen the page keeps its usual width. */
-.page:has(> .assistant-page) { padding-bottom: 0.75rem; }
+   by itself, and the message box stays at the bottom. The body is a column the height of the
+   screen, and <main> and the page take whatever the top bar, the save-error banner, and the
+   installed app's notifications nudge leave, so a taller bar or the nudge never pushes the box
+   below the screen. The page's footer would only add a scroll, so it's left out here. The
+   conversation's scroll runs bottom up (column-reverse), so it opens on the newest message, and
+   a new message or a reply as it's written stays in view while you're at the bottom, with or
+   without script; app.js brings you back to the bottom when you send. A short conversation
+   still starts at the top (the thread's auto margin). The page never gets so short the
+   conversation has no room: then the whole page scrolls. On a wide screen the page keeps its
+   usual width. A browser without :has() shows the page at its natural height. */
+body:has(.assistant-page) { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+body:has(.assistant-page) > * { flex: none; }
 body:has(.assistant-page) > .site-footer { display: none; }
-.assistant-page {
+body:has(.assistant-page) > .page {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  height: calc(100vh - var(--topbar-height) - 1.75rem - env(safe-area-inset-bottom));
-  height: calc(100dvh - var(--topbar-height) - 1.75rem - env(safe-area-inset-bottom));
-  min-height: 24rem;
+  width: 100%;
+  min-height: 0;
+  padding-bottom: 0.75rem;
 }
+.page:has(> .assistant-page) > * { flex: none; }
+.page:has(> .assistant-page) > .assistant-page { flex: 1 1 auto; }
+.assistant-page { display: flex; flex-direction: column; min-height: 24rem; }
 .assistant-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .assistant-head h1 { margin: 0; }
 .assistant-notes-button { flex: none; gap: 0.4rem; }
@@ -1088,11 +1096,13 @@ body:has(.assistant-page) > .site-footer { display: none; }
 .assistant-actions { flex-wrap: nowrap; margin-top: 0.5rem; }
 .assistant-actions .assistant-thinking { flex: 1 1 auto; min-width: 0; }
 .assistant-actions .button.primary { min-width: 6rem; margin-left: auto; }
+/* Clear without JavaScript (#446): what it deletes, then its buttons, with no gap under them. */
+.assistant-clear .button-row { margin-bottom: 0; }
 /* Notes as a sheet (#446): a modal <dialog> that rises from the bottom on a phone and sits in the
    middle on a wide screen. Its card scrolls when the notes are longer than the screen. */
-.sheet { width: 100%; max-width: min(40rem, 100%); max-height: 85vh; margin: auto auto 0; padding: 0; border: 0; background: none; color: var(--text); overflow: visible; }
+.sheet { width: 100%; max-width: min(40rem, 100%); max-height: 85vh; max-height: 85dvh; margin: auto auto 0; padding: 0; border: 0; background: none; color: var(--text); overflow: visible; }
 .sheet::backdrop { background: rgb(10 7 5 / 0.6); }
-.sheet > .card { max-height: 85vh; margin: 0; overflow-y: auto; overscroll-behavior: contain; border-radius: var(--radius-card) var(--radius-card) 0 0; padding-bottom: calc(1.1rem + env(safe-area-inset-bottom)); }
+.sheet > .card { max-height: 85vh; max-height: 85dvh; margin: 0; overflow-y: auto; overscroll-behavior: contain; border-radius: var(--radius-card) var(--radius-card) 0 0; padding-bottom: calc(1.1rem + env(safe-area-inset-bottom)); }
 .sheet-head { display: flex; align-items: center; gap: 0.75rem; }
 .sheet-head h2 { flex: 1 1 auto; margin: 0; }
 .sheet-head form { margin: 0; }
