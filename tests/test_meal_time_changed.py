@@ -19,15 +19,17 @@ from dinnerbell.config import Settings
 from dinnerbell.db.models import OutboxRow
 from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import AssignmentRole, RoleOffer, Status
+from dinnerbell.domain.members import NotifyVia
 from dinnerbell.domain.notifications import DeliveryResult, MealTimeChanged, MessageRef, Notification, from_payload
 from dinnerbell.services import call_context as cc
-from dinnerbell.services import calls, coordinator, guests
+from dinnerbell.services import calls, coordinator, guests, web_app
 from dinnerbell.services.coordinator import Adjustment
 from dinnerbell.services.outbox import AS_LAST_HEARD, TOLD_AGAIN
 from tests.conftest import invite
 from tests.support.calls import RESPOND_BY, House, RecordingChannel
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
+from tests.support.slack import SLACK_IDS, link
 from tests.support.web import htmx, submit
 from tests.test_auth_flow import member, rows
 from tests.test_coordinator import CTX, act, add_guest, open_dinner, pick_ids, sent
@@ -35,6 +37,7 @@ from tests.test_coordinator import database as database  # the fixtures, re-expo
 from tests.test_coordinator import house as house
 from tests.test_events_web import admin as admin
 from tests.test_events_web import proposal_ids, sign_in_as, start, tick
+from tests.test_push import FakeSender, device, drain, queued, switch
 from tests.test_slack_adjust import adjust, as_is, decided, opened_now
 
 pytestmark = pytest.mark.anyio
@@ -220,6 +223,35 @@ async def test_once_a_message_went_the_next_says_the_time_it_named(house: House)
     assert len(channel.went) == 2
     for message in channel.went:
         assert (local(message.decision.meal_time, message), local(message.was, message)) == (time(18, 30), time(19, 0))
+
+
+async def test_on_both_slack_and_the_device_each_say_what_they_told(house: House) -> None:
+    """Lee is on **Both**. 7:00 PM went to Slack but not yet to Lee's phone; then back to
+    6:30 PM. Slack told Lee 7:00 PM, so it says 6:30 PM, and it was 7:00 PM. The phone never
+    showed 7:00 PM, so it shows nothing: the undo closes as the time Lee last heard there, and
+    the 7:00 PM push as superseded."""
+    event_id = await decided(house)
+    await switch(house, True)
+    await link(house, "Lee", SLACK_IDS["Lee"])
+    async with house.sessionmaker() as db:
+        await web_app.set_my_notify_via(db, house["Lee"], NotifyVia.BOTH, now=house.clock())
+    phone = await device(house, "Lee")
+    await move(house, "Sam", event_id, time(19, 0))
+    await house.drain(Keeping())  # Slack only: the push waits
+    house.clock.now += timedelta(minutes=1)
+    await move(house, "Sam", event_id, time(18, 30))
+    channel = Keeping()
+    await house.drain(channel)
+    sender = FakeSender()
+    while (await drain(house, sender)).sent:
+        pass
+    (lees,) = [m for m in channel.went if m.recipient_id == house["Lee"].id]
+    assert (local(lees.decision.meal_time, lees), local(lees.was, lees)) == (time(18, 30), time(19, 0))
+    assert sender.sent == []
+    assert await queued(house) == [  # (whose, device, note, sent, closed)
+        ("Lee", phone, TOLD_AGAIN, False, True),
+        ("Lee", phone, AS_LAST_HEARD, False, True),
+    ]
 
 
 # Who hears, more ----------------------------------------------------------------------------------
