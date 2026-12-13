@@ -714,7 +714,7 @@
   // form again. A browser without <dialog> follows the link.
   function sheetOf(id) {
     var dialog = id ? document.getElementById(id) : null;
-    return dialog instanceof HTMLElement && typeof dialog.showModal === "function" ? dialog : null;
+    return dialog instanceof Element && typeof dialog.showModal === "function" ? dialog : null;
   }
 
   document.addEventListener("click", function (event) {
@@ -743,7 +743,7 @@
   );
   document.addEventListener("click", function (event) {
     var dialog = event.target;
-    if (dialog instanceof HTMLElement && dialog.matches("dialog.sheet[open]") && pressedOn === dialog) {
+    if (dialog instanceof Element && dialog.matches("dialog.sheet[open]") && pressedOn === dialog) {
       dialog.close();
     }
   });
@@ -754,7 +754,7 @@
     function (event) {
       var dialog = event.target;
       var here = window.location.pathname + window.location.search + window.location.hash;
-      if (dialog instanceof HTMLElement && dialog.matches("dialog.sheet") && here !== "/assistant") {
+      if (dialog instanceof Element && dialog.matches("dialog.sheet") && here !== "/assistant") {
         window.history.replaceState(null, "", "/assistant");
       }
     },
