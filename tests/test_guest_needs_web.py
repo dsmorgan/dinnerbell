@@ -65,6 +65,8 @@ def test_the_inviter_changes_their_guests_needs_on_the_call(
     guest_id = invite_jo(admin, event_id)
     html = page(admin.get(f"/events/{event_id}"))
     assert "Change Jo's dietary needs" in html and f'action="{needs_path(event_id, guest_id)}"' in html
+    form = html.split(f'action="{needs_path(event_id, guest_id)}"', 1)[1].split("</form>", 1)[0]
+    assert '<button type="submit" class="button primary">Save needs</button>' in form  # its form's only submit (#447)
 
     response = submit(admin, needs_path(event_id, guest_id), {"needs": [str(tags["Vegetarian"])], "run": "1"})
     assert response.status_code == 303, page(response)

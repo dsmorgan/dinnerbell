@@ -23,19 +23,18 @@
     <button type="submit" class="button">Get a sign-in code</button>
   </form>
   {% endif %}
-  <ul class="members devices">
+  {#- Each device is a plain line in the card, with Sign out on its right (#447). -#}
+  <ul class="devices">
     {% for d in devices %}
-    <li class="member" id="device-{{ d.public_id }}">
-      <div class="member-main">
-        <div class="member-name"><strong>{{ d.label }}</strong>{% if d.current %} <span class="badge accent">This device</span>{% endif %}</div>
+    <li class="device" id="device-{{ d.public_id }}">
+      <div class="device-main">
+        <div class="device-name"><strong>{{ d.label }}</strong>{% if d.current %} <span class="badge accent">This device</span>{% endif %}</div>
         <div class="muted small">Signed in {{ (d.signed_in|local_date(tz))|day }} · last seen {{ (d.last_seen|local_date(tz))|day }}, {{ d.last_seen|clock(tz) }}</div>
       </div>
-      <div class="member-actions">
-        <form method="post" action="{{ '/me' if guest else '/preferences' }}/devices/{{ d.public_id }}/sign-out" class="inline">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="button small">Sign out</button>
-        </form>
-      </div>
+      <form method="post" action="{{ '/me' if guest else '/preferences' }}/devices/{{ d.public_id }}/sign-out" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="button small">Sign out</button>
+      </form>
     </li>
     {% endfor %}
   </ul>

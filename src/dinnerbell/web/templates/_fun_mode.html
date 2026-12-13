@@ -15,5 +15,5 @@
     <label class="check"><input type="checkbox" aria-describedby="fun-mode-about" name="fun" value="on"{% if fun_on %} checked{% endif %}> Show Dinnerbone's Den</label>
     <p class="save-note" data-save-note></p>
   </fieldset>
-  <noscript>{{ save_button("Save", admin=editing) }}</noscript>
+  <noscript>{{ save_button("Save", admin=editing, extra="block") }}</noscript>
 </form>

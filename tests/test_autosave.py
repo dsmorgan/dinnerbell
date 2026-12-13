@@ -429,7 +429,8 @@ def test_every_setting_saves_itself_and_keeps_a_button_without_scripts(
     theirs = [f"{base}/needs", f"{base}/settings", f"{base}/notify", f"{base}/fun", f"{base}/color-mode"]
     for path, actions_ in (("/preferences", own), (base, theirs)):
         html = client.get(path).text
-        assert html.count("Each change saves as you make it.") == 1
+        # The line names the one card with a button of its own (#447).
+        assert html.count("Each change saves as you make it, except away days, which have their own button.") == 1
         found = forms(html)
         assert list(found) == actions_
         for action, form in found.items():

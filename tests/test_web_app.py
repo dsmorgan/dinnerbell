@@ -269,6 +269,15 @@ def test_a_member_without_slack_has_only_the_web_app(admin: TestClient, migrated
     assert member(migrated, "admin@example.com").notify_via is None  # what counts already: nothing stored
 
 
+def test_preferences_puts_the_settings_after_the_ratings(admin: TestClient) -> None:
+    """As a guest's page does: Notifications, Devices, Fun mode, and Light or dark come last (#447)."""
+    switch(admin, True)
+    prefs = page(admin.get("/preferences"))
+    order = ['id="vetoes"', 'id="away"', "<h2>How it works</h2>", 'id="notify-via"', 'id="devices"']
+    order += ['id="fun-mode"', 'id="color-mode"']
+    assert [prefs.index(mark) for mark in order] == sorted(prefs.index(mark) for mark in order)
+
+
 def test_a_member_with_slack_starts_on_both_and_chooses(admin: TestClient, migrated: Settings) -> None:
     switch(admin, True)
     me = member(migrated, "admin@example.com").id

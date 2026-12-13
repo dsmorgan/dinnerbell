@@ -89,7 +89,7 @@
         {% for tag in v.dietary_tags %}<label class="chip-toggle"><input type="checkbox" name="needs" value="{{ tag.id }}"{% if tag.id in g.need_ids %} checked{% endif %}><span>{{ tag.name }}</span></label>{% endfor %}
       </div>
     </fieldset>
-    <button type="submit" class="button small">Save needs</button>
+    <button type="submit" class="button primary">Save needs</button>
   </form>
 </details>
 {% endif %}
@@ -110,8 +110,9 @@
   {%- if announce %} data-announce="{{ announce }}"{% endif %}>
   <div class="event-head">
     {#- On the call's own page, its title is the page's one h1 (#336); on Today, each card's is an
-        h2 under the greeting. Both look the same. -#}
-    {%- set title_tag = "h1" if from_page == "event" else "h2" %}
+        h2 under the greeting, or an h3 under Coming up for a member's scheduled call (#447). All
+        look the same. -#}
+    {%- set title_tag = "h1" if from_page == "event" else ("h3" if e.state.value == "scheduled" and not as_guest else "h2") %}
     <{{ title_tag }} id="event-{{ e.id }}-title" class="event-title"><a href="{{ base }}">{{ e.slot.value|capitalize }}{% if v.offer %} offer{% endif %}</a> <span class="muted small">{{ e.day|day }}</span></{{ title_tag }}>
     <span class="badge state state-{{ e.state.value }}">{{ labels.HOME_OR_OUT if v.choosing_going_out else e.state.label }}</span>
   </div>
@@ -208,7 +209,7 @@
       {{ hidden() }}
       <p class="small muted">Away from {{ e.day|day }} until the day you're back. {{ labels.AWAY_HINT }}</p>
       <label class="field"><span>{{ labels.AWAY_BACK_DAY }}</span><input type="date" name="back" min="{{ v.first_back_day.isoformat() }}" value="{{ v.first_back_day.isoformat() }}" required></label>
-      <button type="submit" class="button primary">Save</button>
+      <button type="submit" class="button primary">Save away days</button>
     </form>
   </details>
   {% endif %}
@@ -467,7 +468,7 @@
           <select name="pickup_id">{% for m in r.people %}<option value="{{ m.id }}"{% if m.id == picker %} selected{% endif %}>{{ m.name }}{% if m.id in r.offered[labels.PICKUP_ROLE] %} (offered){% endif %}</option>{% endfor %}</select>
         </label>
         {% endif %}
-        <button type="submit" class="button small primary">Assign</button>
+        <button type="submit" class="button primary">Assign</button>
       </form>
     </details>
     {% endif %}

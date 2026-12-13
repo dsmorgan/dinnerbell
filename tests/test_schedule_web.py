@@ -84,6 +84,13 @@ def test_a_member_sees_the_schedule_in_the_nav_and_saves_a_change(kim: TestClien
     assert 'name="dinner_reminder_minutes" min="0" max="180"' in html
     seen = slot_fingerprint(DEFAULT_SLOTS[Slot.DINNER])
     assert f'name="dinner_seen" value="{seen}"' in html
+    # One sentence to start, and the notes about time zones and the channel beside each Save (#447).
+    intro = html.split("<h1>Schedule</h1>", 1)[1].split("<form", 1)[0]
+    assert intro.strip().startswith('<p class="muted">') and intro.count(". ") == 0
+    note = "Times are in the household's time zone. Saving posts the change in the channel with your name"
+    assert html.count(note) == html.count('class="button primary block">Save ') == 3
+    dinner = html.split('id="dinner"', 1)[1].split("</form>", 1)[0]
+    assert dinner.index(note) < dinner.index(">Save dinner schedule</button>")
 
     saved = submit(kim, "/schedule/dinner", slot_form(Slot.DINNER, dinner_call_time="14:00"))
     assert (saved.status_code, saved.headers["location"]) == (303, "/schedule?saved=dinner#dinner")

@@ -340,7 +340,12 @@ p { margin: 0 0 0.75rem; }
 /* A toggle that isn't on keeps the look it had before the button roles. */
 .button:is(.choice, .answer-option):not(.primary, .quiet, .danger, .admin) { background: var(--surface); border-color: var(--line); }
 .button.small { min-height: 40px; padding: 0 0.8rem; font-size: 0.9rem; }
+/* Width (#447): a card's only button, the one that completes its form, is full width, whatever
+   its role, a no-script Save included. Buttons in a row with others, on a list row, and in a
+   call's card keep their own width. A full-width button that ends its card leaves no space under
+   it. */
 .button.block { width: 100%; margin: 0.5rem 0 1rem; }
+.card .button.block:last-child { margin-bottom: 0; }
 
 button.link { border: 0; background: none; font-weight: 400; padding: 0 0.6rem; }
 
@@ -423,6 +428,14 @@ input:disabled { opacity: 0.7; }
 .member-email { overflow-wrap: anywhere; }
 .member-actions { display: flex; gap: 0.5rem; }
 .member .alert { margin: 0.5rem 0 0; }
+
+/* Devices on Preferences and a guest's page (#447): plain lines inside the card, each with Sign
+   out on its right, so a phone keeps the button on the device's line. */
+.devices { list-style: none; padding: 0; margin: 0; }
+.device { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-top: 1px solid var(--hair); }
+.device-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.device-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.device > form { flex: none; }
 
 .badge, .chip {
   display: inline-block;
@@ -735,8 +748,8 @@ form[data-autosave] :is(.chip-toggle, .segment) input:indeterminate + span { bor
 
 /* History (#177): a meal's buttons sit in a column beside its details, and wrap below them where
    the details would get less than 55% of the width, as on a phone. The column shows, and aligns
-   right, from 0.55w + 1rem + 12rem <= w: about 28.9rem inside the card. Edit and Delete wrap as a
-   pair. A meal's name and cuisines share a line. */
+   right, from 0.55w + 1rem + 12rem <= w: about 28.9rem inside the card. A meal's name and
+   cuisines share a line. */
 .week h2 { margin-top: 1.25rem; }
 .meal { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.6rem 1rem; container-type: inline-size; }
 .meal > .landed-notice { flex-basis: 100%; }
@@ -746,9 +759,9 @@ form[data-autosave] :is(.chip-toggle, .segment) input:indeterminate + span { bor
 .meal-name > .chips { margin-top: 0; }
 .meal p { margin: 0.35rem 0 0; }
 .meal-actions { flex: 1 1 12rem; }
-.meal-actions, .meal-changes { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.meal-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .meal-actions .button { min-height: 44px; }
-@container (min-width: 28.9rem) { .meal-actions, .meal-changes { justify-content: flex-end; } }
+@container (min-width: 28.9rem) { .meal-actions { justify-content: flex-end; } }
 .meal-feedback > .button { margin-top: 0.6rem; }
 
 /* The meal or catalog item a save lands on (#153): its notice inside, and a highlight that holds
@@ -902,7 +915,6 @@ fieldset.card > legend + * { clear: both; }
 fieldset.card > legend h2 { margin: 0; }
 fieldset.card > * + :not(legend) { margin-top: 0.9rem; }
 fieldset.card > .field + .small, fieldset.card > .alert + * { margin-top: 0.35rem; }
-fieldset.card > .button.block { margin-bottom: 0; }
 /* The Schedule's three minute fields share a row where each column still fits its label, and stack
    on phones (#177). The reminder's longer label gets a wider column, so no label takes more than two
    lines, and inputs line up along the bottom when the labels wrap to different lengths. */

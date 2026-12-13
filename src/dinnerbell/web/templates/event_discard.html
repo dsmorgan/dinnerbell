@@ -6,7 +6,7 @@
 {% extends "base.html" %}
 {% block title %}Discard {{ p.slot.value }} {{ p.day|day }}{% endblock %}
 {% block content %}
-<p class="small"><a href="/events/{{ p.event_id }}">Back to the call</a></p>
+<p><a href="/events/{{ p.event_id }}">← The call</a></p>
 <section class="card stack" aria-labelledby="discard-title">
   <h1 id="discard-title">Discard {{ p.slot.value }} for {{ p.day|day }}?</h1>
   <p>This deletes the call and everything in it, for good. Its Slack messages change to “Discarded (test)”. Then anyone can start a fresh {{ p.slot.value }} call for that day.</p>

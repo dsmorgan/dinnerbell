@@ -742,7 +742,7 @@ def test_web_a_manual_meal_keeps_its_menu_and_a_stale_save_is_refused(admin: Tes
     assert '<select name="item_id"' in html and "came from a call" not in html
     stamp = stamp_of(html)
     assert html.count(f'name="shown_meal" value="{stamp}"') == 2  # the save and the delete
-    assert f'name="shown_meal" value="{stamp}"' in page(admin.get("/history"))
+    assert 'name="shown_meal"' not in page(admin.get("/history"))  # its row has Edit only (#447)
 
     other = str(rows(migrated, MealLogRow)[0].item_id)
     assert submit(admin, path, posted(row, slot="lunch", shown_meal=stamp)).status_code == 303
@@ -775,9 +775,8 @@ TOP_REFUSAL = '<p class="alert error" role="alert">This meal changed since you o
 
 
 @pytest.mark.parametrize("kind", ["manual", "call"])
-@pytest.mark.parametrize("opened_on", ["edit", "history"])
 def test_web_a_stale_delete_says_why_at_the_top_of_the_page(
-    admin: TestClient, clock: FakeClock, migrated: Settings, kind: str, opened_on: str
+    admin: TestClient, clock: FakeClock, migrated: Settings, kind: str
 ) -> None:
     """A boosted delete loses a redirect's fragment and lands at the top, so that's where it says."""
     if kind == "manual":
@@ -786,7 +785,7 @@ def test_web_a_stale_delete_says_why_at_the_top_of_the_page(
         web_done(admin, clock, migrated)
         row = the_meal(migrated)
     path = f"/history/meals/{row.id}"
-    stamp = stamp_of(page(admin.get(path if opened_on == "edit" else "/history")))
+    stamp = stamp_of(page(admin.get(path)))
     assert submit(admin, path, posted(row, slot="lunch", shown_meal=stamp)).status_code == 303
 
     boosted = {"HX-Request": "true", "HX-Boosted": "true"}
@@ -918,5 +917,6 @@ def test_web_deleting_a_meal_warns_that_its_badge_counts_go(
     else:
         web_done(admin, clock, migrated)
         row = the_meal(migrated)
-    for path in ("/history", f"/history/meals/{row.id}"):
-        assert DELETE_CONFIRM in page(admin.get(path))
+    html = page(admin.get(f"/history/meals/{row.id}"))
+    assert DELETE_CONFIRM in html  # the dialog
+    assert "Delete to take it out of history for good, with its badge counts" in html  # the card's line (#447)

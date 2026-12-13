@@ -8,6 +8,21 @@
 <h1>Tags</h1>
 {% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}
+{% if merging %}
+{#- A merge sent without scripts had no dialog, so it asks here first (#447). -#}
+{% set source, target = merging %}
+<section class="card stack" id="merge-confirm" aria-labelledby="merge-confirm-heading">
+  <h2 id="merge-confirm-heading">Merge {{ source.name }} into {{ target.name }}?</h2>
+  <p>Its items, everyone's preferences and dietary needs, and meal history move to {{ target.name }}, then {{ source.name }} is removed. This can't be undone.</p>
+  <form method="post" action="/catalog/tags/{{ source.id }}/merge" class="button-row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="into" value="{{ target.id }}">
+    <input type="hidden" name="confirm" value="1">
+    <button type="submit" class="button danger">Merge</button>
+    <a class="button admin" href="/catalog/tags#tag-{{ source.id }}">{{ key_icon() }}Cancel</a>
+  </form>
+</section>
+{% endif %}
 <form method="post" action="/catalog/tags" class="card stack">
   <h2>Add a tag</h2>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -23,7 +38,7 @@
       </select>
     </label>
   </div>
-  <button type="submit" class="button primary">Add tag</button>
+  <button type="submit" class="button primary block">Add tag</button>
 </form>
 {% if not is_admin %}<p class="muted small">The household admin can rename and merge tags.</p>{% endif %}
 {% for kind, group in tag_groups.items() %}
@@ -46,15 +61,16 @@
             <input name="name" required maxlength="40" autocomplete="off" value="{{ t.name }}"></label>
           <button type="submit" class="button small admin">{{ key_icon() }}Rename</button>
         </form>
+        {#- The dialog is the confirmation, and hx-vals sends confirm once it's agreed. Without
+            scripts, the route asks on the page instead (#447). -#}
         <form method="post" action="/catalog/tags/{{ t.id }}/merge" class="inline-form" hx-boost="true"
-              hx-confirm="Merge {{ t.name }} into the chosen tag? This can't be undone.">
+              hx-confirm="Merge {{ t.name }} into the chosen tag? This can't be undone." hx-vals='{"confirm": "1"}'>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <label class="field compact"><span class="small muted">Merge into</span>
             <select name="into" required>
               <option value="">[Choose a tag]</option>
               {% for other in all_tags if other.id != t.id %}<option value="{{ other.id }}">{{ other.name }} ({{ other.kind.value }})</option>{% endfor %}
             </select></label>
-          <label class="check small"><input type="checkbox" name="confirm" required> Merge {{ t.name }} for good. This can't be undone.</label>
           <button type="submit" class="button small danger">Merge</button>
         </form>
         <p class="muted small">Merging moves its items, everyone's preferences and dietary needs, and meal history to the other tag, then removes this one.</p>

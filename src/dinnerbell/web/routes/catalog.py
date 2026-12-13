@@ -446,12 +446,16 @@ async def merge_tag(
     into: FormText = "",
     confirm: FormText = "",
 ) -> Response:
+    """Merge a tag into another. The form's dialog adds ``confirm`` once the admin agrees. A form
+    sent without scripts has had no dialog, so it gets the page again, asking to confirm, with a
+    form that sends ``confirm`` (#447). Nothing merges without it."""
     try:
-        if not confirm:
-            raise BadFormValue("Tick the box to confirm the merge. Merging can't be undone.")
         target = parse_id(into)
         if target is None:
             raise BadFormValue("Pick a tag to merge into.")
+        if not confirm:
+            source, into_tag = await catalog_service.merge_preview(db, principal.member, tag_id, target)
+            return await _tags_page(request, principal, db, merging=(source, into_tag))
         await catalog_service.merge_tags(db, principal.member, tag_id, target, now=context.clock())
     except (CatalogRuleViolation, BadFormValue) as exc:
         # The merge form is boosted for its confirm prompt; HTMX swaps only 2xx responses.

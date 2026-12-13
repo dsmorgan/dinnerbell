@@ -184,7 +184,7 @@ Changing `DINNERBELL_SECRET_KEY` ends every unused code. If more than 200 wrong 
 
 **Preferences** > **Devices** lists each device you're signed in on, such as "iPhone · Safari", with when it signed in and when it was last seen. **This device** marks the one you're using.
 
-- To sign a device out, such as a lost phone, select **Sign out** on its row. Signing out **This device** signs you out here.
+- To sign a device out, such as a lost phone, select **Sign out** on its line. Signing out **This device** signs you out here.
 - To sign yourself out everywhere, sign out each device here. An admin can sign a member out of every device with [Sign out everywhere](#sign-out-a-lost-device).
 
 ### Turn notifications on or off

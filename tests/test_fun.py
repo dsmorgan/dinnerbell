@@ -519,7 +519,7 @@ def test_a_calls_page_has_the_den_following_that_call(client: TestClient, provid
     assert f'data-event="{first}"' in den_state(client.get("/").text)  # Today: the next open call
     html = client.get(f"/events/{later}").text
     row = html.split('<div class="greeting greeting-back">\n', 1)[1].split('<section class="card event', 1)[0]
-    assert row.startswith('  <p class="small"><a href="/">Today</a></p>\n')
+    assert row.startswith('  <p><a href="/">← Today</a></p>\n')  # the back link every page has (#447)
     assert '<div class="den" data-pose="laps" aria-hidden="true">' in row
     assert '<p class="den-caption" role="status" aria-live="polite" hidden></p>' in html
     state = den_state(html)
@@ -555,13 +555,13 @@ def test_with_fun_mode_off_a_calls_page_carries_none_of_it(client: TestClient, p
     for absent in ("data-fun", "fun.css", "fun.js", 'class="den', "den-state", "den.svg", "edge-wx", "greeting"):
         assert absent not in html, absent
     main = r'<main class="page" id="content" tabindex="-1">'
-    back = main + r'\s*<p class="small"><a href="/">Today</a></p>\s*<section class="card event'
+    back = main + r'\s*<p><a href="/">← Today</a></p>\s*<section class="card event'
     assert re.search(back, html)
     card = client.get(f"/events/{event_id}/card?from=event", headers={"HX-Request": "true"}).text
     assert "den-state" not in card
     plain = re.sub(
         r'<div class="greeting greeting-back">.*?<div class="edge-wx" aria-hidden="true">(?:<i></i>)+</div>\n',
-        '<p class="small"><a href="/">Today</a></p>\n',
+        '<p><a href="/">← Today</a></p>\n',
         with_den.replace(FUN_ASSETS, "").replace(FUN_BODY, ""),
         flags=re.DOTALL,
     )

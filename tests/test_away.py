@@ -502,6 +502,10 @@ def test_away_until_on_the_event_page_and_im_back(admin: TestClient, migrated: S
     back = htmx(admin, f"/events/{event_id}/back", {"from": "event"})
     assert back.status_code == 200 and window(migrated, "admin@example.com") == (None, None)
     assert f'action="/events/{event_id}/away"' in back.text and 'type="date" name="back"' in back.text
+    # The same label as on Preferences (#447).
+    assert '<button type="submit" class="button primary">Save away days</button>' in back.text
+    away = page(admin.get("/preferences")).split('id="away"', 1)[1].split("</section>", 1)[0]
+    assert '<button type="submit" class="button primary block">Save away days</button>' in away
 
 
 def test_preferences_sets_and_clears_away_days(admin: TestClient, migrated: Settings) -> None:

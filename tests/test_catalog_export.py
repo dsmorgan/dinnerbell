@@ -520,7 +520,12 @@ def test_any_member_downloads_the_catalog(client: TestClient, provider: FakeProv
     sign_in_as(client, provider, "kim-sub", "kim@example.com")
 
     # No download attribute: Content-Disposition saves the file, and a sign-in page or error isn't saved.
-    assert 'href="/catalog/export.yaml">Download catalog</a>' in page(client.get("/catalog"))
+    catalog = page(client.get("/catalog"))
+    assert 'href="/catalog/export.yaml">Download catalog</a>' in catalog
+    # Beside Import at the bottom, not in the top row of buttons (#447).
+    footer = catalog.split('<p class="footer-links small">', 1)[1].split("</p>", 1)[0]
+    assert 'href="/catalog/import">Import a catalog file</a> · <a href="/catalog/export.yaml">' in footer
+    assert "export.yaml" not in catalog.split('<div class="button-row">', 1)[1].split("</div>", 1)[0]
     response = client.get("/catalog/export.yaml")
     assert response.status_code == 200
     assert re.fullmatch(
