@@ -21,7 +21,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 ### Upgrade notes
 
 - Back up first, as always. No migrations and no configuration changes.
-- On the **Assistant** page, **Clear** beside **Send** replaces the **Start over** card, and the notes the assistant keeps open from **Notes**. Each note has its own **Edit** and **Remove**; **Remove selected** is gone. History rows no longer have **Delete**: open the meal with **Edit**, then use **Delete this meal**.
+- On the **Assistant** page, **Clear** beside **Send** replaces the **Start over** card, and the notes the assistant keeps now open from **Notes**, beside the heading. Each note has its own **Edit** and **Remove**; **Remove selected** is gone. History rows no longer have **Delete**: open the meal with **Edit**, then use **Delete this meal**.
 
 ## [0.26.0] - 2026-12-12
 
