@@ -6,6 +6,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-13
+
 ### Added
 
 - **A changed meal time tells everyone who's in** (#439). When the coordinator or an admin changes a decided call's meal time, with **Adjust** in Slack or **Change the plan** on the web, each person who's in gets one message with the new time and the old one, except whoever made the change. Members on **Web app** or **Both** get it as a push, and so do guests who are invited to the call and in. A guest without Slack is told through whoever invited them, unless that person made the change or is in, and gets the push either way. If the time changes again before the message goes, people get only the newest, naming the time they last heard, and a change undone before its message went tells nobody. Calling the meal off closes it unsent. One **Adjust** that changes the time and also a role, the coordinator, or the place sends the message about the time as well as the other message. Saving the time the call already has, or changing it once both the old and the new time have passed, messages nobody.
@@ -15,6 +17,11 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **The web pages read and lay out the same way, on a phone too** (#447). On Preferences, **Notifications**, **Devices**, **Fun mode**, and **Light or dark** move after the ratings, to the end of the page, as on a guest's page; your vetoes, dietary needs, **You**, **Away**, and **How it works** stay before the ratings. Each device is one line, with **Sign out** on its right. Dietary needs are one card on Preferences and a guest's page, with **Save needs** without scripts. A History row has **Edit** only: **Delete this meal** is on Edit meal, which now says what deleting takes, as a catalog item's page says what **Deactivate** does. **Deactivate** asks first, and merging a tag no longer needs a checkbox: the dialog asks, and without scripts the page asks before it merges. **Download catalog** is a link beside **Import a catalog file** at the bottom of Catalog. A card's only button is full width, whatever its role, with no gap under it. Today's buttons say **Start a call** and **Make an offer**, as their headings do, a call's **Away until…** saves with **Save away days**, as Preferences does, and the button that saves a guest's needs on a call is primary. Back links read **← Today** and **← The call**, and empty lists show a card that says what's empty, such as "No calls yet today" or "No meals logged yet". Schedule's introduction is one sentence, with the notes about time zones and the channel beside each **Save**. A guest's Badges page no longer repeats its heading, and a call under **Coming up** has a heading one level down.
 - **The Assistant page works like a chat on a phone** (#446). The page fills the screen: the conversation scrolls by itself, opens on the newest message, and keeps new messages and replies in view, and the message box stays at the bottom. The intro is one line, with the details under **How it works**. **Clear**, beside **Send**, replaces the **Start over** card and asks you to confirm first. Your notes open from **Notes** beside the heading, one row each with **Edit** and **Remove**; **Remove selected** and its checkboxes are gone, and so is its route, `POST /assistant/memory/remove`. Without JavaScript, **Clear** and **Notes** each open a page of their own. See [The Assistant page](docs/members.md#the-assistant-page).
 - Documentation only: the README shows CI, release, license, and OpenSSF Scorecard badges (#445).
+
+### Upgrade notes
+
+- Back up first, as always. No migrations and no configuration changes.
+- On the **Assistant** page, **Clear** beside **Send** replaces the **Start over** card, and the notes the assistant keeps open from **Notes**. Each note has its own **Edit** and **Remove**; **Remove selected** is gone. History rows no longer have **Delete**: open the meal with **Edit**, then use **Delete this meal**.
 
 ## [0.26.0] - 2026-12-12
 
@@ -985,7 +992,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.27.0
 [0.26.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.26.0
 [0.25.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.25.0
 [0.24.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.24.0
