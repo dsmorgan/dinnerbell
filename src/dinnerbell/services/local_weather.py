@@ -5,9 +5,11 @@ what pages read.
 Off by default. An admin turns it on with a postal code on Admin > Web app; the save geocodes it
 once and stores the place rounded to 0.1°. The scheduler's ``refresh`` asks Open-Meteo for each
 household that's due, and sets the next fetch to a random time before it asks, so fetches come
-1 to 3 hours apart (``domain.weather.next_fetch``). Pages read only the stored answer
-(``weather_now``), never the network, so a slow or failing weather service can't slow a page:
-the den falls back to the seasonal weather.
+1 to 3 hours apart (``domain.weather.next_fetch``). Each answer carries the current conditions
+and, in the same request, today's and tomorrow's forecast in the household's time zone (#474).
+Pages read only the stored answer (``weather_now``), never the network, so a slow or failing
+weather service can't slow a page: the den falls back to the seasonal weather. So does the
+assistant's weather tool (``services.assistant.weather``).
 
 Logs name the household and the failure's reason, never the postal code, place, or coordinates,
 which locate the household: those go only to debug lines. So do tracebacks, since an exception's
@@ -29,14 +31,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.local_weather import LocalWeatherRepository
+from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.weather import (
     DEADLINE_SECONDS,
     DEFAULT_COUNTRY,
     InvalidLocation,
     LocalWeather,
-    Observation,
     Place,
+    Reading,
     Weather,
     WeatherError,
     WeatherFailure,
@@ -68,7 +71,7 @@ class WeatherSource(Protocol):
 
     async def geocode(self, postal_code: str, country: str) -> Place: ...
 
-    async def current(self, place: Place) -> Observation: ...
+    async def forecast(self, place: Place, timezone: str) -> Reading: ...
 
 
 Draw = Callable[[], float]
@@ -225,12 +228,13 @@ async def _refresh_one(
     next_at = next_fetch(now, min(max(draw(), 0.0), 1.0))
     async with sessionmaker() as db, write_transaction(db):
         claimed = await LocalWeatherRepository(db).claim(household_id, place, now, next_at)
+        household = await HouseholdRepository(db).get(household_id)
         await db.commit()
-    if not claimed:
+    if not claimed or household is None:
         return False  # turned off, moved, or another process asked first
     try:
         async with asyncio.timeout(DEADLINE_SECONDS + 1):  # whatever the source, it can't hold the job
-            observation = await source.current(place)
+            reading = await source.forecast(place, household.timezone)
     except TimeoutError:
         await _failed(sessionmaker, stored, place, WeatherFailure.TIMEOUT, now)
         return True
@@ -242,14 +246,20 @@ async def _refresh_one(
         await _failed(sessionmaker, stored, place, WeatherFailure.ERROR, now)
         return True
     async with sessionmaker() as db, write_transaction(db):
-        recorded = await LocalWeatherRepository(db).record_answer(household_id, place, observation, now)
+        recorded = await LocalWeatherRepository(db).record_answer(household_id, place, reading, now)
         await db.commit()
     if recorded and stored.failing_since is not None:
         minutes = max(0, round((now - stored.failing_since).total_seconds() / 60))
         log.info("local weather recovered", extra={"household_id": household_id, "failing_minutes": minutes})
     log.debug(
         "local weather fetched",
-        extra={"household_id": household_id, "place": place.name, "code": observation.code, "next_fetch_at": next_at},
+        extra={
+            "household_id": household_id,
+            "place": place.name,
+            "code": reading.observation.code,
+            "forecast": reading.forecast is not None,
+            "next_fetch_at": next_at,
+        },
     )
     return True
 

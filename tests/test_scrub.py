@@ -321,13 +321,13 @@ async def test_scrub_deletes_the_local_weather_setting(house: House) -> None:
     weather (ADR 0011). Without a setting, the report says nothing about it."""
     from dinnerbell.db.local_weather import LocalWeatherRepository
     from dinnerbell.db.models import LocalWeatherRow
-    from dinnerbell.domain.weather import Observation, Place
+    from dinnerbell.domain.weather import Observation, Place, Reading
 
     place = Place(40.1, -75.2, "Elmford, Northshire")
     async with house.sessionmaker() as db:
         repo = LocalWeatherRepository(db)
         await repo.save_setting(house.household.id, postal_code="12345", country="US", place=place, now=house.clock())
-        await repo.record_answer(house.household.id, place, Observation(61, 12.0, 5.0), house.clock())
+        await repo.record_answer(house.household.id, place, Reading(Observation(61, 12.0, 5.0), None), house.clock())
         await db.commit()
 
     summary = await scrub(house)

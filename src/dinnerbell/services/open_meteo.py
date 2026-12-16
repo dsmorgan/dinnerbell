@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Open-Meteo, for Dinnerbone's local weather (#319, ADR 0011): a postal code's place, and the
-current conditions there.
+current conditions there, with today's and tomorrow's forecast in the same answer (#474).
 
 Every request goes to a host in ``domain.weather.ALLOWED_HOSTS``, over https on 443, to a URL
 Dinnerbell built, through the menu fetcher's transport (``safe_fetch.new_transport``: bundled CAs,
@@ -21,16 +21,16 @@ import httpx
 from dinnerbell.domain.weather import (
     DEADLINE_SECONDS,
     MAX_ANSWER_BYTES,
-    Observation,
     Place,
+    Reading,
     WeatherError,
     WeatherFailure,
     check_content_type,
     check_url,
     forecast_url,
     geocoding_url,
-    parse_current,
     parse_place,
+    parse_reading,
 )
 from dinnerbell.services.safe_fetch import USER_AGENT, new_transport
 
@@ -48,9 +48,10 @@ class OpenMeteo:
         """The place ``postal_code`` names in ``country``, rounded to 0.1°."""
         return parse_place(await self._get(geocoding_url(postal_code, country)))
 
-    async def current(self, place: Place) -> Observation:
-        """The current conditions at ``place``."""
-        return parse_current(await self._get(forecast_url(place.latitude, place.longitude)))
+    async def forecast(self, place: Place, timezone: str) -> Reading:
+        """The current conditions at ``place``, and today's and tomorrow's forecast, with days and
+        hours in ``timezone``, the household's: one request."""
+        return parse_reading(await self._get(forecast_url(place.latitude, place.longitude, timezone)), timezone)
 
     async def _get(self, url: str) -> object:
         url = check_url(url)

@@ -983,7 +983,8 @@ class LocalWeatherRow(Base):
     The admin's save writes ``enabled``, ``postal_code``, ``country``, and the place; the
     scheduler writes the answer and the failure state, each only while the place it fetched for
     is still the one saved. ``latitude`` and ``longitude`` are rounded to 0.1°. Turning it off
-    clears everything but the postal code and country, which stay in the form."""
+    clears everything but the postal code and country, which stay in the form, the forecast
+    included."""
 
     __tablename__ = "local_weather"
 
@@ -999,6 +1000,15 @@ class LocalWeatherRow(Base):
     """The last answer's WMO weather code."""
     temperature_c: Mapped[float | None] = mapped_column(Float)
     wind_kmh: Mapped[float | None] = mapped_column(Float)
+    feels_like_c: Mapped[float | None] = mapped_column(Float)
+    """The last answer's feels-like temperature (#474), or null when it had none."""
+    humidity_percent: Mapped[float | None] = mapped_column(Float)
+    precipitation_mm: Mapped[float | None] = mapped_column(Float)
+    """In the 15 minutes before the last answer."""
+    forecast: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    """The last answer's forecast (#474): today's and tomorrow's summaries and hours, as
+    ``domain.weather.forecast_to_json`` writes it and ``forecast_from_json`` checks it, or null
+    when the answer had none."""
     observed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     """When the last good answer arrived."""
     next_fetch_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

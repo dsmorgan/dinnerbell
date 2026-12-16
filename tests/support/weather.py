@@ -60,3 +60,34 @@ class FakeOpenMeteo:
 
     def lookups(self) -> list[httpx.Request]:
         return [r for r in self.requests if r.url.host == GEOCODING_HOST]
+
+
+DAYS = ("2026-10-22", "2026-10-23")
+"""Today and tomorrow in Chicago, at the fake clock's start (1 PM on Oct 22, 2026, CDT)."""
+
+
+def with_forecast(code: int = 61, temperature: float = 12.5, wind: float = 8.0) -> dict[str, Any]:
+    """A whole answer (#474), as Open-Meteo sends it for ``timezone=America/Chicago``: current
+    conditions in full, both days, and every hour of both, in local time. Hour ``h`` of either
+    day is ``h`` °C, its chance of precipitation ``h`` * 4 %, and rain from 5 PM on today, else
+    overcast."""
+    answer = current(code, temperature, wind)
+    answer["current"] |= {"apparent_temperature": 10.0, "relative_humidity_2m": 81, "precipitation": 0.4}
+    answer["daily"] = {
+        "time": list(DAYS),
+        "weather_code": [61, 3],
+        "temperature_2m_max": [14.2, 18.0],
+        "temperature_2m_min": [6.1, 7.5],
+        "precipitation_probability_max": [80, 10],
+        "precipitation_sum": [4.2, 0.0],
+        "sunrise": ["2026-10-22T07:12", "2026-10-23T07:13"],
+        "sunset": ["2026-10-22T18:10", "2026-10-23T18:08"],
+    }
+    hours = [(day, hour) for day in DAYS for hour in range(24)]
+    answer["hourly"] = {
+        "time": [f"{day}T{hour:02}:00" for day, hour in hours],
+        "temperature_2m": [float(hour) for _, hour in hours],
+        "precipitation_probability": [hour * 4 for _, hour in hours],
+        "weather_code": [61 if day == DAYS[0] and hour >= 17 else 3 for day, hour in hours],
+    }
+    return answer

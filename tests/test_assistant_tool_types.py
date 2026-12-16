@@ -374,6 +374,7 @@ BASELINES: dict[str, tuple[Baseline, ...]] = {
         Baseline(nothing, NO_EDIT | {"name": "Taqueria", "meals": ["dinner"], "notes": "Cash only."}),
     ),
     "look_up_my_meals": (Baseline(nothing, {"name": ""}),),
+    "look_up_weather": (Baseline(nothing, {}),),
     "draft_meal": (
         Baseline(
             nothing,

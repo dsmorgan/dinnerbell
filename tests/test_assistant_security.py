@@ -2560,6 +2560,7 @@ SAMPLES: dict[str, list[dict[str, Any]]] = {
         edit_item("Banned Burger", catalog="off"),
     ],
     "look_up_my_meals": [{"name": ""}],
+    "look_up_weather": [{}],
     "draft_meal": [
         meal_change(0, day="yesterday", slot="lunch", name="Curry Leaf"),
         meal_change(1, remove_people=["Member 1"]),

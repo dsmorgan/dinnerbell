@@ -37,6 +37,9 @@ While **Memory** is on, ``save_note`` saves a note the member asks for to their 
 any conversation (#434, ``notes``). It's not a draft and has no record: **Remove** on the
 Assistant page is its undo. Each note it writes counts toward ``MAX_DIRECT_ACTIONS``, and a
 message saves ``MAX_NOTES_PER_MESSAGE`` at most.
+
+In any conversation, ``look_up_weather`` reads the local weather Dinnerbell already stored, if an
+admin turned it on (#474, ``weather``). It never fetches.
 """
 
 from __future__ import annotations
@@ -85,6 +88,7 @@ from dinnerbell.services.assistant import (
     housemates,
     notes,
     own_drafts,
+    weather,
 )
 from dinnerbell.services.assistant.acting import ToolRefusal, tool_actor
 from dinnerbell.services.assistant.call_drafts import DraftSpec
@@ -2297,6 +2301,33 @@ DRAFT_MEAL = Tool(
 )
 
 
+# Local weather (#474) -----------------------------------------------------------------------------
+
+
+async def look_up_weather_tool(ctx: ToolContext, raw: Mapping[str, Any]) -> str:
+    """The local weather as Dinnerbell last stored it. Reads only: never fetches or writes."""
+    if raw:
+        raise ToolInputError("Send no fields: an empty object.")
+    return json.dumps(await weather.look_up(ctx.db, ctx.actor, ctx.now), ensure_ascii=False)
+
+
+LOOK_UP_WEATHER = Tool(
+    name="look_up_weather",
+    description=(
+        "Look up the household's local weather, as Dinnerbell last updated it every 1 to 3 hours; calling this "
+        "never fetches new weather. When local weather is off, it says so. When it's on: place, the place's name; "
+        "updated, when the weather last arrived, in household time; age_minutes; stale, true when that's over 6 "
+        "hours old; refreshes_failing_since, when Dinnerbell can't reach the weather service; current conditions; "
+        "today and tomorrow, each with its condition, high, low, chance and total of precipitation, sunrise, and "
+        "sunset, or null; and hours_ahead, each hour not yet over, with its day, time (HH:MM, household time), "
+        "condition, temperature, and chance of precipitation. Temperatures come in c and f, wind in kmh and mph, "
+        "and precipitation in mm and in."
+    ),
+    input_schema={"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+    run=look_up_weather_tool,
+)
+
+
 TOOLS: tuple[Tool, ...] = (
     LOOK_UP_CATALOG_ITEMS,
     LOOK_UP_HISTORY,
@@ -2341,6 +2372,7 @@ TOOLS: tuple[Tool, ...] = (
     DRAFT_CATALOG_EDIT,
     LOOK_UP_MY_MEALS,
     DRAFT_MEAL,
+    LOOK_UP_WEATHER,
 )
 """Every tool, in the order requests list them. Later tools come in follow-up issues."""
 
