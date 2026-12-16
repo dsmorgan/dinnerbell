@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Fun mode (#153): each person's switch for Dinnerbone's Den, and what the den shows them.
 
-Members turn it on or off on Preferences, and guests on their dietary-needs page. Everything
+Members turn it on or off on Preferences, and guests on their Settings page. Everything
 here acts on ``actor`` only, except ``set_member_fun_mode``, an admin's switch for another member
 (#181). A person's own switch isn't audited, like the other settings people change about
 themselves on Preferences: it changes nothing anyone else sees. An admin's is.

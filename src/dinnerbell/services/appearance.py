@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Light, dark, or auto (#231): each person's choice of how the web pages look.
 
-Members choose on Preferences, and guests on their dietary-needs page, beside fun mode. Like fun
+Members choose on Preferences, and guests on their Settings page, beside fun mode. Like fun
 mode (``services.fun``), a person's own choice isn't audited, since it changes nothing anyone
 else sees, and ``set_member_color_mode`` is an admin's choice for another member (#181), which
 is.
