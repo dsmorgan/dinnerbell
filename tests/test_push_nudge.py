@@ -326,6 +326,7 @@ def test_a_browser_that_wont_subscribe_says_so_and_counts_as_not_now(admin: Test
             assert tab.push["banner"] is shows
     with Browser(admin, PAGE, device=broken | {"subscribe_error": "Error"}) as tab:  # any other refusal
         tab.click("push-nudge-on")
+        assert tab.push["focused"] == "push-nudge-on"  # disabling it blurred it: back on it
         assert tab.push["text"] == "That didn't work. Check your connection and try again."
         assert tab.push["buttons"] == ["push-nudge-on", "push-nudge-later"] and tab.push["later"] is None
 
@@ -346,6 +347,7 @@ def test_closing_the_prompt_leaves_turn_on_and_a_refusal_says_why(admin: TestCli
         today.click("push-nudge-on")
         assert today.push["text"] == "Notifications are off for this device."
         assert today.push["buttons"] == ["push-nudge-on", "push-nudge-later"]
+        assert today.push["focused"] == "push-nudge-on"
     unknown = DEVICE | {"permission": "granted", "endpoint": "https://push.example.com/device-1"}
     with Browser(admin, PAGE, device=unknown) as today:
         today.click("push-nudge-on")
