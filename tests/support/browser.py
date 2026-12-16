@@ -72,7 +72,7 @@ def _tree(html: str) -> list[Any]:
 class Browser:
     """One page, open at ``path`` as whoever ``client`` is signed in as. With ``device``, it runs
     ``push.js`` instead, on a device that starts as ``device`` says (``fakeDevice`` in
-    ``browser.js``): ``installed``, ``permission``, ``answer`` (to the prompt), ``subscribed``
+    ``browser.js``): ``installed``, ``ios`` (an iPhone), ``permission``, ``answer`` (to the prompt), ``subscribed``
     (``"same"`` key or ``"other"``), ``endpoint``, ``p256dh``, ``auth``, ``later_days_ago`` (when
     Not now was tapped) or ``later`` (what's stored for it), and ``private`` (storage throws)."""
 

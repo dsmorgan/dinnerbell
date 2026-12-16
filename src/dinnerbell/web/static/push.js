@@ -10,14 +10,16 @@
 // unsubscribes and tells Dinnerbell.
 //
 // Dinnerbell ties a subscription to the sign-in that sent it, and forgets it when that session
-// ends. So on every other page inside the installed app, an existing subscription is sent again
+// ends. So on every other page, in a browser tab or the installed app, an existing subscription is sent again
 // (one POST, and none when this session sent it in the last 10 minutes): after a new sign-in, the
 // device's notifications come back on their own.
 //
-// On those other pages, the banner (#463) shows while this device has no notifications: the
+// On those other pages, the banner (#463, #470) shows while this device has no notifications: the
 // permission is unanswered, or allowed with no subscription for this key, and then its Turn on
-// runs the card's turn-on, in place; or blocked, and then it says where to allow them. Not now
-// hides it on this device for 14 days.
+// runs the card's turn-on, in place; or blocked, and then it says where to allow them (the
+// browser's site settings in a tab, the device's settings in the installed app). Not now hides it
+// on this device for 14 days. It and the re-send run in any browser that can take pushes, a tab
+// or the installed app, but not on iPhone and iPad outside the installed app.
 (function () {
   "use strict";
 
@@ -32,7 +34,7 @@
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window) || (ios && !installed)) {
     // Say why, rather than leave the card out: on an iPhone or iPad, only the Home Screen app
     // gets pushes (Safari and in-app browsers such as Slack's have no push at all). The banner
-    // stays hidden: it shows only inside the installed app.
+    // stays hidden there too.
     if (card) {
       document.getElementById("push-state").hidden = true;
       document.getElementById(ios && !installed ? "push-install" : "push-unsupported").hidden = false;
@@ -44,7 +46,9 @@
   var STATES = {
     on: "Notifications are on for this device.",
     off: "Notifications are off for this device.",
-    blocked: "Notifications are blocked for Dinnerbell. Allow them in your device's settings, then open this page again.",
+    blocked: installed
+      ? "Notifications are blocked for Dinnerbell. Allow them in your device's settings, then open this page again."
+      : "Notifications are blocked for Dinnerbell. Allow them in your browser's site settings, then open this page again.",
     error: "That didn't work. Check your connection and try again."
   };
   var state = card && document.getElementById("push-state");
@@ -223,13 +227,14 @@
     return error && error.message ? error.message : STATES.error;
   }
 
-  // The banner, on every page without the card, inside the installed app ------------------------
+  // The banner, on every page without the card -----------------------------------------------------------------
 
   var LATER = "dinnerbell-push-later";
   var LATER_MS = 14 * 24 * 60 * 60 * 1000;
   var SHOWN_MS = 4000;
-  var NUDGE_BLOCKED =
-    "Notifications are blocked for Dinnerbell. To get them, allow notifications for Dinnerbell in your device's settings.";
+  var NUDGE_BLOCKED = installed
+    ? "Notifications are blocked for Dinnerbell. To get them, allow notifications for Dinnerbell in your device's settings."
+    : "Notifications are blocked for Dinnerbell. To get them, allow notifications for this site in your browser's site settings.";
 
   // Not now: when it was tapped on this device, so the banner stays away for 14 days.
   function putOffRecently() {
@@ -310,9 +315,6 @@
   }
 
   if (!card) {
-    if (!installed) {
-      return;
-    }
     if (Notification.permission !== "granted") {
       offer(Notification.permission === "denied" ? "blocked" : "ask");
       return;

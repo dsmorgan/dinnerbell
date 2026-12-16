@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Nudging people whose notifications are off (#463, spec 6.15).
 
-Inside the installed app, the banner shows while this device has no notifications, with **Turn
+In any browser that can take pushes, the banner shows while this device has no notifications, with **Turn
 on** in place and **Not now**; push.js runs it on a fake device (``tests/support/browser.js``).
 On Today, a member on **Web app**, or a guest without Slack, with no device's notifications on
 gets a card saying they won't hear about meals, on every device."""
@@ -71,6 +71,7 @@ def test_web_app_with_no_device_says_nothing_reaches_them_until_one_turns_on(
     card = unreachable_card(today)
     assert "You won't hear about meals" in card and "None of your devices has notifications on" in card
     assert 'href="/app"' in card and 'href="/preferences#notify-via"' in card
+    assert "On an iPhone or iPad, <a" in card  # a computer isn't told to install anything
     assert "Both" not in card  # no Slack user, so no Slack to choose
     assert "<button" not in card and "Not now" not in card  # not dismissible
     assert submit(admin, "/app/notifications", FORM).status_code == 204
@@ -176,7 +177,7 @@ def test_without_a_push_key_theres_no_banner(admin: TestClient) -> None:
     assert 'id="push-nudge"' not in admin.get("/").text
 
 
-# The banner in the installed app ---------------------------------------------------------------
+# The banner ---------------------------------------------------------------------
 
 DEVICE: dict[str, Any] = {
     "installed": True,
@@ -211,10 +212,39 @@ def test_turn_on_in_the_banner_asks_subscribes_and_goes_away(admin: TestClient, 
     assert UNREACHABLE not in admin.get("/").text
 
 
+TAB = DEVICE | {"installed": False}
+TAB_BLOCKED = (
+    "Notifications are blocked for Dinnerbell. "
+    "To get them, allow notifications for this site in your browser's site settings."
+)
+
+
 @needs_node
-def test_a_tab_never_shows_the_banner(admin: TestClient) -> None:
-    with Browser(admin, PAGE, device=DEVICE | {"installed": False}) as tab:
+def test_a_browser_tab_shows_the_banner_and_turns_on_in_place(admin: TestClient, migrated: Settings) -> None:
+    with Browser(admin, PAGE, device=TAB) as tab:
+        assert tab.push["banner"] and tab.push["text"] == ASK and tab.requests == []
+        tab.click("push-nudge-on")
+        tab.serve()
+        assert tab.push["text"] == "Notifications are on for this device." and tab.push["subscribed"]
+    assert subscriptions(migrated) == [FORM["endpoint"]]
+
+
+@needs_node
+def test_a_browser_tab_sends_an_existing_subscription_again(admin: TestClient, migrated: Settings) -> None:
+    with Browser(admin, PAGE, device=TAB | {"permission": "granted", "subscribed": "same"}) as tab:
+        assert not tab.push["banner"] and posts(tab) == ["/app/notifications"]
+        tab.serve()
+    assert subscriptions(migrated) == [FORM["endpoint"]]
+
+
+@needs_node
+def test_iphone_safari_outside_the_app_gets_no_banner_and_sends_nothing(admin: TestClient) -> None:
+    with Browser(admin, PAGE, device=TAB | {"ios": True}) as tab:
         assert not tab.push["banner"] and tab.requests == []
+    with Browser(admin, PAGE, device=TAB | {"ios": True, "permission": "granted", "subscribed": "same"}) as tab:
+        assert not tab.push["banner"] and tab.requests == []
+    with Browser(admin, PAGE, device=DEVICE | {"ios": True}) as app:  # the installed app still does
+        assert app.push["banner"]
 
 
 @needs_node
@@ -250,6 +280,19 @@ def test_blocked_says_where_to_allow_them_without_turn_on(admin: TestClient) -> 
         shown = today.push
         assert shown["text"] == BLOCKED and shown["buttons"] == ["push-nudge-later"] and today.requests == []
         assert shown["focused"] == "push-nudge-text"
+
+
+@needs_node
+def test_blocked_in_a_browser_tab_names_the_browsers_site_settings(admin: TestClient) -> None:
+    with Browser(admin, PAGE, device=TAB | {"permission": "denied"}) as tab:
+        assert tab.push["banner"] and tab.push["text"] == TAB_BLOCKED and tab.push["buttons"] == ["push-nudge-later"]
+    with Browser(admin, PAGE, device=TAB | {"answer": "denied"}) as tab:
+        tab.click("push-nudge-on")
+        assert tab.push["text"] == TAB_BLOCKED and tab.requests == []
+    with Browser(admin, "/preferences", device=TAB | {"permission": "denied"}) as prefs:  # the card says it too
+        assert "browser's site settings" in prefs.push["text"] and "device's settings" not in prefs.push["text"]
+    with Browser(admin, "/preferences", device=DEVICE | {"permission": "denied"}) as prefs:
+        assert "device's settings" in prefs.push["text"]
 
 
 @needs_node
