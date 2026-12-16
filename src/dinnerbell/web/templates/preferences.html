@@ -39,7 +39,7 @@
 </section>
 
 {% if dietary_tags %}
-{% with needs_action=needs_action, needs_tags=dietary_tags, needs_chosen=me.dietary_needs, needs_heading=true, needs_admin=editing %}{% include "_dietary_needs.html" %}{% endwith %}
+{% with needs_action=needs_action, needs_tags=dietary_tags, needs_chosen=me.dietary_needs, needs_admin=editing %}{% include "_dietary_needs.html" %}{% endwith %}
 {% endif %}
 
 {#- Each box saves alone as it's tapped (web/autosave.py); without scripts, Save posts them all. #}
