@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from fastapi.testclient import TestClient
 from dinnerbell.config import Settings
 from tests.conftest import page, sign_in
 from tests.support.browser import NODE, Browser, needs_node
+from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
 from tests.support.web import add_item, submit
 from tests.test_events_web import start
@@ -58,9 +60,11 @@ def card_refreshes(browser: Browser) -> list[int]:
 
 
 def answer_check(browser: Browser) -> None:
+    """The page's check reaches the app, and the answer comes back as ``fetch`` gets it: after any
+    redirect."""
     (check,) = checks(browser)
     assert browser.requests[check]["method"] == "GET"
-    browser.answer(check, browser.reach(check))
+    browser.answer(check, browser.reach(check, follow=True))
 
 
 # Which pages check -------------------------------------------------------------------------------
@@ -131,8 +135,9 @@ def test_a_page_in_use_says_it_changed_and_swaps_once_free(admin: TestClient) ->
         today.wait(1)
         assert today.page["status"] == CHANGED  # the status line says it once
         today.wait(POLL - 20 - 1 - 1)
-        assert today.page["cards"] == []
+        assert today.page["cards"] == [] and checks(today) == []
         today.wait(5)  # 45 seconds after the tap, nothing holds the page
+        answer_check(today)  # what waited 25 seconds is fetched again before it's swapped in
         assert today.page["cards"] == [f"event-{event_id}"]
         assert today.page["changed"] == ""
 
@@ -318,15 +323,20 @@ def test_the_worker_tells_every_open_tab_and_nothing_more() -> None:
 # Guests (#437) ----------------------------------------------------------------------------------
 
 
-@needs_node
-def test_a_guests_page_never_shows_a_call_they_arent_invited_to(
-    client: TestClient, provider: FakeProvider, migrated: Settings
-) -> None:
+def guest_on_a_phone(client: TestClient, provider: FakeProvider) -> tuple[TestClient, int]:
+    """The admin signs in, turns the web app on, and adds a guest, who signs in with a code."""
     sign_in(client, provider)
     switch(client, True)
     assert submit(client, "/admin/guests", {"display_name": "Robin"}).status_code == 303
     guest_id = int(re.findall(r'id="guest-(\d+)"', client.get("/admin/members").text)[-1])
-    guest = redeem(device(client), admin_code(client, guest_id))
+    return redeem(device(client), admin_code(client, guest_id)), guest_id
+
+
+@needs_node
+def test_a_guests_page_never_shows_a_call_they_arent_invited_to(
+    client: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    guest, guest_id = guest_on_a_phone(client, provider)
     assert MARK in guest.get("/").text and MARK in guest.get("/stats").text and MARK not in guest.get("/me").text
     with Browser(guest, "/") as today:
         dinner = start(client)
@@ -346,3 +356,158 @@ def test_a_guests_page_never_shows_a_call_they_arent_invited_to(
         call.serve()
         call.wait(5 * CHECK)
         assert checks(call) == []
+
+
+# What a swap keeps (review of #473) --------------------------------------------------------------
+
+
+@needs_node
+def test_a_late_swap_keeps_the_newer_card_and_the_card_itself(admin: TestClient) -> None:
+    """A page held since its check doesn't swap in what it fetched then: a card's refresh, or the
+    member's own save, may be newer. It fetches the page again, and keeps every open card in place."""
+    event_id = start(admin)
+    card = f"event-{event_id}"
+    with Browser(admin, "/") as today:
+        today.wait(POLL)
+        today.serve()
+        today.wait(5)
+        today.touch("h1")  # 50 s: holds the page until 95 s
+        other = lunch(admin)
+        today.wait(10)  # 60 s: the check finds the new call, and waits
+        answer_check(today)
+        assert today.page["changed"].startswith(CHANGED)
+        assert submit(admin, f"/events/{event_id}/respond", {"status": "in"}).status_code == 303
+        today.wait(30)  # 90 s: the card's refresh shows the answer
+        today.serve()
+        polled = today.page["card_text"][card]
+        kept = today.page["serials"][card]
+        assert polled != "" and checks(today) == []
+        today.wait(5)  # 95 s: free, but what waited is 35 seconds old
+        answer_check(today)
+        assert set(today.page["cards"]) == {card, f"event-{other}"}
+        assert today.page["card_text"][card] == polled  # never back to how it was at 60 s
+        assert today.page["serials"][card] == kept  # the same card: a save on its way still lands
+
+
+@needs_node
+def test_a_save_makes_a_waiting_page_fetch_again(admin: TestClient) -> None:
+    """Refresh right after a save: the waiting page may not show it, so it's fetched first."""
+    with Browser(admin, "/") as today:
+        today.expand("details.today-action")
+        start(admin)
+        today.wait(CHECK)
+        answer_check(today)
+        assert today.page["changed"].startswith(CHANGED)
+        today._do("save_done")  # a save on the page worked
+        today.click("page-changed-refresh")
+        assert today.page["changed"].startswith(CHANGED) and len(checks(today)) == 1
+        answer_check(today)
+        assert today.page["changed"] == "" and len(today.page["cards"]) == 1
+
+
+@needs_node
+def test_a_draft_in_a_folded_form_holds_the_page_and_survives(admin: TestClient) -> None:
+    with Browser(admin, "/") as today:
+        today.type_in("input[name=free_text]", "Tacos al pastor")  # in Make an offer, folded away
+        event_id = start(admin)
+        today.wait(CHECK)
+        answer_check(today)
+        assert today.page["changed"].startswith(CHANGED) and today.page["cards"] == []
+        form = today.page["serials"]["details"]  # the last <details> on Today: Make an offer
+        today.click("page-changed-refresh")  # asked for: what didn't change stays, draft and all
+        assert today.page["cards"] == [f"event-{event_id}"]
+        assert today.page["values"] == {"free_text": "Tacos al pastor"}
+        assert today.page["serials"]["details"] == form  # the same form, not a copy
+
+
+@needs_node
+def test_a_new_den_state_alone_changes_in_place(admin: TestClient, clock: FakeClock) -> None:
+    """The den's state changes with the time of day: it replaces the old one in place, with no line
+    and no swap, even while the page is in use."""
+    with Browser(admin, "/") as today:
+        before = today.page["den_state"]
+        assert before is not None
+        today.wait(CHECK - 10)
+        today.touch("h1")
+        clock.advance(timedelta(hours=6))
+        today.wait(10)
+        answer_check(today)
+        after = today.page["den_state"]
+        assert after["serial"] != before["serial"] and after["period"] != before["period"]
+        assert today.page["changed"] == "" and today.page["processed"] == 0
+
+
+@needs_node
+def test_a_card_refresh_in_flight_delays_the_swap_quietly(admin: TestClient) -> None:
+    """Coming back runs the cards' refresh and the page's check together: a refresh still on its
+    way only delays the swap a moment, without saying the page changed."""
+    event_id = start(admin)
+    with Browser(admin, "/") as today:
+        today.wait(10)
+        today.hide()
+        other = lunch(admin)
+        today.wait(31)
+        today.show()
+        answer_check(today)  # the page answers before the card's refresh
+        assert today.page["changed"] == "" and today.page["cards"] == [f"event-{event_id}"]
+        today.serve()
+        today.wait(1)
+        assert set(today.page["cards"]) == {f"event-{event_id}", f"event-{other}"}
+        assert today.page["changed"] == "" and today.page["status"] == ""
+
+
+@needs_node
+def test_focus_on_refresh_holds_the_page_and_goes_to_the_page(admin: TestClient) -> None:
+    with Browser(admin, "/") as today:
+        today.expand("details.today-action")
+        start(admin)
+        today.wait(CHECK)
+        answer_check(today)
+        today.expand("details.today-action", open=False)
+        today.key("page-changed-refresh")  # a keyboard user tabs to Refresh
+        today.wait(3 * 5)
+        assert today.page["changed"].startswith(CHANGED)  # not taken away under their focus
+        assert today.page["focused"] == "page-changed-refresh"
+
+
+@needs_node
+def test_a_quiet_swap_keeps_focus_by_id_and_the_scroll(admin: TestClient) -> None:
+    meal = {"day": "2026-10-21", "slot": "dinner", "item_id": "1", "participant_ids": "1"}
+    assert submit(admin, "/history/meals", meal).status_code == 303
+    with Browser(admin, "/history") as history:
+        (first,) = re.findall(r'id="(meal-\d+)"', admin.get("/history").text)
+        history.scroll(640)
+        history.point(first)  # a tap put focus there, so it doesn't hold the page
+        assert submit(admin, "/history/meals", meal | {"day": "2026-10-20"}).status_code == 303
+        history.wait(CHECK)
+        answer_check(history)
+        assert history.page["changed"] == "" and history.page["processed"] == 1
+        assert history.page["focused"] == first  # the new copy of it
+        assert history.page["scrolled_to"] == [0, 640]
+
+
+@needs_node
+def test_a_check_that_takes_too_long_gives_up_and_waits_longer(admin: TestClient) -> None:
+    with Browser(admin, "/stats") as stats:
+        stats.wait(CHECK)
+        (check,) = checks(stats)
+        stats.wait(15)
+        assert stats.requests[check]["aborted"]
+        stats.wait(CHECK - 15)
+        assert checks(stats) == []  # twice as long: the next at 180 s
+        stats.wait(CHECK)
+        assert len(checks(stats)) == 1
+
+
+@needs_node
+def test_a_redirected_check_loads_the_page_again(client: TestClient, provider: FakeProvider) -> None:
+    """``fetch`` follows a redirect and says so: even when it lands on a page that checks, it isn't
+    this page any more. A guest's /stats/household goes to their /stats."""
+    guest, _ = guest_on_a_phone(client, provider)
+    with Browser(guest, "/stats", address="/stats/household") as stats:
+        stats.wait(CHECK)
+        (check,) = checks(stats)
+        response = stats.reach(check, follow=True)
+        assert response.history and MARK in response.text
+        stats.answer(check, response)
+        assert stats.went_to == "reload"

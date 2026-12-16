@@ -11,7 +11,9 @@
 //
 // Once a push shows, it tells every open Dinnerbell tab that something changed (#469), so a tab
 // that shows refreshes its cards and checks its page at once (app.js), and a hidden one as soon
-// as it shows. The message is only that: nothing of the notification goes with it.
+// as it shows. The message is only that: nothing of the notification goes with it. Safari 18.4
+// and later show a declarative push without "mutable": true by themselves, without running this,
+// so their tabs keep to their own check.
 (function () {
   "use strict";
 

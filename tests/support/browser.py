@@ -78,7 +78,9 @@ class Browser:
     (``"same"`` key or ``"other"``), ``endpoint``, ``p256dh``, ``auth``, ``later_days_ago`` (when
     Not now was tapped) or ``later`` (what's stored for it), and ``private`` (storage throws)."""
 
-    def __init__(self, client: TestClient, path: str, *, device: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, client: TestClient, path: str, *, device: dict[str, Any] | None = None, address: str | None = None
+    ) -> None:
         assert NODE is not None, "These tests run app.js, so they need Node on the path."
         self.client = client
         page = client.get(path)
@@ -93,7 +95,9 @@ class Browser:
         self.state: dict[str, Any] = {}
         self.done: set[int] = set()
         script = client.get("/static/push.js" if device else "/static/app.js").text
-        self._do("open", page=_tree(page.text), script=script, path=path, device=device)
+        # address: where the browser says it is, when that's not where the page came from, as for a
+        # page that has since begun to redirect.
+        self._do("open", page=_tree(page.text), script=script, path=address or path, device=device)
 
     def __enter__(self) -> Self:
         return self
@@ -150,6 +154,21 @@ class Browser:
     def touch(self, selector: str) -> None:
         """Tap or click the first element ``selector`` finds, such as ``h1``."""
         self._do("touch", selector=selector)
+
+    def type_in(self, selector: str, text: str) -> None:
+        """Type ``text`` into the first field ``selector`` finds."""
+        self._do("typein", selector=selector, text=text)
+
+    def point(self, element_id: str) -> None:
+        """A pointer lands on the element with this id, which takes focus, without a click."""
+        self._do("point", id=element_id)
+
+    def key(self, element_id: str) -> None:
+        """A keyboard or screen reader moves focus to the element with this id."""
+        self._do("key", id=element_id)
+
+    def scroll(self, y: int) -> None:
+        self._do("scroll", y=y)
 
     def expand(self, selector: str, *, open: bool = True) -> None:
         """Open (or close) the first ``<details>`` ``selector`` finds."""
@@ -209,21 +228,31 @@ class Browser:
         """The requests nobody has answered, dropped, or given up on, oldest first."""
         return [i for i, r in enumerate(self.requests) if i not in self.done and not r["aborted"]]
 
-    def reach(self, request: int) -> httpx.Response:
-        """Let the app act on a request. The page hears nothing until ``answer``."""
+    def reach(self, request: int, *, follow: bool = False) -> httpx.Response:
+        """Let the app act on a request. The page hears nothing until ``answer``. With ``follow``,
+        redirects are followed, as ``fetch`` follows them, and the answer says it was redirected."""
         sent = self.requests[request]
         headers = dict(sent["headers"])
         if sent["method"] == "POST":
             headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8"
         url = urlsplit(sent["url"])
         where = url.path + (f"?{url.query}" if url.query else "")
-        return self.client.request(sent["method"], where, content=sent["body"], headers=headers)
+        return self.client.request(
+            sent["method"], where, content=sent["body"], headers=headers, follow_redirects=follow
+        )
 
     def answer(self, request: int, response: httpx.Response) -> None:
         self.done.add(request)
         kind = response.headers.get("content-type", "")
         body = json.dumps(_tree(response.text)) if kind.startswith("text/html") else response.text
-        self._do("answer", id=request, status=response.status_code, type=kind, body=body)
+        self._do(
+            "answer",
+            id=request,
+            status=response.status_code,
+            type=kind,
+            body=body,
+            redirected=bool(response.history),
+        )
 
     def drop(self, request: int) -> None:
         """The connection fails. Whether the app acted on it first is up to the test."""

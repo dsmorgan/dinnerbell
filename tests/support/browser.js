@@ -68,10 +68,14 @@ class Node extends Target {
   get parentNode() {
     return this.parent;
   }
+  /** Leaving the page takes focus with it, to the body, as a browser does. */
   remove() {
     if (this.parent) {
+      const focused = document && document.activeElement;
+      const hadFocus = focused && this.isConnected && (focused === this || (this.contains && this.contains(focused)));
       this.parent.childNodes = this.parent.childNodes.filter((child) => child !== this);
       this.parent = null;
+      if (hadFocus) document.activeElement = document.body;
     }
   }
   get isConnected() {
@@ -86,6 +90,9 @@ function escape(text) {
 }
 
 class Text extends Node {
+  get nodeType() {
+    return 3;
+  }
   constructor(data) {
     super();
     Object.assign(this, { data: String(data), parent: null });
@@ -137,6 +144,9 @@ class Element extends Node {
   }
   get tagName() {
     return this.tag.toUpperCase();
+  }
+  get nodeType() {
+    return 1;
   }
   get textContent() {
     return this.childNodes.map((child) => child.textContent).join("");
@@ -619,6 +629,38 @@ const commands = {
     if (!at) throw new Error(`no ${selector} to touch`);
     fire(at, "click");
   },
+  /** Type ``text`` into the first field ``selector`` finds. */
+  typein({ selector, text }) {
+    const at = document.querySelector(selector);
+    if (!at) throw new Error(`no ${selector} to type in`);
+    at.value = text;
+  },
+  /** A pointer focuses the element with ``id`` (pressed and lifted, no click), as a tap that
+   * lands on a button before a click would. */
+  point({ id }) {
+    const at = document.getElementById(id);
+    if (!at) throw new Error(`no ${id} to point at`);
+    fire(at, "pointerdown");
+    at.focus();
+    fire(at, "pointerup");
+  },
+  /** Focus the element with ``id``, as a keyboard or screen reader would. */
+  key({ id }) {
+    const at = document.getElementById(id);
+    if (!at) throw new Error(`no ${id} to focus`);
+    at.focus();
+    fire(at, "keydown");
+  },
+  /** A save on the page worked, as HTMX reports one. */
+  save_done() {
+    const main = document.getElementById("content");
+    main.dispatchEvent(
+      new CustomEvent("htmx:afterRequest", { bubbles: true, detail: { xhr: { status: 200 }, requestConfig: { verb: "post" }, target: main } })
+    );
+  },
+  scroll({ y }) {
+    window.scrollY = y;
+  },
   /** Open or close the first <details> ``selector`` finds. */
   expand({ selector, open }) {
     const at = document.querySelector(selector);
@@ -626,10 +668,10 @@ const commands = {
     if (open) at.setAttribute("open", "");
     else at.removeAttribute("open");
   },
-  answer({ id, status, type, body }) {
+  answer({ id, status, type, body, redirected }) {
     requests[id].resolve({
       ok: status >= 200 && status < 300,
-      redirected: false,
+      redirected: Boolean(redirected),
       status,
       headers: { get: (name) => (name.toLowerCase() === "content-type" ? type : null) },
       text: async () => body,
@@ -675,12 +717,23 @@ function pageState() {
     den: den ? den.serial : null,
     text: main ? main.textContent.replace(/\s+/g, " ").trim() : "",
     cards: main ? main.querySelectorAll(".event").map((card) => card.id) : [],
+    // Each card's text and which element it is, so a test can tell a card kept from one replaced.
+    card_text: Object.fromEntries((main ? main.querySelectorAll(".event") : []).map((card) => [card.id, card.textContent.replace(/\s+/g, " ").trim()])),
+    serials: Object.fromEntries((main ? main.querySelectorAll(".event, #den-state, details") : []).map((one) => [one.id || one.tag, one.serial])),
+    den_state: (() => {
+      const state = document.getElementById("den-state");
+      return state ? { serial: state.serial, period: state.getAttribute("data-period") } : null;
+    })(),
     changed: line && !line.hidden ? line.textContent : "",
     status: status ? status.textContent : "",
     focused: document.activeElement ? document.activeElement.id || document.activeElement.tag : null,
     hidden: Boolean(document.hidden),
     listening: Boolean(window.navigator.serviceWorker && window.navigator.serviceWorker.started),
     processed: window.htmx ? window.htmx.processed || 0 : 0,
+    scrolled_to: window.scrolledTo || null,
+    values: Object.fromEntries(
+      (main ? main.querySelectorAll("input") : []).filter((input) => input.typed !== undefined).map((input) => [input.name, input.value])
+    ),
   };
 }
 
