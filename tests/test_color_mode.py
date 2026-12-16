@@ -50,11 +50,11 @@ def test_auto_is_the_default_and_the_page_follows_the_device(
     assert 'action="/me/color-mode" class="card stack" id="color-mode"' in prefs
     assert 'name="mode" value="auto" checked' in card(prefs)
     assert card(prefs).count(" checked") == 1
-    # Auto first, said to follow the device, and the card sits beside fun mode, after the ratings
-    # with the other settings (#447).
+    # Auto first, said to follow the device, and the card sits beside fun mode, before the vetoes
+    # and the long lists (#457).
     assert card(prefs).index('value="auto"') < card(prefs).index('value="light"') < card(prefs).index('value="dark"')
     assert "Auto matches your device" in card(prefs)
-    assert prefs.index("<h2>How it works</h2>") < prefs.index('id="fun-mode"') < prefs.index('id="color-mode"')
+    assert prefs.index('id="fun-mode"') < prefs.index('id="color-mode"') < prefs.index("<h2>How it works</h2>")
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])

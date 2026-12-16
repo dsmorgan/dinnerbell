@@ -48,7 +48,6 @@
   <ul class="badge-list recent-badges">
     {% for r in household.recent %}{% set on = r.award.awarded_at|local_date(tz) %}<li><strong>{{ r.member_name }}</strong> {{ badge_chip(r.award.badge.value, r.award.tier.value) }} <time class="small muted" datetime="{{ on.isoformat() }}">{{ on|day }}</time></li>{% endfor %}
   </ul>
-  <p class="small muted">Newest first.</p>
   {% else %}
   <p class="small muted">No new badges yet. The next one is a meal away.</p>
   {% endif %}

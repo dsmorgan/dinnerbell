@@ -632,7 +632,7 @@ def test_preferences_lists_my_devices_and_signs_one_out(
     for line in cards.split('<li class="device"')[1:]:
         line = line.split("</li>", 1)[0]
         assert "/sign-out" in line and '<button type="submit" class="button small">Sign out</button>' in line
-    assert html.index("<h2>How it works</h2>") < html.index('id="devices"')
+    assert html.index('id="devices"') < html.index('id="vetoes"') < html.index("<h2>How it works</h2>")
     by_label = {s.device: s for s in sessions_of(migrated, sam)}
     for session in by_label.values():
         assert session.public_id not in (session.id,) and len(session.public_id) == 22

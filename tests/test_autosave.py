@@ -425,8 +425,8 @@ def test_every_setting_saves_itself_and_keeps_a_button_without_scripts(
     for who in (sam, member(migrated, ADMIN_EMAIL).id):
         submit(client, f"/admin/members/{who}/slack", {"slack_user_id": f"U0MEMBER{who}"})
     base = f"/admin/members/{sam}/preferences"
-    own = ["/me", "/preferences/settings", "/preferences/notify", "/me/fun", "/me/color-mode"]
-    theirs = [f"{base}/needs", f"{base}/settings", f"{base}/notify", f"{base}/fun", f"{base}/color-mode"]
+    own = ["/preferences/notify", "/me/fun", "/me/color-mode", "/me", "/preferences/settings"]
+    theirs = [f"{base}/notify", f"{base}/fun", f"{base}/color-mode", f"{base}/needs", f"{base}/settings"]
     for path, actions_ in (("/preferences", own), (base, theirs)):
         html = client.get(path).text
         # The line names the one card with a button of its own (#447).
