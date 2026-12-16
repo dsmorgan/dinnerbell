@@ -178,7 +178,7 @@ While **Dinnerbone's weather** on **Admin** > **Web app** is on, Dinnerbell asks
 | Host | For |
 |---|---|
 | `geocoding-api.open-meteo.com` | Finding the place for a postal code, once each time an admin saves it |
-| `api.open-meteo.com` | The current weather there, with today's and tomorrow's forecast in the same request, every 1 to 3 hours |
+| `api.open-meteo.com` | The current weather there, with the next 3 days' forecast in the same request, every 1 to 3 hours |
 
 Dinnerbell calls only these hosts, at addresses it builds itself, directly, as [Outbound connections](#outbound-connections) describes, and connects to neither while local weather is off, the default. If it can't reach them, the den shows the season's weather, and the log says `local weather failed; the den shows the seasonal weather` once, with the reason, until it recovers. Open-Meteo's free API is for non-commercial use: check that its terms fit your install.
 

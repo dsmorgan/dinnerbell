@@ -84,6 +84,8 @@ from tests.test_auth_flow import member, rows
 from tests.test_web_app import audits
 
 CHICAGO = "America/Chicago"
+NOW = datetime(2026, 10, 22, 18, 0, tzinfo=UTC)
+"""The fake clock's start."""
 STATIC = Path(__file__).resolve().parents[1] / "src" / "dinnerbell" / "web" / "static"
 FUN_CSS = (STATIC / "fun.css").read_text()
 FUN_JS = (STATIC / "fun.js").read_text()
@@ -373,7 +375,7 @@ def test_invalid_postal_codes_are_refused(code: str, country: str, message: str)
 
 def test_only_https_to_the_two_hosts_on_443() -> None:
     assert {GEOCODING_HOST, FORECAST_HOST} == ALLOWED_HOSTS
-    assert check_url(forecast_url(40.12, -75.24, CHICAGO)).startswith(f"https://{FORECAST_HOST}/v1/forecast?")
+    assert check_url(forecast_url(40.12, -75.24)).startswith(f"https://{FORECAST_HOST}/v1/forecast?")
     assert check_url(geocoding_url("12345", "US")).startswith(f"https://{GEOCODING_HOST}/v1/search?")
     for url in (
         f"http://{FORECAST_HOST}/v1/forecast",
@@ -389,11 +391,13 @@ def test_only_https_to_the_two_hosts_on_443() -> None:
         assert caught.value.reason is WeatherFailure.REFUSED, url
 
 
-def test_the_forecast_sends_only_rounded_coordinates_and_the_time_zone() -> None:
-    """One request for everything (#474): current conditions, and today's and tomorrow's days and
-    hours, in the household's time zone."""
-    params = httpx.URL(forecast_url(40.1234, -75.2468, CHICAGO)).params
-    assert (params["latitude"], params["longitude"], params["timezone"]) == ("40.1", "-75.2", CHICAGO)
+def test_the_forecast_sends_only_rounded_coordinates() -> None:
+    """One request for everything (#474): current conditions, and the next 3 days and their hours,
+    in Unix seconds, with days in the place's own time zone, which Open-Meteo works out from the
+    coordinates. Nothing about the household but the rounded place."""
+    params = httpx.URL(forecast_url(40.1234, -75.2468)).params
+    assert (params["latitude"], params["longitude"]) == ("40.1", "-75.2")
+    assert (params["timezone"], params["timeformat"]) == ("auto", "unixtime")
     assert set(params) == {
         "latitude",
         "longitude",
@@ -404,9 +408,10 @@ def test_the_forecast_sends_only_rounded_coordinates_and_the_time_zone() -> None
         "temperature_unit",
         "wind_speed_unit",
         "precipitation_unit",
+        "timeformat",
         "timezone",
     }
-    assert params["forecast_days"] == "2"
+    assert params["forecast_days"] == "3"
     assert params["current"].split(",") == [
         "weather_code",
         "temperature_2m",
@@ -444,7 +449,7 @@ async def test_requests_carry_no_cookies_and_a_fixed_user_agent() -> None:
 
     weather = fetcher(handler)
     assert await weather.geocode("12345", "US") == ROUNDED
-    assert await weather.forecast(ROUNDED, CHICAGO) == Reading(Observation(95, 12.5, 8.0), None)
+    assert await weather.forecast(ROUNDED, NOW) == Reading(Observation(95, 12.5, 8.0), None)
     assert [r.url.scheme for r in seen] == ["https", "https"]
     for request in seen:
         assert request.headers["user-agent"] == USER_AGENT == HEADERS["User-Agent"]
@@ -463,7 +468,7 @@ async def failure_of(response: httpx.Response | Exception, **kwargs: Any) -> tup
         return response
 
     with pytest.raises(WeatherError) as caught:
-        await fetcher(handler, **kwargs).forecast(ROUNDED, CHICAGO)
+        await fetcher(handler, **kwargs).forecast(ROUNDED, NOW)
     return caught.value.reason, len(calls)
 
 
@@ -510,7 +515,7 @@ async def test_a_hung_answer_times_out() -> None:
         raise AssertionError("unreachable")  # pragma: no cover
 
     with pytest.raises(WeatherError) as caught:
-        await fetcher(hang, deadline=0.05).forecast(ROUNDED, CHICAGO)
+        await fetcher(hang, deadline=0.05).forecast(ROUNDED, NOW)
     assert caught.value.reason is WeatherFailure.TIMEOUT
 
 
@@ -783,7 +788,7 @@ def test_a_source_that_never_answers_cant_hold_the_job(
         async def geocode(self, postal_code: str, country: str) -> Place:  # pragma: no cover - not asked
             raise AssertionError
 
-        async def forecast(self, place: Place, timezone: str) -> Reading:
+        async def forecast(self, place: Place, now: datetime) -> Reading:
             await asyncio.Event().wait()
             raise AssertionError("unreachable")  # pragma: no cover
 
@@ -804,7 +809,7 @@ def test_a_fetch_that_ends_after_it_was_turned_off_changes_nothing(
         async def geocode(self, postal_code: str, country: str) -> Place:  # pragma: no cover - not asked
             raise AssertionError
 
-        async def forecast(self, place: Place, timezone: str) -> Reading:
+        async def forecast(self, place: Place, now: datetime) -> Reading:
             async with jobs.sessionmaker() as db:
                 from dinnerbell.db.local_weather import LocalWeatherRepository
 
@@ -972,7 +977,7 @@ def test_a_hung_fetch_never_holds_up_a_page(admin: TestClient, open_meteo: FakeO
         async def geocode(self, postal_code: str, country: str) -> Place:  # pragma: no cover - not asked
             raise AssertionError
 
-        async def forecast(self, place: Place, timezone: str) -> Reading:
+        async def forecast(self, place: Place, now: datetime) -> Reading:
             started.set()
             await asyncio.Event().wait()
             raise AssertionError("unreachable")  # pragma: no cover

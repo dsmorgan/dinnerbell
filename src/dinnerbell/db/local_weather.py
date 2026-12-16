@@ -53,7 +53,7 @@ def _entity(row: LocalWeatherRow) -> LocalWeather:
         next_fetch_at=row.next_fetch_at,
         failing_since=row.failing_since,
         failure=failure,
-        forecast=None if row.forecast is None else forecast_from_json(row.forecast),
+        forecast=None if row.forecast is None else forecast_from_json(row.forecast, row.observed_at),
     )
 
 

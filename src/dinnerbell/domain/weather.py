@@ -5,7 +5,7 @@
 cold, or windy). The seasonal choice is in ``domain.fun``; this module maps Open-Meteo's answer
 to the same small set, and holds the rules for asking: which postal codes are valid, which hosts
 Dinnerbell may call, how big an answer may be, how often to refresh, and how long an answer
-stays good. It also checks the forecast that comes in the same answer, today's and tomorrow's
+stays good. It also checks the forecast that comes in the same answer, the next 3 days'
 summaries and hours, for the assistant (#474, ADR 0014). It does no I/O:
 ``services.local_weather`` does the asking.
 """
@@ -15,12 +15,11 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dinnerbell.domain.fetch_policy import FetchError, parse_target
 
@@ -149,7 +148,7 @@ class Observation:
     feels_like_c: float | None = None
     humidity_percent: float | None = None
     precipitation_mm: float | None = None
-    """In the 15 minutes before the answer."""
+    """Over the answer's recent interval (its ``current.interval``, usually 15 minutes)."""
 
 
 def weather_for(observation: Observation) -> Weather | None:
@@ -248,16 +247,22 @@ def parse_current(answer: object) -> Observation:
 
 # The forecast (#474) --------------------------------------------------------------------------
 
-MAX_DAYS = 2
-"""Today and tomorrow, in the household's time zone."""
-MAX_HOURS = 49
-"""Both days' hours, one more for a day when the clocks go back."""
+MAX_DAYS = 3
+"""Today, tomorrow, and the day after, in the place's time zone, so that tomorrow is still there
+after midnight until the next refresh."""
+MAX_HOURS = MAX_DAYS * 24 + 1
+"""Every hour of those days, and one more for a day of 25 hours when the clocks go back."""
+BEFORE = timedelta(days=1)
+AFTER = timedelta(days=3)
+"""A day or an hour counts only from ``BEFORE`` the time it was fetched to ``AFTER`` it: the days
+asked for fall inside, and a time far outside makes no sense."""
+MAX_OFFSET = timedelta(hours=18)
 _TIME_LENGTH = 32
 
 
 @dataclass(frozen=True, slots=True)
 class DayForecast:
-    """One day's summary, a day in the household's time zone."""
+    """One day's summary, a day in the place's time zone."""
 
     day: date
     code: int
@@ -281,8 +286,7 @@ class HourForecast:
 
 @dataclass(frozen=True, slots=True)
 class Forecast:
-    """Today's and tomorrow's summaries and hours, each in time order. Either can be empty, not
-    both."""
+    """The days' summaries and hours, each in time order. Either can be empty, not both."""
 
     days: tuple[DayForecast, ...]
     hours: tuple[HourForecast, ...]
@@ -297,33 +301,54 @@ class Reading:
     forecast: Forecast | None
 
 
-def _zone(timezone: str) -> ZoneInfo | None:
+def _epoch(value: object) -> datetime | None:
+    """Unix seconds, as Open-Meteo sends every time with ``timeformat=unixtime``, as UTC."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
     try:
-        return ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError):
+        return datetime.fromtimestamp(value, UTC)
+    except (OverflowError, OSError, ValueError):
         return None
 
 
-def _local_day(value: object) -> date | None:
+def _offset(answer: dict[str, object]) -> timedelta | None:
+    """The answer's ``utc_offset_seconds``: the place's offset from UTC, for its days' dates."""
+    seconds = answer.get("utc_offset_seconds")
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or abs(seconds) > MAX_OFFSET.total_seconds():
+        return None
+    return timedelta(seconds=seconds)
+
+
+def _date_of(midnight: datetime | None, offset: timedelta | None) -> date | None:
+    """A daily ``time``'s date. Open-Meteo sends the day's local midnight in Unix seconds, to read
+    with ``utc_offset_seconds``; reading it at noon finds the day even when the offset is an hour
+    off, as around a change of clocks."""
+    if midnight is None or offset is None:
+        return None
+    try:
+        return (midnight + offset + timedelta(hours=12)).date()
+    except OverflowError:
+        return None
+
+
+def _stored_instant(value: object) -> datetime | None:
+    """An ISO 8601 time with its offset, as ``forecast_to_json`` writes them, as UTC."""
+    if not isinstance(value, str) or len(value) > _TIME_LENGTH:
+        return None
+    try:
+        at = datetime.fromisoformat(value)
+        return None if at.tzinfo is None else at.astimezone(UTC)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _stored_day(value: object) -> date | None:
     if not isinstance(value, str) or len(value) != 10:
         return None
     try:
         return date.fromisoformat(value)
     except ValueError:
         return None
-
-
-def _instant(value: object, zone: tzinfo) -> datetime | None:
-    """An ISO 8601 time as UTC: a naive one is in ``zone``, as Open-Meteo sends them."""
-    if not isinstance(value, str) or len(value) > _TIME_LENGTH:
-        return None
-    try:
-        at = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=zone)
-    return at.astimezone(UTC)
 
 
 def _columns(block: object, names: tuple[str, ...]) -> list[dict[str, object]]:
@@ -390,11 +415,23 @@ def _hour(at: datetime | None, code: object, temperature: object, chance: object
     )
 
 
-def _forecast(days: list[DayForecast | None], hours: list[HourForecast | None]) -> Forecast | None:
-    """The days and hours that made sense, each in order, one of each day or hour, at most
-    ``MAX_DAYS`` and ``MAX_HOURS``; None when neither has any."""
-    by_day = {d.day: d for d in days if d is not None}
-    by_hour = {h.at: h for h in hours if h is not None}
+def _forecast(
+    days: list[DayForecast | None], hours: list[HourForecast | None], fetched_at: datetime
+) -> Forecast | None:
+    """The days and hours that made sense, within ``BEFORE`` and ``AFTER`` of ``fetched_at``, each
+    in order, one of each day or hour, at most ``MAX_DAYS`` and ``MAX_HOURS``; None when neither
+    has any. A sunrise or sunset outside that window is None."""
+    first, last = fetched_at - BEFORE, fetched_at + AFTER
+
+    def within(at: datetime | None) -> datetime | None:
+        return at if at is not None and first <= at <= last else None
+
+    by_day = {
+        d.day: replace(d, sunrise=within(d.sunrise), sunset=within(d.sunset))
+        for d in days
+        if d is not None and first.date() <= d.day <= last.date()
+    }
+    by_hour = {h.at: h for h in hours if h is not None and within(h.at) is not None}
     kept_days = tuple(by_day[k] for k in sorted(by_day))[:MAX_DAYS]
     kept_hours = tuple(by_hour[k] for k in sorted(by_hour))[:MAX_HOURS]
     if not kept_days and not kept_hours:
@@ -402,39 +439,43 @@ def _forecast(days: list[DayForecast | None], hours: list[HourForecast | None]) 
     return Forecast(kept_days, kept_hours)
 
 
-def parse_forecast(answer: object, timezone: str) -> Forecast | None:
-    """The ``daily`` and ``hourly`` blocks of a forecast answer, asked for in ``timezone``, or
-    None when neither has a day or an hour that makes sense. Never raises: a missing or bad
-    forecast leaves the current conditions to stand alone. A day, or an hour, whose time, code,
-    or temperature makes no sense is left out; its chance of precipitation, total, sunrise, or
-    sunset is None when it makes no sense."""
-    zone = _zone(timezone)
-    if zone is None or not isinstance(answer, dict):
+def parse_forecast(answer: object, fetched_at: datetime) -> Forecast | None:
+    """The ``daily`` and ``hourly`` blocks of a forecast answer asked for with
+    ``timeformat=unixtime`` at ``fetched_at``, or None when neither has a day or an hour that makes
+    sense. Never raises: a missing or bad forecast leaves the current conditions to stand alone. A
+    day, or an hour, whose time, code, or temperature makes no sense, or whose time is far from
+    ``fetched_at``, is left out; its chance of precipitation, total, sunrise, or sunset is None
+    when it makes no sense. Days need the answer's ``utc_offset_seconds``; hours don't."""
+    if not isinstance(answer, dict):
         return None
-    days = [
-        _day(
-            _local_day(row["time"]),
-            row["weather_code"],
-            row["temperature_2m_max"],
-            row["temperature_2m_min"],
-            row["precipitation_probability_max"],
-            row["precipitation_sum"],
-            _instant(row["sunrise"], zone),
-            _instant(row["sunset"], zone),
-        )
-        for row in _columns(answer.get("daily"), DAILY)
-    ]
-    hours = [
-        _hour(_instant(row["time"], zone), row["weather_code"], row["temperature_2m"], row["precipitation_probability"])
-        for row in _columns(answer.get("hourly"), HOURLY)
-    ]
-    return _forecast(days, hours)
+    try:
+        offset = _offset(answer)
+        days = [
+            _day(
+                _date_of(_epoch(row["time"]), offset),
+                row["weather_code"],
+                row["temperature_2m_max"],
+                row["temperature_2m_min"],
+                row["precipitation_probability_max"],
+                row["precipitation_sum"],
+                _epoch(row["sunrise"]),
+                _epoch(row["sunset"]),
+            )
+            for row in _columns(answer.get("daily"), DAILY)
+        ]
+        hours = [
+            _hour(_epoch(row["time"]), row["weather_code"], row["temperature_2m"], row["precipitation_probability"])
+            for row in _columns(answer.get("hourly"), HOURLY)
+        ]
+        return _forecast(days, hours, fetched_at)
+    except (OverflowError, OSError, ValueError):  # a time at the edge of what datetime holds
+        return None
 
 
-def parse_reading(answer: object, timezone: str) -> Reading:
+def parse_reading(answer: object, fetched_at: datetime) -> Reading:
     """A whole forecast answer: the current conditions (``parse_current``, which raises when they
     make no sense) and the forecast (``parse_forecast``, which never does)."""
-    return Reading(parse_current(answer), parse_forecast(answer, timezone))
+    return Reading(parse_current(answer), parse_forecast(answer, fetched_at))
 
 
 def forecast_to_json(forecast: Forecast) -> dict[str, Any]:
@@ -469,43 +510,56 @@ def forecast_to_json(forecast: Forecast) -> dict[str, Any]:
     }
 
 
-def forecast_from_json(stored: object) -> Forecast | None:
-    """What ``forecast_to_json`` stored, checked again as an answer is: a day or an hour that
-    makes no sense is left out, and anything else that isn't the shape stored is None."""
-    if not isinstance(stored, dict):
+def forecast_from_json(stored: object, fetched_at: datetime | None) -> Forecast | None:
+    """What ``forecast_to_json`` stored for an answer fetched at ``fetched_at``, checked again as
+    an answer is, the window included: a day or an hour that makes no sense is left out, and
+    anything else that isn't the shape stored, or has no ``fetched_at``, is None. Never raises."""
+    if not isinstance(stored, dict) or fetched_at is None:
         return None
     days, hours = stored.get("days"), stored.get("hours")
     if not isinstance(days, list) or not isinstance(hours, list):
         return None
-    zone = UTC
 
     def field(entry: object, name: str) -> object:
         return entry.get(name) if isinstance(entry, dict) else None
 
-    return _forecast(
-        [
-            _day(
-                _local_day(field(d, "day")),
-                field(d, "code"),
-                field(d, "high_c"),
-                field(d, "low_c"),
-                field(d, "precipitation_chance"),
-                field(d, "precipitation_mm"),
-                _instant(field(d, "sunrise"), zone),
-                _instant(field(d, "sunset"), zone),
-            )
-            for d in days
-        ],
-        [
-            _hour(
-                _instant(field(h, "at"), zone),
-                field(h, "code"),
-                field(h, "temperature_c"),
-                field(h, "precipitation_chance"),
-            )
-            for h in hours
-        ],
-    )
+    try:
+        return _forecast(
+            [
+                _day(
+                    _stored_day(field(d, "day")),
+                    field(d, "code"),
+                    field(d, "high_c"),
+                    field(d, "low_c"),
+                    field(d, "precipitation_chance"),
+                    field(d, "precipitation_mm"),
+                    _stored_instant(field(d, "sunrise")),
+                    _stored_instant(field(d, "sunset")),
+                )
+                for d in days
+            ],
+            [
+                _hour(
+                    _stored_instant(field(h, "at")),
+                    field(h, "code"),
+                    field(h, "temperature_c"),
+                    field(h, "precipitation_chance"),
+                )
+                for h in hours
+            ],
+            fetched_at,
+        )
+    except (OverflowError, ValueError):  # a fetched_at at the edge of what datetime holds
+        return None
+
+
+IMPERIAL = frozenset({"US", "LR", "MM"})
+"""Countries that use °F and miles: the United States, Liberia, and Myanmar."""
+
+
+def units(country: str) -> str:
+    """``imperial`` for a country in ``IMPERIAL``, else ``metric``: what the assistant answers in."""
+    return "imperial" if country.upper() in IMPERIAL else "metric"
 
 
 def fahrenheit(celsius: float) -> float:
@@ -628,10 +682,11 @@ CURRENT = (
 )
 
 
-def forecast_url(latitude: float, longitude: float, timezone: str) -> str:
-    """Current conditions at a rounded place, with today's and tomorrow's summaries and hours
-    (#474), in °C, km/h, and mm. Days and hours are in ``timezone``, the household's: one request
-    for all of it."""
+def forecast_url(latitude: float, longitude: float) -> str:
+    """Current conditions at a rounded place, with ``MAX_DAYS`` days' summaries and hours (#474),
+    in °C, km/h, and mm: one request for all of it. Times come in Unix seconds, and days in the
+    place's own time zone, which Open-Meteo works out from the coordinates (``timezone=auto``), so
+    the request carries nothing about the household but the rounded place."""
     query = urlencode(
         {
             "latitude": f"{round_coordinate(latitude):.1f}",
@@ -643,7 +698,8 @@ def forecast_url(latitude: float, longitude: float, timezone: str) -> str:
             "temperature_unit": "celsius",
             "wind_speed_unit": "kmh",
             "precipitation_unit": "mm",
-            "timezone": timezone,
+            "timeformat": "unixtime",
+            "timezone": "auto",
         }
     )
     return f"https://{FORECAST_HOST}/v1/forecast?{query}"

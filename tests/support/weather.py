@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -62,32 +64,50 @@ class FakeOpenMeteo:
         return [r for r in self.requests if r.url.host == GEOCODING_HOST]
 
 
-DAYS = ("2026-10-22", "2026-10-23")
-"""Today and tomorrow in Chicago, at the fake clock's start (1 PM on Oct 22, 2026, CDT)."""
+CHICAGO = ZoneInfo("America/Chicago")
+FIRST_DAY = date(2026, 10, 22)
+"""Today in Chicago at the fake clock's start (1 PM on Oct 22, 2026, CDT)."""
 
 
-def with_forecast(code: int = 61, temperature: float = 12.5, wind: float = 8.0) -> dict[str, Any]:
-    """A whole answer (#474), as Open-Meteo sends it for ``timezone=America/Chicago``: current
-    conditions in full, both days, and every hour of both, in local time. Hour ``h`` of either
-    day is ``h`` °C, its chance of precipitation ``h`` * 4 %, and rain from 5 PM on today, else
-    overcast."""
+def epoch(at: datetime) -> int:
+    return int(at.timestamp())
+
+
+def with_forecast(
+    code: int = 61, temperature: float = 12.5, wind: float = 8.0, *, first_day: date = FIRST_DAY, days: int = 3
+) -> dict[str, Any]:
+    """A whole answer (#474), as Open-Meteo sends it for a place in Chicago with
+    ``timezone=auto`` and ``timeformat=unixtime``: current conditions in full, ``days`` days from
+    ``first_day``, and every hour of them, as consecutive Unix seconds. ``utc_offset_seconds`` is
+    the offset at the first day's midnight, as Open-Meteo gives one per answer. Each hour's
+    temperature is its local hour in °C, its chance of precipitation 4 % an hour, and it rains
+    from 5 PM on the first day, else it's overcast."""
     answer = current(code, temperature, wind)
     answer["current"] |= {"apparent_temperature": 10.0, "relative_humidity_2m": 81, "precipitation": 0.4}
+    midnights = [datetime.combine(first_day + timedelta(days=n), time(0), CHICAGO) for n in range(days)]
+    offset = midnights[0].utcoffset()
+    assert offset is not None
+    answer["utc_offset_seconds"] = int(offset.total_seconds())
     answer["daily"] = {
-        "time": list(DAYS),
-        "weather_code": [61, 3],
-        "temperature_2m_max": [14.2, 18.0],
-        "temperature_2m_min": [6.1, 7.5],
-        "precipitation_probability_max": [80, 10],
-        "precipitation_sum": [4.2, 0.0],
-        "sunrise": ["2026-10-22T07:12", "2026-10-23T07:13"],
-        "sunset": ["2026-10-22T18:10", "2026-10-23T18:08"],
+        "time": [epoch(m) for m in midnights],
+        "weather_code": [61] + [3] * (days - 1),
+        "temperature_2m_max": [14.2, 18.0] + [16.0] * (days - 2),
+        "temperature_2m_min": [6.1, 7.5] + [5.0] * (days - 2),
+        "precipitation_probability_max": [80, 10] + [0] * (days - 2),
+        "precipitation_sum": [4.2, 0.0] + [0.0] * (days - 2),
+        "sunrise": [epoch(m.replace(hour=7, minute=12)) for m in midnights],
+        "sunset": [epoch(m.replace(hour=18, minute=10)) for m in midnights],
     }
-    hours = [(day, hour) for day in DAYS for hour in range(24)]
+    end = datetime.combine(first_day + timedelta(days=days), time(0), CHICAGO).astimezone(UTC)
+    at, instants = midnights[0].astimezone(UTC), []
+    while at < end:
+        instants.append(at)
+        at += timedelta(hours=1)
+    local = [i.astimezone(CHICAGO) for i in instants]
     answer["hourly"] = {
-        "time": [f"{day}T{hour:02}:00" for day, hour in hours],
-        "temperature_2m": [float(hour) for _, hour in hours],
-        "precipitation_probability": [hour * 4 for _, hour in hours],
-        "weather_code": [61 if day == DAYS[0] and hour >= 17 else 3 for day, hour in hours],
+        "time": [epoch(i) for i in instants],
+        "temperature_2m": [float(t.hour) for t in local],
+        "precipitation_probability": [t.hour * 4 for t in local],
+        "weather_code": [61 if t.date() == first_day and t.hour >= 17 else 3 for t in local],
     }
     return answer

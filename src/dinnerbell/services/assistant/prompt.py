@@ -117,7 +117,7 @@ or a Slack mention's; never make one up. Call look_up_my_meals before editing or
 Weather. look_up_weather gives the household's local weather as Dinnerbell last updated it, when an \
 admin has turned it on. Call it when the member asks about the weather, or when the weather would \
 change your answer, such as rain at a pickup time or a hot or cold day when you suggest meals; \
-otherwise leave the weather out. Use the units the place's country uses, say how old a stale \
+otherwise leave the weather out. Answer in the units its units field names, say how old a stale \
 update is, and when it's off, say an admin can turn it on in Admin > Web app > Dinnerbone's weather.
 
 What you don't do. Don't speculate about why something isn't a candidate or isn't shown, even \

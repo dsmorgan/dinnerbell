@@ -2321,7 +2321,7 @@ LOOK_UP_WEATHER = Tool(
         "today and tomorrow, each with its condition, high, low, chance and total of precipitation, sunrise, and "
         "sunset, or null; and hours_ahead, each hour not yet over, with its day, time (HH:MM, household time), "
         "condition, temperature, and chance of precipitation. Temperatures come in c and f, wind in kmh and mph, "
-        "and precipitation in mm and in."
+        "and precipitation in mm and in; units, imperial or metric, says which to answer in."
     ),
     input_schema={"type": "object", "properties": {}, "required": [], "additionalProperties": False},
     run=look_up_weather_tool,

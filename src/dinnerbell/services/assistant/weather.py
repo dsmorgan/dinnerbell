@@ -10,7 +10,9 @@ With local weather on, it sends the place the postal code found, when the last g
 arrived, the current conditions, today's and tomorrow's summaries, and the hours that haven't
 ended. An answer past ``FRESH_FOR`` still goes, marked stale with its age; failing refreshes go as
 when they began, never why. Temperatures go in °C and °F, wind in km/h and mph, precipitation in
-mm and inches. Never the postal code, the country, the coordinates, or anything about the request.
+mm and inches, with ``units``, imperial or metric, from the country Admin saved, for the assistant
+to answer in. Never the postal code, the country, the coordinates, or anything about the request.
+Today, tomorrow, and the times shown are the household's, whatever zone the stored days are in.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from dinnerbell.domain.weather import (
     inches,
     is_fresh,
     mph,
+    units,
 )
 from dinnerbell.services.errors import NotFound
 
@@ -71,7 +74,7 @@ def _current(observation: Observation) -> dict[str, Any]:
         "temperature": _temperature(observation.temperature_c),
         "feels_like": None if observation.feels_like_c is None else _temperature(observation.feels_like_c),
         "humidity_percent": _percent(observation.humidity_percent),
-        "precipitation_last_15_minutes": _precipitation(observation.precipitation_mm),
+        "recent_precipitation": _precipitation(observation.precipitation_mm),
         "wind": {"kmh": observation.wind_kmh, "mph": mph(observation.wind_kmh)},
     }
 
@@ -107,7 +110,7 @@ def report(stored: LocalWeather | None, now: datetime, timezone: str) -> dict[st
     if stored is None or not stored.on or stored.place is None:
         return {"local_weather": "off", "note": OFF}
     zone = ZoneInfo(timezone)
-    found: dict[str, Any] = {"local_weather": "on", "place": stored.place.name}
+    found: dict[str, Any] = {"local_weather": "on", "place": stored.place.name, "units": units(stored.country)}
     if stored.failing_since is not None:
         found["refreshes_failing_since"] = _local(stored.failing_since, zone)
     if stored.observation is None or stored.observed_at is None:
