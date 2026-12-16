@@ -20,8 +20,8 @@
 // device's settings on a phone's installed app, the browser's site settings elsewhere). Not now
 // hides it on this device for 14 days. It and the re-send run in any browser that can take
 // pushes, a tab or the installed app, but not on iPhone and iPad outside the installed app. A
-// browser that allows notifications but can't subscribe (no push service) is remembered, and the
-// banner stops asking there.
+// browser that allows notifications but refuses to subscribe counts as Not now; a later
+// subscribe that works clears it.
 (function () {
   "use strict";
 
@@ -78,7 +78,8 @@
     return bytes;
   }
 
-  var CANT_TEXT = "This browser can't take notifications.";
+  var CANT_TEXT =
+    "This browser couldn't turn on notifications. If it has a setting for push services, turn it on, then try again.";
   var KEY = keyBytes(meta.getAttribute("content") || "");
 
   function sameKey(buffer) {
@@ -125,7 +126,7 @@
         }
         return response.text().then(function (text) {
           var error = new Error(response.status === 400 ? text : "");
-          error.fromServer = true;
+          error.ours = true;
           throw error;
         });
       });
@@ -210,32 +211,29 @@
     });
   }
 
-  var CANT = "dinnerbell-push-cant";
-
-  function cantSubscribe() {
-    try {
-      return window.localStorage.getItem(CANT) === "1";
-    } catch (e) {
-      return false;
-    }
-  }
-
-  // Subscribes. A browser that allows notifications but has no push service (Brave with Google's
-  // services off, say) refuses with AbortError or NotSupportedError: that's remembered, so the
-  // banner stops asking on this device, and says so, not with the browser's own words.
+  // Subscribes. A browser that allows notifications but won't subscribe (no push service, as in
+  // Brave with Google's services off; or it's offline, which Chrome and Firefox report the same
+  // way) refuses with AbortError or NotSupportedError. That counts as Not now, so the banner
+  // stops asking for 14 days instead of failing on every page, and says so in Dinnerbell's words.
   function subscribe(reg) {
-    return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: KEY }).catch(function (error) {
-      if (error && (error.name === "AbortError" || error.name === "NotSupportedError")) {
+    return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: KEY }).then(
+      function (subscription) {
         try {
-          window.localStorage.setItem(CANT, "1");
+          window.localStorage.removeItem(LATER); // it works now: the banner may ask again
         } catch (e) {
-          // private browsing: it asks again next page
+          // nothing stored
         }
-        error = new Error(CANT_TEXT);
-        error.fromServer = true;
+        return subscription;
+      },
+      function (error) {
+        if (error && (error.name === "AbortError" || error.name === "NotSupportedError")) {
+          putOff();
+          error = new Error(CANT_TEXT);
+          error.ours = true;
+        }
+        throw error;
       }
-      throw error;
-    });
+    );
   }
 
   // Turns on notifications for this device, for the card and the banner alike: asks first, inside
@@ -263,7 +261,7 @@
 
   function message(error) {
     // Only Dinnerbell's own words: a browser's error text means nothing to a member.
-    return error && error.fromServer && error.message ? error.message : STATES.error;
+    return error && error.ours && error.message ? error.message : STATES.error;
   }
 
   // The banner, on every page without the card --------------------------------------------------
@@ -355,11 +353,7 @@
 
   if (!card) {
     if (Notification.permission !== "granted") {
-      if (Notification.permission === "denied") {
-        offer("blocked");
-      } else if (!cantSubscribe()) {
-        offer("ask");
-      }
+      offer(Notification.permission === "denied" ? "blocked" : "ask");
       return;
     }
     // Allowed: send this key's subscription again, or, with none, offer to turn it on.
@@ -370,9 +364,7 @@
       })
       .then(function (subscription) {
         if (!subscription || !sameKey(subscription.options.applicationServerKey)) {
-          if (!cantSubscribe()) {
-            offer("ask");
-          }
+          offer("ask");
           return null;
         }
         return savedRecently(subscription).then(function (recent) {

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import time
 from typing import Any
 
 import pytest
@@ -306,23 +307,37 @@ def test_blocked_in_a_browser_tab_names_the_browsers_site_settings(admin: TestCl
             assert "device's settings" in prefs.push["text"]
 
 
+CANT = "This browser couldn't turn on notifications. If it has a setting for push services, turn it on, then try again."
+
+
 @needs_node
-def test_a_browser_with_no_push_service_says_so_and_the_banner_stops_asking(admin: TestClient) -> None:
-    broken = TAB | {"permission": "granted", "subscribe_error": "AbortError"}
+@pytest.mark.parametrize("name", ["AbortError", "NotSupportedError"])
+def test_a_browser_that_wont_subscribe_says_so_and_counts_as_not_now(admin: TestClient, name: str) -> None:
+    broken = TAB | {"permission": "granted", "subscribe_error": name}
     with Browser(admin, PAGE, device=broken) as tab:
-        assert tab.push["banner"]
+        assert tab.push["banner"] and tab.push["later"] is None
         tab.click("push-nudge-on")
         shown = tab.push
-        assert shown["text"] == "This browser can't take notifications."  # not the browser's own words
+        assert shown["text"] == CANT  # not the browser's own words
         assert "Registration failed" not in shown["text"] and tab.requests == []
-    with Browser(admin, PAGE, device=broken | {"storage": {"dinnerbell-push-cant": "1"}}) as tab:
-        assert not tab.push["banner"]  # remembered
-    with Browser(admin, PAGE, device=TAB | {"storage": {"dinnerbell-push-cant": "1"}}) as tab:
-        assert not tab.push["banner"]
+        assert shown["later"] is not None and abs(int(shown["later"]) / 1000 - time.time()) < 60  # stored: Not now
+    for days, shows in ((1, False), (14.1, True)):  # so it comes back after 14 days
+        with Browser(admin, PAGE, device=broken | {"later_days_ago": days}) as tab:
+            assert tab.push["banner"] is shows
     with Browser(admin, PAGE, device=broken | {"subscribe_error": "Error"}) as tab:  # any other refusal
         tab.click("push-nudge-on")
         assert tab.push["text"] == "That didn't work. Check your connection and try again."
-        assert tab.push["buttons"] == ["push-nudge-on", "push-nudge-later"]
+        assert tab.push["buttons"] == ["push-nudge-on", "push-nudge-later"] and tab.push["later"] is None
+
+
+@needs_node
+def test_a_subscribe_that_works_clears_not_now(admin: TestClient, migrated: Settings) -> None:
+    with Browser(admin, "/preferences", device=TAB | {"later_days_ago": 1}) as prefs:
+        assert prefs.push["later"] is not None
+        prefs.click("push-on")
+        prefs.serve()
+        assert prefs.push["subscribed"] and prefs.push["later"] is None
+    assert subscriptions(migrated) == [FORM["endpoint"]]
 
 
 @needs_node
