@@ -518,8 +518,11 @@ def _wx_drops(body: dict[str, str], box: str, count: int) -> list[dict[str, str]
     css = re.sub(r"/\*.*?\*/", "", FUN_CSS, flags=re.DOTALL)
     rules: list[tuple[str, str, str | None, tuple[int, int], int, str]] = []
     for order, (selectors, block) in enumerate(re.findall(r"([^{}]+)\{([^{}]*)\}", css)):
-        for selector in selectors.split(","):
-            if m := _WX_SELECTOR.match(selector.strip()):
+        for selector in map(str.strip, selectors.split(",")):
+            if "den-wx" in selector or "edge-wx" in selector:
+                # Fail loudly on a selector this resolver can't read, rather than skip it.
+                assert _WX_SELECTOR.match(selector) or selector in (".den-wx", ".edge-wx"), selector
+            if m := _WX_SELECTOR.match(selector):
                 attrs, where, formula = m.groups()
                 found = re.findall(r'\[(data-[\w-]+)="([\w-]+)"\]', attrs or "")
                 specificity = (1 + len(found) + (formula is not None), 1 + (attrs is not None))
