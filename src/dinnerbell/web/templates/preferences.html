@@ -19,6 +19,12 @@
 {% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
 {% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}
 
+{#- Short settings first, the long lists last (#457). -#}
+{% if web_app %}{% include "_notify_via.html" %}{% endif %}
+{% if devices is not none %}{% include "_devices.html" %}{% endif %}
+{% include "_fun_mode.html" %}
+{% include "_color_mode.html" %}
+
 <section class="card" id="vetoes" aria-labelledby="vetoes-heading">
   <h2 id="vetoes-heading">Your vetoes</h2>
   {% set vetoes = mine.vetoes() %}
@@ -84,6 +90,7 @@
   </form>
 </section>
 
+{#- How it works and the lists it explains come last (#457). -#}
 <section class="card">
   <h2>How it works</h2>
   <p class="small"><strong>Veto</strong> means never propose it when you're eating. <strong>−2</strong> to <strong>+2</strong> nudges proposals away from or toward it. <strong>0</strong> is neutral.</p>
@@ -115,9 +122,4 @@
 </section>
 {% endif %}
 
-{#- Settings come after the ratings, as on a guest's page (#447). -#}
-{% if web_app %}{% include "_notify_via.html" %}{% endif %}
-{% if devices is not none %}{% include "_devices.html" %}{% endif %}
-{% include "_fun_mode.html" %}
-{% include "_color_mode.html" %}
 {% endblock %}

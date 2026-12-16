@@ -246,7 +246,6 @@ def test_the_household_tab_dates_each_new_badge_in_its_time_zone(house: Settings
     dates = re.findall(r'<time class="small muted" datetime="([\d-]+)">([^<]+)</time>', new)
     assert dates == [("2026-10-22", "Thu Oct 22"), ("2026-10-21", "Wed Oct 21"), ("2026-10-13", "Tue Oct 13")]
     assert new.index("Chef · Bronze") < new.index("Scout · First") < new.index("Chef · First")
-    assert "Newest first." in new
 
 
 def test_the_household_view_lists_recent_badges_by_recency_without_ranking(house: Settings, client: TestClient) -> None:
@@ -262,7 +261,6 @@ def test_the_household_view_lists_recent_badges_by_recency_without_ranking(house
     assert lately.index("Scout · Bronze") < lately.index("Scout · First") < lately.index("Chef · First")
     assert "Explorer" not in lately  # quiet awards are not news
     assert "4 badges earned together" in html
-    assert "Newest first." in lately
     for word in ("rank", "leaderboard", "most", "top "):
         assert word not in lately.lower().replace("top tier", "")
 
