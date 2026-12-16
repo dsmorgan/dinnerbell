@@ -495,6 +495,91 @@ def test_no_snow_on_a_turning_wheel() -> None:
     assert '"den-shake"' in script and '"den-rebuild"' in script
 
 
+_WX_SELECTOR = re.compile(r'^(?:body((?:\[data-[\w-]+="[\w-]+"\])*) )?\.(den-wx|edge-wx) i(?::nth-child\(([^)]+)\))?$')
+
+
+def _nth(formula: str | None, n: int) -> bool:
+    """Whether the n-th child matches ``:nth-child(formula)``, for the an+b forms fun.css uses."""
+    if formula is None:
+        return True
+    formula = {"odd": "2n + 1", "even": "2n"}.get(formula, formula).replace(" ", "")
+    if "n" not in formula:
+        return n == int(formula)
+    a_text, _, b_text = formula.partition("n")
+    a = {"": 1, "-": -1}.get(a_text) or int(a_text)
+    b = int(b_text or 0)
+    return (n - b) * a >= 0 and (n - b) % abs(a) == 0
+
+
+def _wx_drops(body: dict[str, str], box: str, count: int) -> list[dict[str, str]]:
+    """Each weather drop's display, top, and animation timing, as the cascade resolves them with
+    motion allowed: specificity first, then source order, with the animation shorthand resetting
+    the delay it doesn't name. Enough of CSS for the selectors on .den-wx and .edge-wx."""
+    css = re.sub(r"/\*.*?\*/", "", FUN_CSS, flags=re.DOTALL)
+    rules: list[tuple[str, str, str | None, tuple[int, int], int, str]] = []
+    for order, (selectors, block) in enumerate(re.findall(r"([^{}]+)\{([^{}]*)\}", css)):
+        for selector in selectors.split(","):
+            if m := _WX_SELECTOR.match(selector.strip()):
+                attrs, where, formula = m.groups()
+                found = re.findall(r'\[(data-[\w-]+)="([\w-]+)"\]', attrs or "")
+                specificity = (1 + len(found) + (formula is not None), 1 + (attrs is not None))
+                rules.append((attrs or "", where, formula, specificity, order, block))
+    drops = []
+    for n in range(1, count + 1):
+        winners: dict[str, tuple[tuple[int, int], int, str]] = {}
+        for attrs, where, formula, specificity, order, block in rules:
+            wanted = dict(re.findall(r'\[data-([\w-]+)="([\w-]+)"\]', attrs))
+            if where != box or not _nth(formula, n) or any(body.get(k) != v for k, v in wanted.items()):
+                continue
+            for name, value in re.findall(r"([\w-]+):\s*([^;]+);", block):
+                values = {name: value.strip()}
+                if name == "animation":
+                    parts = value.split()
+                    times = [p for p in parts if re.fullmatch(r"-?[\d.]+s", p)]
+                    values = {"animation-name": parts[0], "animation-duration": times[0]}
+                    values["animation-delay"] = times[1] if len(times) > 1 else "0s"
+                for key, value_ in values.items():
+                    if key not in winners or (specificity, order) >= winners[key][:2]:
+                        winners[key] = (specificity, order, value_)
+        drops.append({key: value for key, (_, _, value) in winners.items()})
+    return drops
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"weather": "drizzle", "fall": "rain"},
+        {"weather": "rain", "fall": "rain"},
+        {"weather": "heavy-rain", "fall": "rain"},
+        {"weather": "thunderstorm", "fall": "rain"},
+        {"weather": "snow", "fall": "snow"},
+        {"weather": "heavy-snow", "fall": "snow"},
+        {"weather": "sleet", "fall": "sleet"},
+        {"weather": "clear", "fall": "leaves"},
+        {"weather": "clear", "fall": "leaves", "feel": "windy"},
+        {"weather": "clear", "fall": "petals", "feel": "windy"},
+        {"weather": "clear", "fall": "gusts", "feel": "windy"},
+    ],
+    ids=lambda body: "-".join(body.values()),
+)
+@pytest.mark.parametrize(("box", "count"), [("den-wx", 12), ("edge-wx", 18)])
+def test_weather_drops_fall_out_of_step(body: dict[str, str], box: str, count: int) -> None:
+    """No two drops share a start and a speed, or they fall as one row (#454): the rain, sleet,
+    and gust rules' animation shorthand resets the delay and outranks a bare nth-child rule, so
+    each needs its own per-drop timing. Rain falls at rain speed, and gusts blow across the page,
+    not above it."""
+    drops = [drop for drop in _wx_drops(body, box, count) if drop.get("display") == "block"]
+    assert len(drops) >= 5
+    timing = [(drop["animation-duration"], drop["animation-delay"]) for drop in drops]
+    assert len(set(timing)) == len(timing), timing
+    for drop in drops:
+        if "rain" in drop["animation-name"]:
+            assert float(drop["animation-duration"].removesuffix("s")) <= 2, drop
+    if body["fall"] == "gusts":
+        tops = [drop["top"] for drop in drops]
+        assert len(set(tops)) == len(tops) and all(top.endswith("%") for top in tops), tops
+
+
 # The den on a call's page (#241) --------------------------------------------------------------------
 
 
