@@ -2,22 +2,19 @@
 {#- Dietary needs, one card for a member's Preferences and a guest's own page (#447). Each box
     saves as it's tapped (web/autosave.py); without scripts, Save needs posts them all. Expects
     needs_action (where it posts), needs_tags (the household's dietary tags), needs_chosen (the IDs
-    on now), needs_heading (false on a guest's page, whose h1 says it), and needs_admin (true when
-    an admin edits someone's Preferences). A guest's page shows the card with no tags too. -#}
+    on now), needs_heading (true on both pages: a member's Preferences and a guest's Settings), and
+    needs_admin (true when an admin edits someone's Preferences). Both pages show the card only
+    when the household has dietary tags. -#}
 {% from "_buttons.html" import save_button %}
 <form method="post" action="{{ needs_action }}" class="card stack" id="dietary-needs" data-autosave data-in-order autocomplete="off"{% if needs_heading %} aria-labelledby="dietary-needs-heading"{% endif %}>
   {% if needs_heading %}<h2 id="dietary-needs-heading">Your dietary needs</h2>{% endif %}
   <p class="small muted">Every meal you're {{ "invited to" if principal.member.is_guest else "in or maybe for" }} fits these, whoever cooks or orders. Only the needs show, never who has them.</p>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  {% if needs_tags %}
   <fieldset class="field"><legend>I need</legend>
     <div class="chip-picker">
       {% for tag in needs_tags %}<label class="chip-toggle"><input type="checkbox" data-changed="{{ tag.id }}" name="needs" value="{{ tag.id }}"{% if tag.id in needs_chosen %} checked{% endif %}><span>{{ tag.name }}</span></label>{% endfor %}
     </div>
     <p class="save-note" data-save-note></p>
   </fieldset>
-  {% else %}
-  <p class="small muted">The household hasn't set up any dietary tags yet.</p>
-  {% endif %}
   <noscript>{{ save_button("Save needs", admin=needs_admin, extra="block") }}</noscript>
 </form>

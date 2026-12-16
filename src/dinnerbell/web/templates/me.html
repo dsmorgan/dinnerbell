@@ -1,12 +1,11 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
 {% extends "base.html" %}
-{% block title %}Your dietary needs{% endblock %}
+{% block title %}Settings{% endblock %}
 {% block content %}
-<h1>Your dietary needs</h1>
+<h1>Settings</h1>
 <p class="save-rule small">Each change saves as you make it.</p>
 {% if saved %}<p class="alert ok" role="status">Saved.</p>{% endif %}
 {% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}
-{% with needs_action="/me", needs_tags=tags, needs_chosen=mine, needs_heading=false, needs_admin=false %}{% include "_dietary_needs.html" %}{% endwith %}
 {#- Notifications for this device (#437), while the web app is on: only about calls they're
     invited to. push.js shows the card and what fits this device. -#}
 {% if web_app and push_key %}
@@ -20,4 +19,7 @@
 {% if devices is not none %}{% include "_devices.html" %}{% endif %}
 {% include "_fun_mode.html" %}
 {% include "_color_mode.html" %}
+{% if tags %}
+{% with needs_action="/me", needs_tags=tags, needs_chosen=mine, needs_heading=true, needs_admin=false %}{% include "_dietary_needs.html" %}{% endwith %}
+{% endif %}
 {% endblock %}

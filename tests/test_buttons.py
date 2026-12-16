@@ -511,4 +511,4 @@ def test_a_guests_own_page_has_one_primary_per_card(client: TestClient, provider
     html = guest.get("/me").text
     primaries = check_page("/me", html, min_cards=3)
     assert not narrow_lone_buttons(html)  # each is full width (#447)
-    assert [b.text for b in primaries] == ["Save needs", "Save", "Save"]  # needs, fun mode, light or dark
+    assert [b.text for b in primaries] == ["Save", "Save", "Save needs"]  # fun mode, light or dark, needs

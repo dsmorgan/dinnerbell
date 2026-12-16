@@ -141,9 +141,9 @@ def test_a_guest_has_three_short_links_and_no_menu(
         assert submit(client, "/admin/assistant", SETTINGS_ON).status_code == 303
     add_guest(client, "Guest 1", slack="U07PAT")
     guest = as_guest(client, provider)
-    for path, label, heading in (("/me", "Dietary needs", "Your dietary needs"), ("/stats", "Stats", "Stats")):
+    for path, label, heading in (("/me", "Settings", "Settings"), ("/stats", "Stats", "Stats")):
         found = top_bar(guest, path)
-        assert found.bar == [TODAY, STATS, ("Dietary needs", "/me"), SIGN_OUT]
+        assert found.bar == [TODAY, STATS, ("Settings", "/me"), SIGN_OUT]
         assert not found.has_menu and found.menu == []
         assert found.current == [(label, "page")]
         assert f"<h1>{heading}</h1>" in guest.get(path).text
