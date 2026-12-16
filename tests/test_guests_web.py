@@ -841,10 +841,17 @@ def test_a_guest_sees_only_their_own_badges(admin: TestClient, provider: FakePro
         db.commit()
     engine.dispose()
     html = page(admin.get("/stats"))
-    assert "<h1>Your badges</h1>" in html and 'aria-current="page">Badges</a>' in html
-    assert '<h2 id="badges-title">Progress</h2>' in html and html.count("Your badges") == 2  # the title and h1 (#447)
+    assert "<h1>Stats</h1>" in html and "<title>Stats" in html and 'aria-current="page">Stats</a>' in html
+    assert '<h2 id="badges-title">Your badges</h2>' in html and html.count("Your badges") == 1
     assert html.count("badge-row") == 4 and "Road Runner<span" in html and "Newly earned" in html
-    for hidden in ("Full Table", "Food Critic", "Meals shared", "The household", 'id="lately-title"', "Stats</a>"):
+    for hidden in (
+        "Full Table",
+        "Food Critic",
+        "Meals shared",
+        "The household",
+        'id="lately-title"',
+        "/stats/household",
+    ):
         assert hidden not in html
     assert "Meals cooked" in html
     assert "Meals coordinated" not in html and "Quarterback" not in html  # guests no longer coordinate (#227)

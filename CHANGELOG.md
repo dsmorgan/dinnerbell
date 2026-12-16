@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Changed
+
+- **The top bar's links are in a new order, and a guest's Badges is Stats** (#455, #460). A member's links are **Today**, **History**, **Assistant** (when it answers you), **Stats**, **Catalog**, **Schedule**, and **Preferences**; the first three stay in the bar and the rest are in **Menu**. A guest's are **Today**, **Stats**, and **Dietary needs**. A guest's Stats page is titled **Stats** as members' is, with their own badges and counts only and no **Household** tab.
+
 ## [0.27.0] - 2026-12-13
 
 ### Added

@@ -113,22 +113,22 @@ def test_with_the_assistant_three_links_stay_and_the_rest_are_in_menu(
     assert submit(client, "/admin/assistant", SETTINGS_ON).status_code == 303
     admin = top_bar(client)
     assert admin.bar == [TODAY, HISTORY, ASSISTANT]
-    assert admin.menu == [CATALOG, PREFERENCES, SCHEDULE, STATS, ADMIN, SIGN_OUT]
+    assert admin.menu == [STATS, CATALOG, SCHEDULE, PREFERENCES, ADMIN, SIGN_OUT]
     as_member(client, provider)
     member = top_bar(client)
     assert member.bar == [TODAY, HISTORY, ASSISTANT]
-    assert member.menu == [CATALOG, PREFERENCES, SCHEDULE, STATS, SIGN_OUT]
+    assert member.menu == [STATS, CATALOG, SCHEDULE, PREFERENCES, SIGN_OUT]
 
 
-def test_without_the_assistant_catalog_takes_the_third_spot(client: TestClient, provider: FakeProvider) -> None:
+def test_without_the_assistant_stats_takes_the_third_spot(client: TestClient, provider: FakeProvider) -> None:
     sign_in(client, provider)
     admin = top_bar(client)
-    assert admin.bar == [TODAY, HISTORY, CATALOG]
-    assert admin.menu == [PREFERENCES, SCHEDULE, STATS, ADMIN, SIGN_OUT]
+    assert admin.bar == [TODAY, HISTORY, STATS]
+    assert admin.menu == [CATALOG, SCHEDULE, PREFERENCES, ADMIN, SIGN_OUT]
     as_member(client, provider)
     member = top_bar(client)
-    assert member.bar == [TODAY, HISTORY, CATALOG]
-    assert member.menu == [PREFERENCES, SCHEDULE, STATS, SIGN_OUT]
+    assert member.bar == [TODAY, HISTORY, STATS]
+    assert member.menu == [CATALOG, SCHEDULE, PREFERENCES, SIGN_OUT]
 
 
 @pytest.mark.parametrize("settings_overrides", [SLACK | ASSISTANT_ON, SLACK])
@@ -141,9 +141,9 @@ def test_a_guest_has_three_short_links_and_no_menu(
         assert submit(client, "/admin/assistant", SETTINGS_ON).status_code == 303
     add_guest(client, "Guest 1", slack="U07PAT")
     guest = as_guest(client, provider)
-    for path, label, heading in (("/me", "Dietary needs", "Your dietary needs"), ("/stats", "Badges", "Your badges")):
+    for path, label, heading in (("/me", "Dietary needs", "Your dietary needs"), ("/stats", "Stats", "Stats")):
         found = top_bar(guest, path)
-        assert found.bar == [TODAY, ("Dietary needs", "/me"), ("Badges", "/stats"), SIGN_OUT]
+        assert found.bar == [TODAY, STATS, ("Dietary needs", "/me"), SIGN_OUT]
         assert not found.has_menu and found.menu == []
         assert found.current == [(label, "page")]
         assert f"<h1>{heading}</h1>" in guest.get(path).text
@@ -180,7 +180,7 @@ def test_the_current_page_is_marked_and_so_is_menu_when_it_holds_it(client: Test
 
 def test_menu_isnt_marked_for_a_page_it_doesnt_hold(client: TestClient, provider: FakeProvider) -> None:
     sign_in(client, provider)
-    assert top_bar(client, "/catalog").current == [("Catalog", "page")]  # in the bar without the assistant
+    assert top_bar(client, "/stats").current == [("Stats", "page")]  # in the bar without the assistant
     as_member(client, provider)
     assert top_bar(client, "/admin/members", status=403).current == []  # a member has no Admin link
 
