@@ -257,34 +257,43 @@
     var text = document.getElementById("push-nudge-text");
     var on = document.getElementById("push-nudge-on");
     var later = document.getElementById("push-nudge-later");
-    function say(result, words) {
+    function toPage() {
+      var page = document.getElementById("content");
+      if (page) {
+        page.focus();
+      }
+    }
+    // ``hadFocus``: Turn on had focus when tapped. Disabling it while it works drops focus to the
+    // page's body, so it's read before then.
+    function say(result, words, hadFocus) {
       if (result !== "ask") {
         text.textContent = words || (result === "blocked" ? NUDGE_BLOCKED : STATES[result]);
       }
       var hiding = result === "on" || result === "blocked";
-      if (hiding && document.activeElement === on) {
+      if (hiding && hadFocus) {
         text.focus(); // the tapped button goes: keep focus in the banner, on what it says now
       }
       on.hidden = hiding;
       later.hidden = result === "on";
     }
     on.addEventListener("click", function () {
+      var hadFocus = document.activeElement === on;
       on.disabled = true;
       turnOn()
         .then(
           function (result) {
-            say(result);
+            say(result, null, hadFocus);
             if (result === "on") {
               window.setTimeout(function () {
                 nudge.hidden = true;
                 if (document.activeElement === text) {
-                  document.getElementById("content").focus();
+                  toPage();
                 }
               }, SHOWN_MS);
             }
           },
           function (error) {
-            say("error", message(error));
+            say("error", message(error), hadFocus);
           }
         )
         .then(function () {
@@ -294,7 +303,7 @@
     later.addEventListener("click", function () {
       putOff();
       nudge.hidden = true;
-      document.getElementById("content").focus(); // the banner went: on to the page
+      toPage(); // the banner went: on to the page
     });
     say(name);
     nudge.hidden = false;

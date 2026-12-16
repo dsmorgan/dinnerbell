@@ -124,6 +124,16 @@ class Element extends Target {
   focus() {
     document.activeElement = this;
   }
+  get disabled() {
+    return Boolean(this._disabled);
+  }
+  /** Disabling the focused element blurs it, to the body, as a browser does. */
+  set disabled(value) {
+    this._disabled = Boolean(value);
+    if (this._disabled && document.activeElement === this) {
+      document.activeElement = document.body;
+    }
+  }
 }
 
 class HTMLFormElement extends Element {
@@ -253,7 +263,7 @@ function fakeDevice(device) {
     get permission() {
       return fake.permission;
     },
-    // Asks only while unanswered, as a browser does. ``inTap`` says whether it was asked while
+    // Asks only while unanswered, as a browser does. ``askedInTap`` says whether it was asked while
     // the click ran, before any promise settled: iOS asks only then.
     requestPermission: () => {
       fake.asked += 1;
