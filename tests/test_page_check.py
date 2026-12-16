@@ -44,8 +44,9 @@ def admin(client: TestClient, provider: FakeProvider) -> TestClient:
     return client
 
 
-def lunch(client: TestClient) -> int:
-    response = submit(client, "/events", {"slot": "lunch", "day": "2026-10-22"})
+def lunch(client: TestClient, day: str = "2026-10-22") -> int:
+    """A lunch call: today's posts at once; a later day's waits under Coming up."""
+    response = submit(client, "/events", {"slot": "lunch", "day": day})
     assert response.status_code == 303, page(response)
     return int(response.headers["location"].rsplit("/", 1)[1])
 
@@ -503,6 +504,28 @@ def test_a_quiet_swap_keeps_focus_by_id_and_the_scroll(admin: TestClient) -> Non
         assert history.page["changed"] == "" and history.page["processed"] == 1
         assert history.page["focused"] == first  # the new copy of it
         assert history.page["scrolled_to"] == [0, 640]
+
+
+@needs_node
+def test_focus_stays_on_a_card_the_swap_moves(admin: TestClient) -> None:
+    """Moving a kept card to its new place blurs what's in it; the swap puts focus back."""
+    first, later = (lunch(admin, day) for day in ("2026-10-23", "2026-10-24"))
+    with Browser(admin, "/") as today:
+        assert today.page["cards"] == [f"event-{first}", f"event-{later}"]  # both under Coming up
+        card, button = f"event-{later}", f"event-{later}-post-now"
+        today.wait(20)  # so the hold runs out between the cards' refreshes
+        today.key(button)
+        serial = today.page["serials"][card]
+        assert submit(admin, f"/events/{later}/post-now", {"run": "1"}).status_code == 303
+        for _ in range(3 * 60 // 5 - 1):  # the app answers at once, while focus holds the page
+            today.wait(5)
+            today.serve()
+        assert today.page["changed"].startswith(CHANGED) and today.page["cards"] == [f"event-{first}", card]
+        today.wait(5)  # the hold runs out, so what waited is fetched again
+        today.serve()
+        assert today.page["changed"] == ""
+        assert today.page["cards"] == [card, f"event-{first}"]  # posted, so it moved up
+        assert today.page["focused"] == button and today.page["serials"][card] == serial
 
 
 @needs_node
