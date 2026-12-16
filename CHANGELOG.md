@@ -8,10 +8,11 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Changed
 
-- **The top bar's links are in a new order, and a guest's Badges is Stats** (#455, #460). A member's links are **Today**, **History**, **Assistant** (when it answers you), **Stats**, **Catalog**, **Schedule**, and **Preferences**; the first three stay in the bar and the rest are in **Menu**. A guest's are **Today**, **Stats**, and **Dietary needs**. A guest's Stats page is titled **Stats** as members' is, with their own badges and counts only and no **Household** tab.
+- **The top bar's links are in a new order, and a guest's Badges is Stats** (#455, #460). A member's links are **Today**, **History**, **Assistant** (when it answers you), **Stats**, **Catalog**, **Schedule**, and **Preferences**; the first three stay in the bar and the rest are in **Menu**. A guest's are **Today**, **Stats**, and **Settings** (#459). A guest's Stats page is titled **Stats** as members' is, with their own badges and counts only and no **Household** tab.
 - **Stats > Household no longer says "Newest first"** under Newly earned, since the order is plain to see (#456).
 - **Preferences puts the short settings first** (#457). **Notifications**, **Devices**, **Fun mode**, and **Light or dark** come first, then your vetoes, dietary needs, **You**, and **Away**. **How it works** and the long lists it explains, the tag kinds, **Restaurants**, and **Home meals**, come last. An admin sees the same order on a member's Preferences.
 - **Schedule puts Skip a day first** (#458). Admins see the **Skip a day** card above the meal schedules.
+- **A guest's page is called Settings, with their dietary needs last** (#459). The top bar's link, the page's title, and its heading read **Settings** instead of "Dietary needs" and "Your dietary needs"; the address stays `/me`. The cards are in the order **Notifications**, **Devices**, **Fun mode**, **Light or dark**, then **Your dietary needs**, as on a member's Preferences. When the household has no dietary tags, the card is hidden: a need has to be a tag of kind dietary, so a household that wants "vegetarian" as a need adds a dietary tag for it.
 
 ### Fixed
 

@@ -38,26 +38,27 @@ FUN_CHOICES = {"on": True, "off": False}
 PublicId = Annotated[str, Path(max_length=devices.MAX_PUBLIC_ID_LENGTH, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
+async def settings_page(db: AsyncSession, principal: Principal, context: AppContext, *, mine: frozenset[int]) -> dict:
+    """What ``me.html`` needs, for the page and for its refusal to save needs: the dietary tags,
+    the needs on now, and their devices (#437) while the web app is on, as a member's are on
+    Preferences."""
+    tags = await guests.dietary_tags(db, principal.member)
+    signed_in = None
+    if await web_app.web_app_enabled(db, principal.household.id):
+        signed_in = await devices.my_devices(db, principal.member, principal.session_hash, now=context.clock())
+    return {"tags": tags, "mine": mine, "devices": signed_in}
+
+
 @router.get("/me")
 async def my_needs(
     request: Request, principal: GuestOrMember, context: Context, db: Database, saved: str | None = None
 ) -> Response:
     if not principal.member.is_guest:
         return RedirectResponse("/preferences", status_code=303)
-    tags = await guests.dietary_tags(db, principal.member)
-    # Their devices (#437), while the web app is on, as a member's are on Preferences.
-    signed_in = None
-    if await web_app.web_app_enabled(db, principal.household.id):
-        signed_in = await devices.my_devices(db, principal.member, principal.session_hash, now=context.clock())
-    page = {
-        "tags": tags,
-        "mine": principal.member.dietary_needs,
-        "saved": saved == "1",
-        "fun_saved": saved == "fun",
-        "color_saved": saved == "color",
-        "devices": signed_in,
-        "devices_notice": saved == "signed_out",
-    }
+    page = await settings_page(db, principal, context, mine=principal.member.dietary_needs)
+    page.update(
+        saved=saved == "1", fun_saved=saved == "fun", color_saved=saved == "color", devices_notice=saved == "signed_out"
+    )
     return await render(request, "me.html", page)
 
 
@@ -134,8 +135,8 @@ async def save_my_needs(
         await guests.set_my_needs(db, principal.member, chosen, now=context.clock())
     except (InvalidMemberInput, EventRuleViolation) as exc:
         activity.refused(exc, str(exc), principal.member, path=request.url.path)
-        tags = await guests.dietary_tags(db, principal.member)
-        values = {"tags": tags, "mine": chosen, "error": str(exc)}
+        values = await settings_page(db, principal, context, mine=chosen)
+        values["error"] = str(exc)
         return await render(request, "me.html", values, status_code=400)
     if not principal.member.is_guest:  # a member's form is on Preferences
         return RedirectResponse("/preferences?notice=settings", status_code=303)

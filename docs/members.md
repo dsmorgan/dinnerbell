@@ -70,7 +70,7 @@ An admin can see and change any member's preferences. On **Admin** > **Members**
 - Each change writes an audit row with you as the actor. A member's own changes aren't audited, except dietary needs and away days.
 - Setting away days answers the member Out on calls still taking answers on those days, unless they answered already.
 - Dietary needs can't change while a call the member is in is voting. Change them once it's decided. If you were adding one, tell whoever's deciding the meal, because the proposals might not fit it.
-- Guests have no **Preferences** page. To change a guest's dietary needs, edit their row under **Guests**. Whoever invited a guest without Slack to a call can also change them on the call's page while answers are open. Guests set their own fun mode and light, dark, or auto on their **Your dietary needs** page.
+- Guests have no **Preferences** page. To change a guest's dietary needs, edit their row under **Guests**. Whoever invited a guest without Slack to a call can also change them on the call's page while answers are open. Guests set their own fun mode and light, dark, or auto on their **Settings** page. A guest's **Settings** also has their dietary needs, last, when the household has any dietary tags. A dietary need has to be a tag of kind dietary, so a household that wants a need such as "vegetarian" adds a dietary tag for it. Tag names are unique across kinds, so merge or rename the protein tag first: vegetarian and vegan in the example catalog are protein tags, which describe dishes.
 
 ## Controls on Members
 
@@ -132,9 +132,9 @@ A guest without Slack can use the web app too, so they can answer and offer role
 2. On **Admin** > **Members**, under **Guests**, add the guest, or find them if a member already invited them.
 3. Select **Sign-in code** on their row, and give them the code in person or by text. It works once, for 15 minutes.
 4. On their phone, they open your Dinnerbell address, select **Get the app**, follow its steps, and [sign in with the code](#sign-in-with-a-code) in the installed app.
-5. On their **Your dietary needs** page, they turn on notifications.
+5. On their **Settings** page, they turn on notifications.
 
-Signed in, a guest sees only the calls they're invited to, and their **Your dietary needs** and **Stats** pages. Every other page refuses them, the Assistant included. On **Stats**, a guest sees their counts and their badges. A guest without Slack starts earning badges when they first sign in with a code, and gets the badges their counts already reach, without a post. After that, a badge post in the channel names them in plain text, and they keep earning after they sign out. They can't make their own sign-in code; when they need a new one, you make it. **Sign out everywhere** on their row signs them out of every device and deletes an unused code. **Remove** does both too. If you make a guest a member, a code you made for them as a guest stops working; make a new one.
+Signed in, a guest sees only the calls they're invited to, and their **Settings** and **Stats** pages. Every other page refuses them, the Assistant included. On **Stats**, a guest sees their counts and their badges. A guest without Slack starts earning badges when they first sign in with a code, and gets the badges their counts already reach, without a post. After that, a badge post in the channel names them in plain text, and they keep earning after they sign out. They can't make their own sign-in code; when they need a new one, you make it. **Sign out everywhere** on their row signs them out of every device and deletes an unused code. **Remove** does both too. If you make a guest a member, a code you made for them as a guest stops working; make a new one.
 
 ### A guest's notifications
 
@@ -146,7 +146,7 @@ Signed in, a guest sees only the calls they're invited to, and their **Your diet
 - The decision, a change of place, and a change of meal time, while they're in.
 - A call off, while they're in.
 
-A guest never gets a push about a call opening, voting, a shuffle, a call that ends with everyone on their own, or an offer. If a member takes them off a call, or you remove them, they get nothing more about it, even a push already waiting. A guest has no **Notifications** choice: a guest without Slack gets pushes only, and a guest with Slack keeps getting Slack messages and also gets pushes on devices where they turn them on. The member who invited a guest without Slack keeps getting that guest's messages too, as before. A tap opens the call's page. A guest's **Your dietary needs** page lists their devices, each with **Sign out**.
+A guest never gets a push about a call opening, voting, a shuffle, a call that ends with everyone on their own, or an offer. If a member takes them off a call, or you remove them, they get nothing more about it, even a push already waiting. A guest has no **Notifications** choice: a guest without Slack gets pushes only, and a guest with Slack keeps getting Slack messages and also gets pushes on devices where they turn them on. The member who invited a guest without Slack keeps getting that guest's messages too, as before. A tap opens the call's page. A guest's **Settings** page lists their devices, each with **Sign out**.
 
 ### Sign in with a code
 

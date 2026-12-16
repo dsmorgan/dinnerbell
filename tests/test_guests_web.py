@@ -194,7 +194,7 @@ def test_a_guest_sees_only_their_invitations(admin: TestClient, provider: FakePr
     guest = as_guest(admin, provider)
     today = page(guest.get("/"))
     assert "No invitations right now" in today and f"/events/{event_id}" not in today
-    assert "Catalog" not in today and ">Dietary needs</a>" in today
+    assert "Catalog" not in today and ">Settings</a>" in today
     assert guest.get(f"/events/{event_id}").status_code == 404
     assert guest.get(f"/events/{event_id}/card").status_code == 404
     assert submit(guest, f"/events/{event_id}/respond", {"status": "in"}).status_code == 404
@@ -227,6 +227,33 @@ def test_a_guest_sets_their_dietary_needs(admin: TestClient, provider: FakeProvi
     assert admin.get("/me").headers["location"] == "/preferences"  # members have preferences
 
 
+def test_a_guests_settings_end_with_their_dietary_needs(admin: TestClient, provider: FakeProvider) -> None:
+    """Settings, with the needs card after light or dark (#459), on the page and on a refused save."""
+    add_guest(admin, "Pat", slack="U07PAT")
+    guest = as_guest(admin, provider)
+    for html in (page(guest.get("/me")), page(submit(guest, "/me", {"needs": ["99999"]}))):
+        assert "<h1>Settings</h1>" in html and "<title>Settings" in html
+        assert html.index('id="fun-mode"') < html.index('id="color-mode"') < html.index('id="dietary-needs"')
+        assert "Your dietary needs" in html
+    assert 'aria-current="page">Settings</a>' in page(guest.get("/me"))
+
+
+def test_a_guests_settings_hide_the_needs_card_without_dietary_tags(
+    admin: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    add_guest(admin, "Pat", slack="U07PAT")
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(migrated.sync_database_url)
+    with engine.begin() as db:
+        db.execute(text("UPDATE tag SET kind = 'other' WHERE kind = 'dietary'"))
+    engine.dispose()
+    guest = as_guest(admin, provider)
+    html = page(guest.get("/me"))
+    assert "<h1>Settings</h1>" in html and 'id="color-mode"' in html
+    assert 'id="dietary-needs"' not in html and "Your dietary needs" not in html
+
+
 def test_a_guests_page_saves_each_setting_as_its_changed(
     admin: TestClient, provider: FakeProvider, migrated: Settings
 ) -> None:
@@ -236,10 +263,10 @@ def test_a_guests_page_saves_each_setting_as_its_changed(
     guest = as_guest(admin, provider)
     html = guest.get("/me").text
     assert html.count("Each change saves as you make it.") == 1
-    # The same dietary needs card as a member's Preferences, without the heading its h1 repeats (#447).
+    # The same dietary needs card as a member's Preferences, with its own heading (#459).
     needs = html.split('id="dietary-needs"', 1)[1].split("</form>", 1)[0]
     assert "<legend>I need</legend>" in needs and "Only the needs show, never who has them." in needs
-    assert "Every meal you're invited to fits these" in needs and "<h2" not in needs
+    assert "Every meal you're invited to fits these" in needs and "<h2" in needs
     assert '<noscript><button type="submit" class="button primary block">Save needs</button></noscript>' in needs
     mine = as_admin(admin, provider).get("/preferences").text.split('id="dietary-needs"', 1)[1].split("</form>", 1)[0]
     assert '<h2 id="dietary-needs-heading">Your dietary needs</h2>' in mine and "<legend>I need</legend>" in mine
