@@ -12,7 +12,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Fixed
 
-- **Rain down the page's edges falls like rain** (#454). With fun mode on, the raindrops beside the cards on Today and a call's page fell together, in one row; now each starts at its own time and falls at its own speed, in rain, drizzle, heavy rain, a storm, and sleet. Sleet's raindrops in the den no longer fall together either, and the den's rain starts out of step instead of only drifting apart. Gusts down the page's edges blow across the page at their own heights and times; before, they sat above the top of the page, out of sight. Snow, leaves, and blossom were already out of step, and with reduced motion every drop still hangs in place.
+- **Rain down the page's edges falls like rain** (#454). With fun mode on, the raindrops beside the cards on Today and a call's page fell together, in one row; now each starts at its own time and falls at its own speed, in rain, drizzle, heavy rain, a storm, and sleet. Sleet's raindrops in the den no longer fall together either, and the den's rain starts out of step instead of only drifting apart. Gusts down the page's edges now show, at their own heights and times; before, they sat above the top of the page, out of sight. Snow, leaves, and blossom were already out of step, and with reduced motion every drop still hangs in place.
 
 ## [0.27.0] - 2026-12-13
 
