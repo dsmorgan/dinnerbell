@@ -917,14 +917,14 @@
   var due = {}; // card id: a refresh skipped it, so it's waiting
 
   // A tap, key, or focus move in a card counts for the card, and anywhere in <main>, for the page
-  // as a whole (#468), under its id, "content".
+  // as a whole (#468), under its id, "content"; in the line saying the page changed, for that.
   function note(times, event) {
     var at = event.target instanceof Element ? event.target : null;
     var card = at ? at.closest("[data-poll]") : null;
     if (card && card.id) {
       times[card.id] = Date.now();
     }
-    var page = at ? at.closest("#content") : null;
+    var page = at ? at.closest("#content, #page-changed") : null;
     if (page) {
       times[page.id] = Date.now();
     }
@@ -1015,12 +1015,16 @@
   }
 
   // In a card, a closed form's changes don't count (a refresh that brings a changed card drops
-  // them). On the page as a whole (#468), they do: a draft in a form someone folded away holds it.
+  // them). On the page as a whole (#468), they do outside open cards: a draft in a form someone
+  // folded away holds it. The page's swap keeps open cards in place, drafts and all, so a draft
+  // folded in a card doesn't hold the page.
   function unsavedIn(card) {
     var page = card.id === "content";
     var fields = card.querySelectorAll("textarea, select, input:not([type=hidden])");
     for (var i = 0; i < fields.length; i += 1) {
-      if ((page || !fields[i].closest("details:not([open])")) && changed(fields[i])) {
+      var folded = Boolean(fields[i].closest("details:not([open])"));
+      var counts = !folded || (page && !fields[i].closest(".event[data-poll]"));
+      if (counts && changed(fields[i])) {
         return true;
       }
     }
@@ -1348,10 +1352,12 @@
   }
 
   // The status line's words after any a save is still saying, so neither cuts the other off.
+  var sayLater = 0;
   function announceAfterSaves(text) {
+    window.clearTimeout(sayLater);
     var wait = announcedAt + SAYING_MS - Date.now();
     if (wait > 0) {
-      window.setTimeout(function () {
+      sayLater = window.setTimeout(function () {
         announceAfterSaves(text);
       }, wait);
       return;
@@ -1375,13 +1381,19 @@
     button.setAttribute("id", "page-changed-refresh");
     button.className = "button";
     button.textContent = "Refresh";
-    // Asked for: swap now, in use or not. A page that waited a while is fetched again first.
+    // Asked for: swap now, in use or not, and put focus on the page (Safari doesn't focus a
+    // clicked button, so the line going wouldn't). A page that waited a while is fetched again
+    // first.
     button.addEventListener("click", function () {
       if (waiting && Date.now() - waiting.at <= STALE_MS) {
         swapPage();
       } else {
         forced = true;
         checkRound();
+      }
+      var page = document.getElementById("content");
+      if (page) {
+        page.focus({ preventScroll: true });
       }
     });
     changedLine.appendChild(words);
@@ -1394,8 +1406,15 @@
     return Boolean(changedLine && document.activeElement && changedLine.contains(document.activeElement));
   }
 
+  // Focus on the line holds the page as focus in a card holds the card: while the window has
+  // focus, for up to 3 minutes after the last key or focus move there.
+  function lineHolds() {
+    return Boolean(changedLine && !changedLine.hidden && focusHolds(changedLine));
+  }
+
   // The line goes; focus on it goes to the page.
   function hideLine() {
+    window.clearTimeout(sayLater); // nothing to say once the line is gone
     if (!changedLine || changedLine.hidden) {
       return;
     }
@@ -1425,7 +1444,8 @@
     var x = window.scrollX;
     var y = window.scrollY;
     var focused = document.activeElement;
-    var focusedId = focused instanceof Element && focused !== main && main.contains(focused) ? focused.id : "";
+    var inMain = focused instanceof Element && focused !== main && main.contains(focused);
+    var focusedId = inMain ? focused.id : "";
     var added = [];
     graft(main, document.importNode(next.page, true), main, true, added);
     servedPage = next.copy;
@@ -1433,9 +1453,13 @@
     if (window.htmx) {
       window.htmx.process(main);
     }
-    var again = focusedId && !main.contains(focused) ? document.getElementById(focusedId) : null;
-    if (again && main.contains(again)) {
-      again.focus({ preventScroll: true });
+    // Focus back where it was: on the same element if it stayed (moving a kept card can blur it),
+    // or the new one with its id.
+    if (inMain && document.activeElement !== focused) {
+      var again = main.contains(focused) ? focused : focusedId ? document.getElementById(focusedId) : null;
+      if (again && main.contains(again)) {
+        again.focus({ preventScroll: true });
+      }
     }
     hideLine();
     window.scrollTo(x, y);
@@ -1457,7 +1481,7 @@
     if (!waiting || !main) {
       return;
     }
-    if (lineHasFocus() || savingIn(main) || heldBy(main, true)) {
+    if (lineHolds() || savingIn(main) || heldBy(main, true)) {
       var line = changedLineOf();
       if (line.hidden) {
         line.hidden = false;
@@ -1482,6 +1506,18 @@
   });
 
   // The den's state by itself: replace it in place, which disturbs nobody, and fun.js follows.
+  // Not when a card's swap brought one since this check set out: that one is newer.
+  var checkStartedAt = 0;
+  var denElement = document.getElementById("den-state");
+  var denChangedAt = 0;
+  document.addEventListener("htmx:afterSettle", function () {
+    var den = document.getElementById("den-state");
+    if (den !== denElement) {
+      denElement = den;
+      denChangedAt = Date.now();
+    }
+  });
+
   function denArrived(fresh) {
     var den = fresh.querySelector("#den-state");
     var html = den ? den.outerHTML : null;
@@ -1491,13 +1527,14 @@
     servedDen = html;
     var main = document.getElementById("content");
     var live = document.getElementById("den-state");
-    if (!main || !live || !main.contains(live)) {
+    if (!main || !live || !main.contains(live) || live.outerHTML === html || denChangedAt >= checkStartedAt) {
       return;
     }
     var now = document.importNode(den, true);
     live.parentNode.insertBefore(now, live);
     live.parentNode.removeChild(live);
     servedPart.set(now, copyOf(now));
+    denElement = now;
     main.dispatchEvent(new CustomEvent("dinnerbell:page-swapped", { bubbles: true }));
   }
 
@@ -1542,6 +1579,7 @@
       return;
     }
     checking = true;
+    checkStartedAt = Date.now();
     var controller = window.AbortController ? new window.AbortController() : null;
     var timeout = window.setTimeout(function () {
       if (controller) {

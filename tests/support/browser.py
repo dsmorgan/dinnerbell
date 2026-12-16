@@ -167,6 +167,10 @@ class Browser:
         """A keyboard or screen reader moves focus to the element with this id."""
         self._do("key", id=element_id)
 
+    def said(self, text: str) -> None:
+        """A save on a card worked, and the card swapped in says ``text`` to a screen reader."""
+        self._do("said", text=text)
+
     def scroll(self, y: int) -> None:
         self._do("scroll", y=y)
 

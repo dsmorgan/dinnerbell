@@ -465,13 +465,26 @@ function fakeHtmx() {
         if (status >= 200 && status < 300) {
           const swap = { ...detail, serverResponse: body, shouldSwap: true };
           event(context.target, "htmx:beforeSwap", swap);
+          const answer = build(JSON.parse(body));
+          let settled = context.target;
           if (swap.swapOverride !== "none" && context.target.isConnected) {
-            const fresh = build(JSON.parse(body)).getElementById(context.target.id);
+            const fresh = answer.getElementById(context.target.id);
             if (fresh) {
               context.target.parent.insertBefore(fresh, context.target);
               context.target.remove();
+              settled = fresh;
             }
           }
+          // Out of band, as the den's state comes with a card: in place of the element with its id.
+          answer.querySelectorAll("[hx-swap-oob]").forEach((oob) => {
+            const old = document.getElementById(oob.id);
+            if (old) {
+              oob.removeAttribute("hx-swap-oob");
+              old.parent.insertBefore(oob, old);
+              old.remove();
+            }
+          });
+          event(settled, "htmx:afterSettle", detail);
         } else if (status === 0) {
           event(source, "htmx:sendError", detail);
         }
@@ -650,6 +663,12 @@ const commands = {
     if (!at) throw new Error(`no ${id} to focus`);
     at.focus();
     fire(at, "keydown");
+  },
+  /** A save on a card worked, and the card it swapped in says ``text`` (data-announce). */
+  said({ text }) {
+    const card = document.querySelector(".event") || document.getElementById("content");
+    card.setAttribute("data-announce", text);
+    card.dispatchEvent(new CustomEvent("htmx:afterSettle", { bubbles: true, detail: { requestConfig: { verb: "post" } } }));
   },
   /** A save on the page worked, as HTMX reports one. */
   save_done() {
