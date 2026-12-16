@@ -121,8 +121,8 @@
         pages with the Notifications card; under Admin, whose pages have no primary; on the
         Assistant, a screen-high column (#449); nor on Today when its card says nothing reaches
         the viewer (spec 6.15, #437, #463). -#}
-    {%- set path = request.url.path %}
-    {%- set nudge_page = not (path == "/admin" or path.startswith("/admin/") or path == "/assistant" or path.startswith("/assistant/") or unreachable) %}
+    {%- set nudge_path = request.url.path %}
+    {%- set nudge_page = not (nudge_path == "/admin" or nudge_path.startswith("/admin/") or nudge_path == "/assistant" or nudge_path.startswith("/assistant/") or unreachable) %}
     {%- if web_app and push_key and principal and principal.member.delivery.value != "slack" and nudge_page %}
     <section class="card nudge" id="push-nudge" aria-label="Notifications" hidden>
       <p id="push-nudge-text" role="status" tabindex="-1">Turn on notifications to hear about meals on this device.</p>

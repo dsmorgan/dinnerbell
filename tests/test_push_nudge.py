@@ -136,6 +136,8 @@ def test_the_banner_is_drawn_hidden_for_web_app_and_both_never_for_slack(admin: 
     assert 'id="push-nudge"' not in admin.get("/").text
     via(admin, "web")
     assert 'id="push-nudge"' not in admin.get("/admin/members").text  # Admin's pages have no primary
+    bare = admin.get("/admin")  # no page: an error page, which never has the banner either
+    assert bare.status_code == 404 and 'id="push-nudge"' not in bare.text
     switch(admin, False)
     assert 'id="push-nudge"' not in admin.get("/").text
 
@@ -202,7 +204,7 @@ def test_turn_on_in_the_banner_asks_subscribes_and_goes_away(admin: TestClient, 
         today.serve()
         shown = today.push
         assert shown["text"] == "Notifications are on for this device." and shown["buttons"] == []
-        assert shown["focused"] == "push-nudge-text"  # Turn on went, so focus stays in the banner
+        assert shown["focused"] == "push-nudge-text"  # Turn on went, though disabling it blurred it
         assert shown["subscribed"] and subscriptions(migrated) == [FORM["endpoint"]]
         today.wait(5)
         assert not today.push["banner"] and today.push["focused"] == "content"
