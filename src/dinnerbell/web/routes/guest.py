@@ -11,7 +11,7 @@ sets light, dark, or auto (#231) for whoever is signed in, from the same two pag
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, Path, Request
 from fastapi.responses import RedirectResponse
@@ -38,7 +38,9 @@ FUN_CHOICES = {"on": True, "off": False}
 PublicId = Annotated[str, Path(max_length=devices.MAX_PUBLIC_ID_LENGTH, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
-async def settings_page(db: AsyncSession, principal: Principal, context: AppContext, *, mine: frozenset[int]) -> dict:
+async def settings_page(
+    db: AsyncSession, principal: Principal, context: AppContext, *, mine: frozenset[int]
+) -> dict[str, Any]:
     """What ``me.html`` needs, for the page and for its refusal to save needs: the dietary tags,
     the needs on now, and their devices (#437) while the web app is on, as a member's are on
     Preferences."""
