@@ -16,6 +16,15 @@
 {% else %}
 <h1>Hi, {{ principal.member.display_name }}</h1>
 {% endif %}
+{% if unreachable %}
+{#- On Web app with no device's notifications on (#463), nothing outside these pages reaches
+    them. Not dismissible: it goes when a device turns notifications on, or they choose Both. -#}
+<section class="card nudge" id="unreachable" aria-labelledby="unreachable-heading">
+  <h2 id="unreachable-heading">You won't hear about meals</h2>
+  <p>None of your devices has notifications on, so Dinnerbell can't tell you when a call opens or what's decided. You'll see calls only on this page.</p>
+  <p><a href="/app">Get the app</a>, then turn on notifications in {% if principal.member.is_guest %}<a href="/me#notifications">your page's Notifications</a>{% else %}<a href="/preferences#notify-via">Preferences &gt; Notifications</a>{% endif %}.{% if principal.member.is_member and principal.member.slack_user_id %} Or choose <strong>Both</strong> there to get Slack messages too.{% endif %}</p>
+</section>
+{% endif %}
 {% if guest %}
 {#- A guest sees only the calls they're invited to (#38). -#}
 <p class="muted">You're a guest. When someone in the household invites you to a meal, it shows here, and you can say whether you're in and how you can help.</p>

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The real ``app.js`` on a page the app drew, for tests of what the page does.
+"""The real ``app.js``, or ``push.js`` on a device, on a page the app drew, for tests of what the
+page does.
 
 Node runs the script with a small stand-in for a browser (``browser.js``); nothing is installed.
 Each request the script makes waits here until the test lets it through to the app (``reach``),
@@ -69,9 +70,13 @@ def _tree(html: str) -> list[Any]:
 
 
 class Browser:
-    """One page, open at ``path`` as whoever ``client`` is signed in as."""
+    """One page, open at ``path`` as whoever ``client`` is signed in as. With ``device``, it runs
+    ``push.js`` instead, on a device that starts as ``device`` says (``fakeDevice`` in
+    ``browser.js``): ``installed``, ``permission``, ``answer`` (to the prompt), ``subscribed``
+    (``"same"`` key or ``"other"``), ``endpoint``, ``p256dh``, ``auth``, ``later_days_ago`` (when
+    Not now was tapped), and ``private`` (storage throws)."""
 
-    def __init__(self, client: TestClient, path: str) -> None:
+    def __init__(self, client: TestClient, path: str, *, device: dict[str, Any] | None = None) -> None:
         assert NODE is not None, "These tests run app.js, so they need Node on the path."
         self.client = client
         page = client.get(path)
@@ -85,7 +90,8 @@ class Browser:
         )
         self.state: dict[str, Any] = {}
         self.done: set[int] = set()
-        self._do("open", page=_tree(page.text), script=client.get("/static/app.js").text, path=path)
+        script = client.get("/static/push.js" if device else "/static/app.js").text
+        self._do("open", page=_tree(page.text), script=script, path=path, device=device)
 
     def __enter__(self) -> Self:
         return self
@@ -120,6 +126,10 @@ class Browser:
     def leave(self) -> None:
         self._do("leave")
 
+    def click(self, button_id: str) -> None:
+        """Tap a button by its ID. It must show and be enabled."""
+        self._do("click", id=button_id)
+
     def wait(self, seconds: float) -> None:
         self._do("wait", ms=int(seconds * 1000))
 
@@ -143,6 +153,11 @@ class Browser:
     def alerts(self) -> list[str]:
         """What the lines beside the settings interrupt a screen reader to say."""
         return list(self.state["alerts"])
+
+    @property
+    def push(self) -> dict[str, Any]:
+        """What push.js shows (the banner or the card, its text and buttons) and the device's state."""
+        return dict(self.state["push"])
 
     @property
     def banner(self) -> str:

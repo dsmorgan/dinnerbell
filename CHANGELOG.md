@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Added
+
+- **Dinnerbell nudges people whose notifications are off** (#463). Inside the installed app, the banner at the top of each page now shows whenever that device has no notifications, not only before the first prompt: also when notifications are allowed but the device has none for Dinnerbell's current key, and when they're blocked, where it says to allow them in the device's settings. Its **Turn on** turns them on right there, as **Turn on notifications** on Preferences does, and **Not now** hides the banner on that device for 14 days. The banner no longer shows on Admin's pages. On **Today**, a member on **Web app**, or a guest without Slack, with no device's notifications on sees a card, on every device, saying they won't hear about meals, with links to **Get the app** and **Preferences**. See [Turn notifications on or off](docs/members.md#turn-notifications-on-or-off).
+
 ### Changed
 
 - **The top bar's links are in a new order, and a guest's Badges is Stats** (#455, #460). A member's links are **Today**, **History**, **Assistant** (when it answers you), **Stats**, **Catalog**, **Schedule**, and **Preferences**; the first three stay in the bar and the rest are in **Menu**. A guest's are **Today**, **Stats**, and **Settings** (#459). A guest's Stats page is titled **Stats** as members' is, with their own badges and counts only and no **Household** tab.

@@ -34,7 +34,7 @@ from dinnerbell.db.push import (
 )
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain import push
-from dinnerbell.domain.members import Member
+from dinnerbell.domain.members import Member, NotifyVia
 from dinnerbell.domain.notifications import (
     DecisionMade,
     GuestInvited,
@@ -119,6 +119,18 @@ async def unsubscribe(db: AsyncSession, actor: Member, endpoint: str) -> bool:
     if removed:
         log.info("push subscription removed", extra={"member_id": actor.id})
     return removed
+
+
+async def unreachable(db: AsyncSession, member: Member) -> bool:
+    """Whether nothing outside the web pages reaches ``member`` (#463): the switch is on, they're
+    on **Web app** (a guest without Slack always is), and no device of theirs has notifications
+    on. Today then says so. It reads only their own devices, so it tells nobody anything about
+    another member. False for **Slack** and **Both**, which Slack still reaches."""
+    if not member.active or member.delivery is not NotifyVia.WEB:
+        return False
+    if not await web_app_enabled(db, member.household_id):
+        return False
+    return not await PushRepository(db).for_member(member.household_id, member.id)
 
 
 def _require_active(actor: Member) -> None:

@@ -401,6 +401,11 @@ input:disabled { opacity: 0.7; }
 .alert.ok { background: var(--ok-soft); color: var(--ok); }
 .alert.error { background: var(--danger-soft); color: var(--danger); }
 .alert.editing { background: var(--accent-soft); color: var(--accent-soft-text); border-left: 4px solid var(--accent); }
+/* A card that asks for something before anything else on the page (#463): this device's
+   notifications, or Today's word that nothing reaches you. */
+.card.nudge { background: var(--accent-soft); color: var(--accent-soft-text); border-left: 4px solid var(--accent); }
+.card.nudge h2 { font-size: 1rem; }
+.card.nudge > :last-child { margin-bottom: 0; }
 #stuck-calls h2 { font-size: 1rem; }
 #stuck-calls ul { margin: 0.25rem 0 0; padding-left: 1.2rem; }
 #stuck-calls a { color: inherit; font-weight: 600; }
@@ -1140,7 +1145,7 @@ body:has(.assistant-page) > .page {
 /* With the web app on, a member's row has more buttons (spec 6.15): let them wrap on a phone. */
 .member-actions { flex-wrap: wrap; }
 /* Turn on notifications: push.js shows the card, the part that fits this device, and one button
-   at a time; inside the installed app, the nudge until the member answers. */
+   at a time; inside the installed app, the nudge while this device has no notifications. */
 #notifications[hidden], #push-nudge[hidden] { display: none; }
 /* .button sets display, which would beat the hidden attribute (Copy, and push.js's buttons). */
 button[hidden], .button[hidden] { display: none; }

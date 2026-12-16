@@ -310,7 +310,7 @@ def test_a_member_with_slack_starts_on_both_and_chooses(admin: TestClient, migra
 
 def test_preferences_turns_on_this_devices_notifications(admin: TestClient, migrated: Settings) -> None:
     """Inside the installed app, Turn on notifications is on Preferences, beside the choice, and a
-    banner on every page points there until the member answers; a member on Slack is told why
+    banner on every other page links there while the device has none (#463); a member on Slack is told why
     their device gets nothing."""
     switch(admin, True)
     me = member(migrated, "admin@example.com").id
@@ -327,8 +327,8 @@ def test_preferences_turns_on_this_devices_notifications(admin: TestClient, migr
     prefs = admin.get("/preferences").text
     assert 'id="push-slack" hidden>' in prefs and 'id="notifications"' in card(prefs)
     today = admin.get("/").text
-    nudge = today.split('id="push-nudge"', 1)[1].split("</p>", 1)[0]
-    assert nudge.startswith(" hidden>") and 'href="/preferences#notify-via"' in nudge
+    nudge = today.split('id="push-nudge"', 1)[1].split("</section>", 1)[0]
+    assert nudge.split(">", 1)[0].endswith(" hidden") and 'href="/preferences#notify-via"' in nudge
     app = admin.get("/app").text  # the same controls, without a link to the page they're on
     assert 'id="push-install" hidden' in app and "shows how." not in app
     switch(admin, False)
