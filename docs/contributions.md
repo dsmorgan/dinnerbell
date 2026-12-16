@@ -48,7 +48,7 @@ Each badge is a tier frame with its own icon, such as a chef hat for Chef or a c
 
 **Stats** in the navigation shows each badge at your tier, with progress to the next ("Meals cooked: 63 of 100 for Gold"), the badges you earned in the last three days, and your counts. Badges you haven't earned yet show softly, with the count that earns the first tier. Members also have a **Household** tab with household totals and the newest badges, with who earned them and when. Nobody is ranked, and nobody sees another member's counts.
 
-A guest sees **Your badges** only: the badges for cooking, picking up, and ordering, On a Roll, and Quarterback if they earned it before guests stopped coordinating.
+A guest's **Stats** has no **Household** tab, only **Your badges** and **Your counts**: the badges for cooking, picking up, and ordering, On a Roll, and Quarterback if they earned it before guests stopped coordinating.
 
 ## App Home
 

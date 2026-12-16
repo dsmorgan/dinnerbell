@@ -66,11 +66,11 @@
         nav_path: the page a form posted elsewhere shows, such as Skip a day's errors on Schedule. #}
     {%- set path = nav_path or request.url.path %}
     {%- if principal.member.is_guest %}
-    {%- set links = [("/", "Today"), ("/me", "Dietary needs"), ("/stats", "Badges")] %}
+    {%- set links = [("/", "Today"), ("/stats", "Stats"), ("/me", "Dietary needs")] %}
     {%- else %}
     {%- set links = [("/", "Today"), ("/history", "History")]
       + ([("/assistant", "Assistant")] if assistant_link else [])
-      + [("/catalog", "Catalog"), ("/preferences", "Preferences"), ("/schedule", "Schedule"), ("/stats", "Stats")] %}
+      + [("/stats", "Stats"), ("/catalog", "Catalog"), ("/schedule", "Schedule"), ("/preferences", "Preferences")] %}
     {%- endif %}
     {%- set in_bar, in_menu = links[:3], links[3:] %}
     {%- set current = namespace(href="") %}

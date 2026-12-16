@@ -1,7 +1,7 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
 {% extends "base.html" %}
 {% from "_badge.html" import badge_chip, badge_row %}
-{% block title %}{% if guest %}Your badges{% elif tab == "household" %}Household stats{% else %}Stats{% endif %}{% endblock %}
+{% block title %}{% if tab == "household" %}Household stats{% else %}Stats{% endif %}{% endblock %}
 {% block content %}
 {% if not guest %}
 {#- Two tabs, like Admin's (#153): your own standing, and the household's news. -#}
@@ -10,7 +10,7 @@
   <a href="/stats/household"{% if tab == "household" %} aria-current="page"{% endif %}>Household</a>
 </nav>
 {% endif %}
-<h1>{% if guest %}Your badges{% else %}Stats{% endif %}</h1>
+<h1>Stats</h1>
 {% if tab == "mine" %}
 {% if fresh %}
 <section class="card" aria-labelledby="new-title">
@@ -21,7 +21,7 @@
 </section>
 {% endif %}
 <section class="card" aria-labelledby="badges-title">
-  <h2 id="badges-title">{% if guest %}Progress{% else %}Your badges{% endif %}</h2>
+  <h2 id="badges-title">Your badges</h2>
   {% if guest %}<p class="small muted">Guests earn badges for cooking, picking up, and ordering.</p>{% endif %}
   <ul class="badge-grid">
     {% for p in mine.progress %}{{ badge_row(p) }}{% endfor %}
