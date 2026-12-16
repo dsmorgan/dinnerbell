@@ -340,6 +340,9 @@
         )
         .then(function () {
           on.disabled = false;
+          if (hadFocus && !on.hidden) {
+            on.focus(); // Turn on stays (an error, or the prompt closed): back where the person was
+          }
         });
     });
     later.addEventListener("click", function () {
