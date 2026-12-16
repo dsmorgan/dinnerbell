@@ -800,6 +800,29 @@ form[data-autosave] :is(.chip-toggle, .segment) input:indeterminate + span { bor
 .save-error { color: var(--danger); margin: 0 0 0.35rem; }
 .save-banner { position: sticky; top: var(--topbar-height); z-index: 2; margin: 0; border-radius: 0; text-align: center; }
 .save-banner[hidden] { display: none; }
+/* A page left open that changed while someone was using it (app.js, #468): a quiet line over the
+   bottom of the screen, so nothing on the page moves when it shows, with Refresh. */
+.page-changed {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom) + 1rem);
+  z-index: 3;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 0.75rem;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--gutter));
+  padding: 0.6rem 0.75rem 0.6rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: 0 12px 24px rgb(0 0 0 / 0.14);
+}
+.page-changed[hidden] { display: none; }
+.page-changed p { margin: 0; }
 @media (max-height: 30rem), (max-width: 19.99rem) { .save-banner { top: 0; } }
 /* While it shows, an anchor or a control you tab to stops below it, not behind it: room for three
    lines, which its longest text takes on a narrow phone, or five, on a phone zoomed in to 200%. */

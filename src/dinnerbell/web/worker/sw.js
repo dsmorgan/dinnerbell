@@ -8,6 +8,10 @@
 // notification on the lock screen; a direct message has none, so each one stays. It opens a
 // push's page when it's tapped. It has no fetch handler and uses no
 // cache: every page comes from the server, as in the browser.
+//
+// Once a push shows, it tells every open Dinnerbell tab that something changed (#469), so a tab
+// that shows refreshes its cards and checks its page at once (app.js), and a hidden one as soon
+// as it shows. The message is only that: nothing of the notification goes with it.
 (function () {
   "use strict";
 
@@ -69,8 +73,16 @@
     if (note.dir === "ltr" || note.dir === "rtl" || note.dir === "auto") {
       options.dir = note.dir;
     }
-    event.waitUntil(self.registration.showNotification(title, options));
+    event.waitUntil(self.registration.showNotification(title, options).then(tellPages));
   });
+
+  function tellPages() {
+    return self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (windows) {
+      windows.forEach(function (page) {
+        page.postMessage({ type: "dinnerbell:changed" });
+      });
+    });
+  }
 
   // A tap opens the push's page: in a window of the app this worker controls, or a new one.
   function openPage(url) {

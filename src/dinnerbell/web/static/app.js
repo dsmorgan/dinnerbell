@@ -803,7 +803,7 @@
   // nothing else holds it. A refresh that brings the card unchanged swaps nothing into it (below).
   // A save swaps in a new card, whose fields start unchanged. A closed form's changes don't hold
   // the card: a refresh that brings a changed card drops them, and one that brings it unchanged
-  // keeps them. Skip hidden tabs.
+  // keeps them. Skip hidden tabs; coming back to one catches up at once (#467, below).
   //
   // The card is the poll's source, so it shares the card's hx-sync: a tap replaces a poll in
   // flight, and its answer can't overwrite the tap's. A poll never starts while a save is in
@@ -817,11 +817,13 @@
   // sends the page to sign in.
   var POLL_MS = 45000;
   var POLL_MAX_MS = 600000;
-  var pollDelay = POLL_MS;
-  var pollStarted = 0; // when the current round started
-  var pollTimer = 0;
-  var slowed = false; // whether a failure in the current round already slowed the next
-  var answered = false; // whether a refresh in the current round worked
+
+  // How often something runs, slowed after failures: the cards' refresh here, and the page's check
+  // below (#468), each on its own pace.
+  function pace(every, round) {
+    return { every: every, delay: every, started: 0, timer: 0, slowed: false, answered: false, round: round };
+  }
+  var cardPace = pace(POLL_MS, pollRound);
 
   function isPoll(event) {
     var target = event.detail && event.detail.target;
@@ -830,35 +832,48 @@
 
   // Time the next round from the start of this one, so a failure that comes in late doesn't
   // add its wait on top.
-  function nextRound() {
-    window.clearTimeout(pollTimer);
-    pollTimer = window.setTimeout(pollRound, Math.max(0, pollStarted + pollDelay - Date.now()));
+  function nextRound(p) {
+    window.clearTimeout(p.timer);
+    p.timer = window.setTimeout(p.round, Math.max(0, p.started + p.delay - Date.now()));
+  }
+
+  function startRound(p) {
+    p.started = Date.now();
+    p.slowed = false; // whether a failure in this round already slowed the next
+    p.answered = false; // whether a refresh in this round worked
+    nextRound(p);
   }
 
   // Once a round: three cards that can't reach the server wait twice as long, not eight times.
   // A refresh in the same round that worked wins, so one card's error doesn't slow the rest.
-  function slowDown() {
-    if (slowed || answered) {
+  function slowDown(p) {
+    if (p.slowed || p.answered) {
       return;
     }
-    slowed = true;
-    pollDelay = Math.min(pollDelay * 2, POLL_MAX_MS);
-    nextRound();
+    p.slowed = true;
+    p.delay = Math.min(p.delay * 2, POLL_MAX_MS);
+    nextRound(p);
   }
 
   function pollFailed(event) {
     if (isPoll(event)) {
-      slowDown();
+      slowDown(cardPace);
     }
   }
 
-  // Back to every 45 seconds, timed from the round's start, so a round overdue at that pace runs
-  // now: the cards that waited catch up at once.
-  function backToNormal() {
-    if (pollDelay !== POLL_MS) {
-      pollDelay = POLL_MS;
-      nextRound();
+  // Back to the usual pace (every 45 seconds for the cards), timed from the round's start, so a
+  // round overdue at that pace runs now: the cards that waited catch up at once.
+  function backToNormal(p) {
+    if (p.delay !== p.every) {
+      p.delay = p.every;
+      nextRound(p);
     }
+  }
+
+  // The server answers again: the cards and the page's check both go back to their usual pace.
+  function answering() {
+    backToNormal(cardPace);
+    backToNormal(pagePace);
   }
 
   document.addEventListener("htmx:sendError", pollFailed);
@@ -870,8 +885,8 @@
     // Any request that works, a tap's save as well as a refresh, means the server answers again,
     // so the other cards don't keep waiting up to 10 minutes.
     if (status >= 200 && status < 300) {
-      answered = true;
-      backToNormal();
+      cardPace.answered = true;
+      answering();
       return;
     }
     if (!isPoll(event)) {
@@ -880,11 +895,11 @@
     if (status === 403 || status === 404) {
       event.detail.target.removeAttribute("data-poll");
     } else if (status >= 400 && status !== 401) {
-      slowDown();
+      slowDown(cardPace);
     }
   });
   // The browser says the network is back: don't wait out a long backoff to find out.
-  window.addEventListener("online", backToNormal);
+  window.addEventListener("online", answering);
 
   var TYPING = "textarea, select, input:not([type=hidden]):not([type=radio]):not([type=checkbox])";
   var POINTER_FOCUS_MS = 1000; // focus this soon after a pointer goes down or up is the pointer's
@@ -899,10 +914,17 @@
   var keptAt = {}; // card id: when a key or a focus move was last in it
   var due = {}; // card id: a refresh skipped it, so it's waiting
 
+  // A tap, key, or focus move in a card counts for the card, and anywhere in <main>, for the page
+  // as a whole (#468), under its id, "content".
   function note(times, event) {
-    var card = event.target instanceof Element ? event.target.closest("[data-poll]") : null;
+    var at = event.target instanceof Element ? event.target : null;
+    var card = at ? at.closest("[data-poll]") : null;
     if (card && card.id) {
       times[card.id] = Date.now();
+    }
+    var page = at ? at.closest("#content") : null;
+    if (page) {
+      times[page.id] = Date.now();
     }
   }
   function noteUse(event) {
@@ -1014,14 +1036,40 @@
     return focused.matches(TYPING) || !focusByPointer;
   }
 
-  // sinceUse: whether a tap or click in the last 45 seconds holds the card.
+  // An open form: in a card, any open <details>. On the page as a whole (<main>, #468), one that
+  // someone opened, not one the server sent open, such as History's Log a meal before anything
+  // is logged, or the page would never refresh.
+  var openAsServed = new WeakSet();
+
+  function formOpen(holder) {
+    var open = holder.querySelectorAll("details[open]");
+    for (var i = 0; i < open.length; i += 1) {
+      if (holder.id !== "content" || !openAsServed.has(open[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function servedOpen(root) {
+    if (root instanceof Element) {
+      var open = root.querySelectorAll("details[open]");
+      for (var i = 0; i < open.length; i += 1) {
+        openAsServed.add(open[i]);
+      }
+      if (root.matches("details[open]")) {
+        openAsServed.add(root);
+      }
+    }
+  }
+
+  // sinceUse: whether a tap or click in the last 45 seconds holds the card. `card` is a card, or
+  // <main> for the page as a whole.
   function inUse(card, sinceUse) {
     var busy = card.classList.contains("htmx-request") || card.querySelector(".htmx-request");
     var pressed = pressing instanceof Node && card.contains(pressing) && Date.now() - pointerAt < PRESS_MAX_MS;
     var recent = sinceUse && Date.now() - (usedAt[card.id] || 0) < POLL_MS;
-    return Boolean(
-      busy || pressed || recent || focusHolds(card) || card.querySelector("details[open]") || unsavedIn(card)
-    );
+    return Boolean(busy || pressed || recent || focusHolds(card) || formOpen(card) || unsavedIn(card));
   }
 
   function refresh(card) {
@@ -1030,10 +1078,7 @@
   }
 
   function pollRound() {
-    pollStarted = Date.now();
-    slowed = false;
-    answered = false;
-    nextRound();
+    startRound(cardPace);
     if (document.hidden || !window.htmx) {
       return;
     }
@@ -1103,8 +1148,335 @@
     served[arrived[a].id] = asServed(arrived[a]);
   }
 
-  pollStarted = Date.now();
-  nextRound();
+  cardPace.started = Date.now();
+  nextRound(cardPace);
+
+  // A page left open also shows what other people change, without a reload (#468, spec 6.15):
+  // Today, a call's page, History, and Stats, which base.html marks with data-page-check on <body>
+  // when they're shown at their own address. While the tab shows, about once a minute, the page
+  // fetches itself, as whoever is signed in, so it can only ever show what they may see; nothing
+  // household-wide says that something changed. It compares the new <main> as the server sent it
+  // with the last one the server sent, never the page as it is now, and changes nothing when
+  // they match. Open calls' cards refresh themselves (above), so only their place on the page
+  // counts, and so do the den and the notifications banner, which their scripts change.
+  //
+  // A changed page swaps in quietly, keeping the scroll, the focus (by id, as HTMX does), and
+  // the den, which never leaves the page, so he doesn't start over. While anything on the page is
+  // in use, by the cards' rules, it doesn't swap: a line says the page has changed, with Refresh,
+  // and the status line says so once; the page swaps by itself once nothing holds it. A check
+  // that fails slows down as the cards' refresh does. A 403 or 404 stops it. A page that's no
+  // longer itself, such as the sign-in page after the session ended, loads again, which goes to
+  // sign in.
+  //
+  // Coming back to the tab after 30 seconds or more away (#467), or a push arriving while it
+  // shows (#469; sw.js tells every open tab), refreshes the cards and checks the page at once,
+  // and the usual pace carries on from there. A push to a hidden tab waits until it shows.
+  var CHECK_MS = 60000;
+  var FREE_MS = 5000; // how often a waiting change looks again for a moment the page is free
+  var AWAY_MS = 30000; // away this long, coming back catches up at once
+  var CHANGED = "This page has changed.";
+  var KEEP = [".den", ".den-caption", ".edge-wx", "#push-nudge"];
+  var checked = document.body.hasAttribute("data-page-check");
+  var pagePace = pace(CHECK_MS, checkRound);
+  var servedPage = null; // <main> as the server last sent it, without what doesn't count
+  var waiting = null; // a changed page, while someone is using this one
+  var checking = false;
+  var freeTimer = 0;
+  var changedLine = null;
+
+  // What counts in <main>: an open card as its id and address only, and the den and the banner
+  // as nothing at all.
+  function pageCopy(main) {
+    var copy = main.cloneNode(true);
+    var skip = copy.querySelectorAll(KEEP.join(", ") + ", .event[data-poll]");
+    for (var i = 0; i < skip.length; i += 1) {
+      skip[i].textContent = "";
+      skip[i].getAttributeNames().forEach(function (name) {
+        if (name !== "id" && name !== "data-poll") {
+          skip[i].removeAttribute(name);
+        }
+      });
+    }
+    return copy.outerHTML;
+  }
+
+  function keptIn(node) {
+    for (var i = 0; i < KEEP.length; i += 1) {
+      if (node.matches(KEEP[i]) || node.querySelector(KEEP[i])) {
+        return KEEP[i];
+      }
+    }
+    return null;
+  }
+
+  function sameAttributes(live, fresh) {
+    live.getAttributeNames().forEach(function (name) {
+      if (!fresh.hasAttribute(name)) {
+        live.removeAttribute(name);
+      }
+    });
+    fresh.getAttributeNames().forEach(function (name) {
+      if (live.getAttribute(name) !== fresh.getAttribute(name)) {
+        live.setAttribute(name, fresh.getAttribute(name));
+      }
+    });
+  }
+
+  // Make `live`'s children `fresh`'s, but keep each element KEEP names, and whatever holds it,
+  // where it is: it never leaves the page, so the den's animations carry on, as do what fun.js
+  // and push.js show in them. Others go in around it.
+  function graft(live, fresh) {
+    var wanted = [];
+    var kept = [];
+    Array.prototype.slice.call(fresh.childNodes).forEach(function (node) {
+      var which = node instanceof Element ? keptIn(node) : null;
+      var old = which ? live.querySelector(which) : null;
+      var child = old;
+      while (child && child.parentNode !== live) {
+        child = child.parentNode;
+      }
+      if (!child || child.tagName !== node.tagName || kept.indexOf(child) >= 0) {
+        wanted.push(node);
+        return;
+      }
+      if (child !== old) {
+        sameAttributes(child, node);
+        graft(child, node);
+      }
+      wanted.push(child);
+      kept.push(child);
+    });
+    Array.prototype.slice.call(live.childNodes).forEach(function (node) {
+      if (kept.indexOf(node) < 0) {
+        live.removeChild(node);
+      }
+    });
+    wanted.forEach(function (node, i) {
+      if (live.childNodes[i] !== node) {
+        live.insertBefore(node, live.childNodes[i] || null);
+      }
+    });
+  }
+
+  // The cards and forms of a page as it arrives, before anyone changes them.
+  function arrivedFresh(main) {
+    var fresh = main.querySelectorAll(".event[data-poll]");
+    for (var i = 0; i < fresh.length; i += 1) {
+      served[fresh[i].id] = asServed(fresh[i]);
+      delete due[fresh[i].id];
+    }
+    servedOpen(main);
+  }
+
+  function changedLineOf() {
+    if (changedLine) {
+      return changedLine;
+    }
+    var main = document.getElementById("content");
+    changedLine = document.createElement("div");
+    changedLine.className = "page-changed";
+    changedLine.setAttribute("id", "page-changed");
+    changedLine.hidden = true;
+    var words = document.createElement("p");
+    words.textContent = CHANGED;
+    var button = document.createElement("button");
+    button.setAttribute("type", "button");
+    button.setAttribute("id", "page-changed-refresh");
+    button.className = "button";
+    button.textContent = "Refresh";
+    // Asked for: swap now, in use or not, and put focus on the page, as the line goes.
+    button.addEventListener("click", function () {
+      swapPage();
+      var page = document.getElementById("content");
+      if (page) {
+        page.focus({ preventScroll: true });
+      }
+    });
+    changedLine.appendChild(words);
+    changedLine.appendChild(button);
+    main.parentNode.insertBefore(changedLine, main);
+    return changedLine;
+  }
+
+  function swapPage() {
+    var main = document.getElementById("content");
+    var next = waiting;
+    waiting = null;
+    window.clearTimeout(freeTimer);
+    if (changedLine) {
+      changedLine.hidden = true;
+    }
+    if (!main || !next) {
+      return;
+    }
+    var x = window.scrollX;
+    var y = window.scrollY;
+    var focused = document.activeElement;
+    var focusedId = focused instanceof Element && focused !== main && main.contains(focused) ? focused.id : "";
+    graft(main, document.importNode(next.page, true));
+    servedPage = next.copy;
+    arrivedFresh(main);
+    if (window.htmx) {
+      window.htmx.process(main);
+    }
+    var again = focusedId && !main.contains(focused) ? document.getElementById(focusedId) : null;
+    if (again && main.contains(again)) {
+      again.focus({ preventScroll: true });
+    }
+    window.scrollTo(x, y);
+    // fun.js follows the den's new state, as after a card's swap.
+    main.dispatchEvent(new CustomEvent("dinnerbell:page-swapped", { bubbles: true }));
+  }
+
+  // Swap the waiting page in once nothing holds this one; until then, say it has changed.
+  function swapWhenFree() {
+    window.clearTimeout(freeTimer);
+    var main = document.getElementById("content");
+    if (!waiting || !main) {
+      return;
+    }
+    if (!inUse(main, true)) {
+      swapPage();
+      return;
+    }
+    var line = changedLineOf();
+    if (line.hidden) {
+      line.hidden = false;
+      announce(CHANGED);
+    }
+    freeTimer = window.setTimeout(swapWhenFree, FREE_MS);
+  }
+
+  function pageArrived(text) {
+    var doc = new DOMParser().parseFromString(text, "text/html");
+    var fresh = doc.getElementById("content");
+    if (!fresh || !doc.body || !doc.body.hasAttribute("data-page-check")) {
+      window.location.reload();
+      return;
+    }
+    var scripts = fresh.querySelectorAll("script");
+    for (var i = 0; i < scripts.length; i += 1) {
+      scripts[i].parentNode.removeChild(scripts[i]);
+    }
+    var copy = pageCopy(fresh);
+    if (copy === servedPage) {
+      // As it was after all: nothing to wait for.
+      waiting = null;
+      window.clearTimeout(freeTimer);
+      if (changedLine) {
+        changedLine.hidden = true;
+      }
+      return;
+    }
+    waiting = { page: fresh, copy: copy };
+    swapWhenFree();
+  }
+
+  function stopChecking() {
+    checked = false;
+    window.clearTimeout(pagePace.timer);
+  }
+
+  function checkRound() {
+    if (!checked) {
+      return;
+    }
+    startRound(pagePace);
+    if (document.hidden || checking) {
+      return;
+    }
+    checking = true;
+    window
+      .fetch(window.location.pathname + window.location.search, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "text/html" },
+      })
+      .then(function (response) {
+        if (response.status === 403 || response.status === 404) {
+          stopChecking();
+          return null;
+        }
+        if (response.redirected || response.status === 401 || (response.status >= 300 && response.status < 400)) {
+          window.location.reload();
+          return null;
+        }
+        if (!response.ok) {
+          slowDown(pagePace);
+          return null;
+        }
+        answering();
+        return response.text();
+      })
+      .then(
+        function (text) {
+          checking = false;
+          if (typeof text === "string") {
+            pageArrived(text);
+          }
+        },
+        // No network, or no answer: only these slow the check, not a mistake of this script's.
+        function () {
+          checking = false;
+          slowDown(pagePace);
+        }
+      );
+  }
+
+  function catchUp() {
+    pollRound();
+    checkRound();
+  }
+
+  var hiddenAt = document.hidden ? Date.now() : null;
+  var pushedWhileHidden = false;
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      hiddenAt = Date.now();
+      return;
+    }
+    var away = hiddenAt !== null && Date.now() - hiddenAt >= AWAY_MS;
+    hiddenAt = null;
+    if (away || pushedWhileHidden) {
+      pushedWhileHidden = false;
+      catchUp();
+    }
+  });
+
+  // sw.js posts {type: "dinnerbell:changed"} to every open tab when a push arrives (#469), and
+  // nothing else: no part of the notification.
+  var worker = window.navigator && window.navigator.serviceWorker;
+  if (worker && worker.addEventListener) {
+    worker.addEventListener("message", function (event) {
+      if (!event.data || event.data.type !== "dinnerbell:changed") {
+        return;
+      }
+      if (document.hidden) {
+        pushedWhileHidden = true;
+      } else {
+        catchUp();
+      }
+    });
+    if (worker.startMessages) {
+      worker.startMessages();
+    }
+  }
+
+  document.addEventListener("htmx:load", function (event) {
+    servedOpen(event.target);
+  });
+
+  var content = document.getElementById("content");
+  if (content) {
+    servedOpen(content);
+    if (checked) {
+      servedPage = pageCopy(content);
+      pagePace.started = Date.now();
+      nextRound(pagePace);
+    }
+  }
 
   // Settings that save as you change them: the boxes and radios of a form marked data-autosave, on
   // Preferences and a guest's page. Each change posts by itself, never the whole form, so it can't

@@ -1,6 +1,6 @@
 # Members and guests
 
-Admins manage the household on **Admin** > **Members**. This page covers guests, [going out to eat](#go-out-to-eat), joining from the channel, [linking Slack accounts](#link-slack-accounts), editing a member's preferences, the [web app](#the-web-app), [adding a member without Slack](#add-a-member-without-slack), [adding a guest without Slack](#add-a-guest-without-slack), [Dinnerbone's weather](#dinnerbones-weather), and the [Assistant page](#the-assistant-page).
+Admins manage the household on **Admin** > **Members**. This page covers guests, [going out to eat](#go-out-to-eat), joining from the channel, [linking Slack accounts](#link-slack-accounts), editing a member's preferences, [pages left open](#pages-left-open), the [web app](#the-web-app), [adding a member without Slack](#add-a-member-without-slack), [adding a guest without Slack](#add-a-guest-without-slack), [Dinnerbone's weather](#dinnerbones-weather), and the [Assistant page](#the-assistant-page).
 
 ## Guests
 
@@ -96,6 +96,10 @@ A sign-in lasts 90 days after its last use. If a member loses a phone or laptop 
 That ends the member's sessions on every device, whether or not the web app is on, and deletes any [sign-in code](#sign-in-with-a-code) of theirs not used yet. The member then signs in again on the devices they still have. You don't need to deactivate the member.
 
 While the web app is on, a member can also sign out one device on their own **Preferences** > [**Devices**](#devices). Admins don't have the button on their own row: ask another admin, or, while the web app is on, sign out each device on **Devices**.
+
+## Pages left open
+
+**Today**, a call's page, **History**, and **Stats** keep up by themselves when they're left open, such as on a computer: about once a minute, while the tab shows, each one shows what other people changed, such as a new call or a finished one, without a reload. Coming back to the tab after 30 seconds or more catches up at once, and so does a push arriving on that device. If you're using the page when it changes, such as with a form open or a box you just tapped, a line at the bottom of the screen says "This page has changed." Select **Refresh** to see the change, or carry on: the page updates by itself once you're done. Guests' pages work the same way, and show only the calls they're invited to.
 
 ## The web app
 

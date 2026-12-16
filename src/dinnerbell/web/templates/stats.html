@@ -1,4 +1,5 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
+{% set page_check = true %}
 {% extends "base.html" %}
 {% from "_badge.html" import badge_chip, badge_row %}
 {% block title %}{% if tab == "household" %}Household stats{% else %}Stats{% endif %}{% endblock %}
