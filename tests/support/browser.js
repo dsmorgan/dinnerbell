@@ -241,6 +241,11 @@ function fakeDevice(device) {
       getSubscription: async () => fake.subscription,
       subscribe: async (options) => {
         if (fake.permission !== "granted") throw new Error("NotAllowedError");
+        if (device.subscribe_error) {
+          const error = new Error("Registration failed - push service not available");
+          error.name = device.subscribe_error;
+          throw error;
+        }
         return (fake.subscription = subscription(new Uint8Array(options.applicationServerKey)));
       },
     },
@@ -288,7 +293,12 @@ function fakeDevice(device) {
     fake,
     storage,
     globals: {
-      navigator: { userAgent: device.ios ? "iPhone" : "", platform: "", maxTouchPoints: 0, serviceWorker },
+      navigator: {
+        userAgent: device.user_agent || (device.ios ? "iPhone" : ""),
+        platform: device.platform || "",
+        maxTouchPoints: device.touch || 0,
+        serviceWorker,
+      },
       matchMedia: () => ({ matches: Boolean(device.installed) }),
       Notification,
       PushManager: function PushManager() {},

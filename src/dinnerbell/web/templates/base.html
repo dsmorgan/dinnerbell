@@ -38,7 +38,7 @@
   <script src="/static/{{ htmx_file }}" defer></script>
   <script src="/static/app.js?v={{ version|urlencode }}" defer></script>
   {#- Web push (spec 6.15): on every page for a member or guest (#437) while the web app is on, so
-      the installed app gives Dinnerbell its subscription again after a new sign-in. #}
+      a browser or the installed app gives Dinnerbell its subscription again after a new sign-in. #}
   {%- if web_app and push_key and principal %}
   <meta name="dinnerbell-push-key" content="{{ push_key }}">
   <script src="/static/push.js?v={{ version|urlencode }}" defer></script>
@@ -130,7 +130,7 @@
         <button type="button" class="button primary" id="push-nudge-on">Turn on</button>
         <button type="button" class="button" id="push-nudge-later">Not now</button>
       </div>
-      <p class="small">Or open <a href="{{ '/me#notifications' if principal.member.is_guest else '/preferences#notify-via' }}">{{ "your page" if principal.member.is_guest else "Preferences" }}</a>.</p>
+      <p class="small">Or open <a href="{{ '/me#notifications' if principal.member.is_guest else '/preferences#notify-via' }}">{{ "Settings" if principal.member.is_guest else "Preferences" }}</a>.</p>
     </section>
     {%- endif %}
     {% block content %}{% endblock %}

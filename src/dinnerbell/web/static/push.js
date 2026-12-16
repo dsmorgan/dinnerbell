@@ -4,22 +4,24 @@
 //
 // On Get the app and Preferences, it runs the Notifications controls. Where this browser can't
 // take pushes (on iPhone and iPad, anywhere but the installed app; elsewhere, without
-// PushManager), it says why instead. Turning on asks for permission (iOS needs the tap), registers /sw.js for the whole site
-// if it isn't already, drops a subscription made with a different key (a changed secret key, say),
-// subscribes, and sends the subscription to Dinnerbell with the page's CSRF token. Turn off
-// unsubscribes and tells Dinnerbell.
+// PushManager), it says why instead. Turning on asks for permission (iOS needs the tap),
+// registers /sw.js for the whole site if it isn't already, drops a subscription made with a
+// different key (a changed secret key, say), subscribes, and sends the subscription to
+// Dinnerbell with the page's CSRF token. Turn off unsubscribes and tells Dinnerbell.
 //
 // Dinnerbell ties a subscription to the sign-in that sent it, and forgets it when that session
 // ends. So on every other page, in a browser tab or the installed app, an existing subscription is sent again
 // (one POST, and none when this session sent it in the last 10 minutes): after a new sign-in, the
 // device's notifications come back on their own.
 //
-// On those other pages, the banner (#463, #470) shows while this device has no notifications: the
-// permission is unanswered, or allowed with no subscription for this key, and then its Turn on
-// runs the card's turn-on, in place; or blocked, and then it says where to allow them (the
-// browser's site settings in a tab, the device's settings in the installed app). Not now hides it
-// on this device for 14 days. It and the re-send run in any browser that can take pushes, a tab
-// or the installed app, but not on iPhone and iPad outside the installed app.
+// On those other pages, the banner (#463, #470) shows while this device has no notifications:
+// the permission is unanswered, or allowed with no subscription for this key, and then its Turn
+// on runs the card's turn-on, in place; or blocked, and then it says where to allow them (the
+// device's settings on a phone's installed app, the browser's site settings elsewhere). Not now
+// hides it on this device for 14 days. It and the re-send run in any browser that can take
+// pushes, a tab or the installed app, but not on iPhone and iPad outside the installed app. A
+// browser that allows notifications but can't subscribe (no push service) is remembered, and the
+// banner stops asking there.
 (function () {
   "use strict";
 
@@ -43,10 +45,15 @@
     return;
   }
 
+  // The device's own settings hold the permission only on a phone or tablet's installed app; on
+  // a computer, even an installed app keeps it in the browser's site settings.
+  var phone = ios || /Android/.test(navigator.userAgent);
+  var deviceSettings = installed && phone;
+
   var STATES = {
     on: "Notifications are on for this device.",
     off: "Notifications are off for this device.",
-    blocked: installed
+    blocked: deviceSettings
       ? "Notifications are blocked for Dinnerbell. Allow them in your device's settings, then open this page again."
       : "Notifications are blocked for Dinnerbell. Allow them in your browser's site settings, then open this page again.",
     error: "That didn't work. Check your connection and try again."
@@ -71,6 +78,7 @@
     return bytes;
   }
 
+  var CANT_TEXT = "This browser can't take notifications.";
   var KEY = keyBytes(meta.getAttribute("content") || "");
 
   function sameKey(buffer) {
@@ -116,7 +124,9 @@
           return null;
         }
         return response.text().then(function (text) {
-          throw new Error(response.status === 400 ? text : "");
+          var error = new Error(response.status === 400 ? text : "");
+          error.fromServer = true;
+          throw error;
         });
       });
   }
@@ -200,6 +210,34 @@
     });
   }
 
+  var CANT = "dinnerbell-push-cant";
+
+  function cantSubscribe() {
+    try {
+      return window.localStorage.getItem(CANT) === "1";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Subscribes. A browser that allows notifications but has no push service (Brave with Google's
+  // services off, say) refuses with AbortError or NotSupportedError: that's remembered, so the
+  // banner stops asking on this device, and says so, not with the browser's own words.
+  function subscribe(reg) {
+    return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: KEY }).catch(function (error) {
+      if (error && (error.name === "AbortError" || error.name === "NotSupportedError")) {
+        try {
+          window.localStorage.setItem(CANT, "1");
+        } catch (e) {
+          // private browsing: it asks again next page
+        }
+        error = new Error(CANT_TEXT);
+        error.fromServer = true;
+      }
+      throw error;
+    });
+  }
+
   // Turns on notifications for this device, for the card and the banner alike: asks first, inside
   // the tap, since iOS refuses a permission request that isn't one; registers the service worker;
   // drops a subscription made with another key; subscribes; and sends it to Dinnerbell. Resolves
@@ -213,7 +251,7 @@
       return registration()
         .then(function (reg) {
           return current(reg).then(function (subscription) {
-            return subscription || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: KEY });
+            return subscription || subscribe(reg);
           });
         })
         .then(save)
@@ -224,15 +262,16 @@
   }
 
   function message(error) {
-    return error && error.message ? error.message : STATES.error;
+    // Only Dinnerbell's own words: a browser's error text means nothing to a member.
+    return error && error.fromServer && error.message ? error.message : STATES.error;
   }
 
-  // The banner, on every page without the card -----------------------------------------------------------------
+  // The banner, on every page without the card --------------------------------------------------
 
   var LATER = "dinnerbell-push-later";
   var LATER_MS = 14 * 24 * 60 * 60 * 1000;
   var SHOWN_MS = 4000;
-  var NUDGE_BLOCKED = installed
+  var NUDGE_BLOCKED = deviceSettings
     ? "Notifications are blocked for Dinnerbell. To get them, allow notifications for Dinnerbell in your device's settings."
     : "Notifications are blocked for Dinnerbell. To get them, allow notifications for this site in your browser's site settings.";
 
@@ -316,7 +355,11 @@
 
   if (!card) {
     if (Notification.permission !== "granted") {
-      offer(Notification.permission === "denied" ? "blocked" : "ask");
+      if (Notification.permission === "denied") {
+        offer("blocked");
+      } else if (!cantSubscribe()) {
+        offer("ask");
+      }
       return;
     }
     // Allowed: send this key's subscription again, or, with none, offer to turn it on.
@@ -327,7 +370,9 @@
       })
       .then(function (subscription) {
         if (!subscription || !sameKey(subscription.options.applicationServerKey)) {
-          offer("ask");
+          if (!cantSubscribe()) {
+            offer("ask");
+          }
           return null;
         }
         return savedRecently(subscription).then(function (recent) {
