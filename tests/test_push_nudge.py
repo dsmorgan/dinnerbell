@@ -27,6 +27,8 @@ from tests.test_sign_in_codes import MAC_CHROME, admin_code, device, redeem
 from tests.test_web_app import link_slack, switch
 
 UNREACHABLE = 'id="unreachable"'
+PAGE = "/catalog"
+"""A page with the banner: Today has none while its card says nothing reaches the viewer."""
 ASK = "Turn on notifications to hear about meals on this device."
 BLOCKED = (
     "Notifications are blocked for Dinnerbell. "
@@ -122,11 +124,12 @@ def banner(html: str) -> str:
 
 
 def test_the_banner_is_drawn_hidden_for_web_app_and_both_never_for_slack(admin: TestClient, migrated: Settings) -> None:
-    nudge = banner(admin.get("/").text)
+    nudge = banner(admin.get(PAGE).text)
     assert nudge.split(">", 1)[0].endswith(" hidden")  # push.js shows it; without scripts it stays hidden
     assert 'id="push-nudge-on">Turn on</button>' in nudge and 'class="button primary"' in nudge
     assert '<button type="button" class="button" id="push-nudge-later">Not now</button>' in nudge
     assert 'Or open <a href="/preferences#notify-via">Preferences</a>.' in nudge
+    assert '<p id="push-nudge-text" role="status" tabindex="-1">' in nudge  # push.js moves focus here
     link_slack(admin, member(migrated, "admin@example.com").id, "U01ADMIN")
     assert 'id="push-nudge"' in admin.get("/").text  # Both
     via(admin, "slack")
@@ -139,7 +142,30 @@ def test_the_banner_is_drawn_hidden_for_web_app_and_both_never_for_slack(admin: 
 
 def test_a_guests_banner_points_to_their_page(admin: TestClient) -> None:
     jo = guest_phone(admin, "Jo")
+    jos = {"endpoint": endpoint("Jo"), "p256dh": P256DH, "auth": AUTH}
+    assert submit(jo, "/app/notifications", jos).status_code == 204  # so Today has no card
     assert 'Or open <a href="/me#notifications">your page</a>.' in banner(jo.get("/").text)
+
+
+def test_todays_card_replaces_the_banner(admin: TestClient) -> None:
+    """Both say this device has no notifications: on Today, the card wins."""
+    today = admin.get("/").text
+    assert UNREACHABLE in today and 'id="push-nudge"' not in today
+    assert 'id="push-nudge"' in admin.get(PAGE).text
+    assert submit(admin, "/app/notifications", FORM).status_code == 204  # another device has them
+    today = admin.get("/").text
+    assert UNREACHABLE not in today and 'id="push-nudge"' in today
+
+
+@pytest.mark.parametrize("settings_overrides", [{"anthropic_api_key": "sk-ant-test-not-a-real-key"}])
+def test_the_assistant_has_no_banner(admin: TestClient) -> None:
+    """Its page is a column the height of the screen (#449), which a banner would push past it."""
+    on = {"enabled": "on", "cap_dollars": "5", "conversation_hours": "24"}
+    assert submit(admin, "/admin/assistant", on).status_code == 303
+    for path in ("/assistant", "/assistant/clear"):
+        shown = admin.get(path)
+        assert shown.status_code == 200 and 'id="push-nudge"' not in shown.text, path
+    assert 'id="push-nudge"' in admin.get(PAGE).text
 
 
 def test_without_a_push_key_theres_no_banner(admin: TestClient) -> None:
@@ -166,32 +192,34 @@ def posts(page: Browser) -> list[str]:
 
 @needs_node
 def test_turn_on_in_the_banner_asks_subscribes_and_goes_away(admin: TestClient, migrated: Settings) -> None:
-    with Browser(admin, "/", device=DEVICE) as today:
+    with Browser(admin, PAGE, device=DEVICE) as today:
         shown = today.push
         assert shown["banner"] and shown["text"] == ASK and shown["buttons"] == ["push-nudge-on", "push-nudge-later"]
         assert shown["asked"] == 0  # only a tap asks
         today.click("push-nudge-on")
-        assert today.push["asked"] == 1 and posts(today) == ["/app/notifications"]
+        assert today.push["asked"] == 1 and today.push["asked_in_tap"]  # iOS asks only inside the tap
+        assert posts(today) == ["/app/notifications"] and today.requests[0]["headers"]["X-CSRF-Token"]
         today.serve()
         shown = today.push
         assert shown["text"] == "Notifications are on for this device." and shown["buttons"] == []
+        assert shown["focused"] == "push-nudge-text"  # Turn on went, so focus stays in the banner
         assert shown["subscribed"] and subscriptions(migrated) == [FORM["endpoint"]]
         today.wait(5)
-        assert not today.push["banner"]
+        assert not today.push["banner"] and today.push["focused"] == "content"
     assert UNREACHABLE not in admin.get("/").text
 
 
 @needs_node
 def test_a_tab_never_shows_the_banner(admin: TestClient) -> None:
-    with Browser(admin, "/", device=DEVICE | {"installed": False}) as tab:
+    with Browser(admin, PAGE, device=DEVICE | {"installed": False}) as tab:
         assert not tab.push["banner"] and tab.requests == []
 
 
 @needs_node
 def test_allowed_without_a_subscription_for_this_key_offers_turn_on(admin: TestClient, migrated: Settings) -> None:
-    with Browser(admin, "/", device=DEVICE | {"permission": "granted"}) as today:
+    with Browser(admin, PAGE, device=DEVICE | {"permission": "granted"}) as today:
         assert today.push["banner"] and today.push["text"] == ASK and today.requests == []
-    with Browser(admin, "/", device=DEVICE | {"permission": "granted", "subscribed": "other"}) as today:
+    with Browser(admin, PAGE, device=DEVICE | {"permission": "granted", "subscribed": "other"}) as today:
         assert today.push["banner"] and today.requests == []
         today.click("push-nudge-on")
         today.serve()
@@ -204,7 +232,7 @@ def test_allowed_without_a_subscription_for_this_key_offers_turn_on(admin: TestC
 
 @needs_node
 def test_a_subscription_for_this_key_is_sent_again_without_a_banner(admin: TestClient, migrated: Settings) -> None:
-    with Browser(admin, "/", device=DEVICE | {"permission": "granted", "subscribed": "same"}) as today:
+    with Browser(admin, PAGE, device=DEVICE | {"permission": "granted", "subscribed": "same"}) as today:
         assert not today.push["banner"] and posts(today) == ["/app/notifications"]
         today.serve()
     assert subscriptions(migrated) == [FORM["endpoint"]]
@@ -212,23 +240,24 @@ def test_a_subscription_for_this_key_is_sent_again_without_a_banner(admin: TestC
 
 @needs_node
 def test_blocked_says_where_to_allow_them_without_turn_on(admin: TestClient) -> None:
-    with Browser(admin, "/", device=DEVICE | {"permission": "denied"}) as today:
+    with Browser(admin, PAGE, device=DEVICE | {"permission": "denied"}) as today:
         shown = today.push
         assert shown["banner"] and shown["text"] == BLOCKED and shown["buttons"] == ["push-nudge-later"]
-    with Browser(admin, "/", device=DEVICE | {"answer": "denied"}) as today:
+    with Browser(admin, PAGE, device=DEVICE | {"answer": "denied"}) as today:
         today.click("push-nudge-on")
         shown = today.push
         assert shown["text"] == BLOCKED and shown["buttons"] == ["push-nudge-later"] and today.requests == []
+        assert shown["focused"] == "push-nudge-text"
 
 
 @needs_node
 def test_closing_the_prompt_leaves_turn_on_and_a_refusal_says_why(admin: TestClient, migrated: Settings) -> None:
-    with Browser(admin, "/", device=DEVICE | {"answer": "default"}) as today:
+    with Browser(admin, PAGE, device=DEVICE | {"answer": "default"}) as today:
         today.click("push-nudge-on")
         assert today.push["text"] == "Notifications are off for this device."
         assert today.push["buttons"] == ["push-nudge-on", "push-nudge-later"]
     unknown = DEVICE | {"permission": "granted", "endpoint": "https://push.example.com/device-1"}
-    with Browser(admin, "/", device=unknown) as today:
+    with Browser(admin, PAGE, device=unknown) as today:
         today.click("push-nudge-on")
         today.serve()
         shown = today.push
@@ -238,15 +267,18 @@ def test_closing_the_prompt_leaves_turn_on_and_a_refusal_says_why(admin: TestCli
 
 @needs_node
 def test_not_now_hides_it_on_this_device_for_14_days(admin: TestClient) -> None:
-    with Browser(admin, "/", device=DEVICE) as today:
+    with Browser(admin, PAGE, device=DEVICE) as today:
         today.click("push-nudge-later")
         assert not today.push["banner"] and today.push["later"] and today.requests == []
-    for days, shows in ((0, False), (13.9, False), (14.1, True)):
-        with Browser(admin, "/", device=DEVICE | {"later_days_ago": days}) as today:
+        assert today.push["focused"] == "content"  # on to the page
+    for days, shows in ((0, False), (13.9, False), (14.1, True), (-1, True)):  # a time ahead is nonsense
+        with Browser(admin, PAGE, device=DEVICE | {"later_days_ago": days}) as today:
             assert today.push["banner"] is shows, days
-    with Browser(admin, "/", device=DEVICE | {"permission": "denied", "later_days_ago": 1}) as today:
+    with Browser(admin, PAGE, device=DEVICE | {"later": "abc"}) as today:
+        assert today.push["banner"]
+    with Browser(admin, PAGE, device=DEVICE | {"permission": "denied", "later_days_ago": 1}) as today:
         assert not today.push["banner"]
-    with Browser(admin, "/", device=DEVICE | {"private": True}) as today:  # nowhere to keep it
+    with Browser(admin, PAGE, device=DEVICE | {"private": True}) as today:  # nowhere to keep it
         assert today.push["banner"]
         today.click("push-nudge-later")
         assert not today.push["banner"]

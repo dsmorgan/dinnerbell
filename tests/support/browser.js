@@ -208,7 +208,7 @@ function keyBytes(text) {
 /** What push.js needs of the device: ``device`` says how it starts. */
 function fakeDevice(device) {
   const key = keyBytes(document.querySelector("meta[name=dinnerbell-push-key]").getAttribute("content"));
-  const fake = { permission: device.permission, asked: 0, registered: Boolean(device.registered), subscription: null, dropped: [] };
+  const fake = { permission: device.permission, asked: 0, askedInTap: false, registered: Boolean(device.registered), subscription: null, dropped: [] };
   const subscription = (applicationServerKey) => {
     const made = {
       endpoint: device.endpoint,
@@ -229,10 +229,16 @@ function fakeDevice(device) {
   const registration = {
     pushManager: {
       getSubscription: async () => fake.subscription,
-      subscribe: async (options) => (fake.subscription = subscription(new Uint8Array(options.applicationServerKey))),
+      subscribe: async (options) => {
+        if (fake.permission !== "granted") throw new Error("NotAllowedError");
+        return (fake.subscription = subscription(new Uint8Array(options.applicationServerKey)));
+      },
     },
   };
   const storage = new Map(Object.entries(device.storage || {}));
+  if (device.later !== undefined) {
+    storage.set("dinnerbell-push-later", device.later);
+  }
   if (device.later_days_ago !== undefined) {
     storage.set("dinnerbell-push-later", String(Date.now() - device.later_days_ago * 24 * 60 * 60 * 1000));
   }
@@ -247,10 +253,15 @@ function fakeDevice(device) {
     get permission() {
       return fake.permission;
     },
-    requestPermission: async () => {
+    // Asks only while unanswered, as a browser does. ``inTap`` says whether it was asked while
+    // the click ran, before any promise settled: iOS asks only then.
+    requestPermission: () => {
       fake.asked += 1;
-      fake.permission = device.answer;
-      return device.answer;
+      fake.askedInTap = fake.askedInTap || clicking;
+      if (fake.permission === "default") {
+        fake.permission = device.answer;
+      }
+      return Promise.resolve(fake.permission);
     },
   };
   const serviceWorker = {
@@ -281,6 +292,7 @@ function fakeDevice(device) {
 }
 
 let device = null;
+let clicking = false;
 
 function open({ page, script, path, device: start }) {
   document = build(page);
@@ -355,7 +367,13 @@ const commands = {
   click({ id }) {
     const button = document.getElementById(id);
     if (!button || button.hidden || button.disabled) throw new Error(`no ${id} to tap`);
-    fire(button, "click");
+    button.focus(); // a tap focuses what it taps
+    clicking = true;
+    try {
+      fire(button, "click");
+    } finally {
+      clicking = false;
+    }
   },
   async wait({ ms }) {
     const until = now + ms;
@@ -399,6 +417,8 @@ function pushState() {
     buttons: ["push-nudge-on", "push-nudge-later", "push-on", "push-off"].filter(shown),
     permission: device.fake.permission,
     asked: device.fake.asked,
+    asked_in_tap: device.fake.askedInTap,
+    focused: document.activeElement ? document.activeElement.id : null,
     subscribed: Boolean(device.fake.subscription),
     dropped: device.fake.dropped,
     later: device.storage.get("dinnerbell-push-later") || null,

@@ -74,7 +74,7 @@ class Browser:
     ``push.js`` instead, on a device that starts as ``device`` says (``fakeDevice`` in
     ``browser.js``): ``installed``, ``permission``, ``answer`` (to the prompt), ``subscribed``
     (``"same"`` key or ``"other"``), ``endpoint``, ``p256dh``, ``auth``, ``later_days_ago`` (when
-    Not now was tapped), and ``private`` (storage throws)."""
+    Not now was tapped) or ``later`` (what's stored for it), and ``private`` (storage throws)."""
 
     def __init__(self, client: TestClient, path: str, *, device: dict[str, Any] | None = None) -> None:
         assert NODE is not None, "These tests run app.js, so they need Node on the path."

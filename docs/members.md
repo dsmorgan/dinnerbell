@@ -206,9 +206,9 @@ On Android, in Chrome or in the installed app:
 
 It then says "Notifications are on for this device." To stop them, tap **Turn off** there. You need **Web app** or **Both** chosen above them.
 
-Inside the app on the Home Screen, the banner shows on each page while that device has no notifications. **Turn on** turns them on right there. **Not now** hides the banner on that device for 14 days. If notifications are blocked, the banner says to allow them in the device's settings instead.
+Inside the app on the Home Screen, the banner shows at the top of each page while that device has no notifications, except on Admin's pages, the Assistant, and the pages with **Turn on notifications**. **Turn on** turns them on right there. **Not now** hides the banner on that device for 14 days. If notifications are blocked, the banner says to allow them in the device's settings instead.
 
-If you're on **Web app** and none of your devices has notifications on, **Today** says you won't hear about meals, on every device, until you turn them on on one. A guest without Slack sees the same.
+If you're on **Web app** and none of your devices has notifications on, **Today** says you won't hear about meals, on every device, until you turn them on for one device. On that device's Today, this card takes the banner's place. A guest without Slack sees the same.
 
 Notifications go with the sign-in that turned them on. Signing out on the device, or the sign-in running out, stops them there. When you sign in again in the installed app, they turn back on by themselves, as long as the device still allows them; in a browser, open **Preferences** to turn them back on. If someone else signs in in the app on the device, it gets their notifications instead of yours. If it says notifications are blocked, allow them for Dinnerbell in the device's settings (on iPhone, **Settings** > **Notifications** > **Dinnerbell**), and open the page again.
 
