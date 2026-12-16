@@ -35,7 +35,7 @@
   </div>
   <p class="small muted" id="weather-country">Two letters, such as US or CA.</p>
   {#- assistant_link: the assistant answers this admin, so it's on for the household (ADR 0014). -#}
-  <p class="small muted" id="weather-privacy">Dinnerbell sends Open-Meteo the code and country once, to find the place, then that place, rounded to about 10 km, and the household's time zone, every 1 to 3 hours. Open-Meteo sees this server's address; nothing about members leaves Dinnerbell.{% if assistant_link %} The assistant can look up the weather Dinnerbell has, so Anthropic gets the place's name and that weather when it does.{% endif %}</p>
+  <p class="small muted" id="weather-privacy">Dinnerbell sends Open-Meteo the code and country once, to find the place, then that place, rounded to about 10 km, every 1 to 3 hours. Open-Meteo sees this server's address; nothing about members leaves Dinnerbell.{% if assistant_link %} The assistant can look up the weather Dinnerbell has, so Anthropic gets the place's name and that weather when it does.{% endif %}</p>
   {% if weather and weather.on %}
   <p class="small" id="weather-status">Showing the weather near {{ weather.place.name }}.
     {%- if weather.failing_since %} <strong>Couldn't reach the weather service since {{ weather.failing_since|local_date(principal.household.timezone)|day }} at {{ weather.failing_since|clock(principal.household.timezone) }}.</strong> {{ "The den shows the last update until it's 6 hours old, then the season's weather." if weather_fresh else "The den shows the season's weather until it can." }}

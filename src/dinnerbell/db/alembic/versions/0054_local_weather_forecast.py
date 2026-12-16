@@ -3,7 +3,7 @@
 ``feels_like_c``, ``humidity_percent``, ``precipitation_mm``, and ``forecast``.
 
 The first three are the current conditions beside the code, temperature, and wind; ``forecast``
-is today's and tomorrow's summaries and hours, as JSON that ``domain.weather.forecast_from_json``
+is the next 3 days' summaries and hours, as JSON that ``domain.weather.forecast_from_json``
 checks on every read. All are null at first: the next refresh, within 3 hours, fills them in.
 
 SQLite adds the columns in place, so nothing is rebuilt. A downgrade rebuilds ``local_weather``

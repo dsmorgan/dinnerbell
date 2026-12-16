@@ -1004,9 +1004,9 @@ class LocalWeatherRow(Base):
     """The last answer's feels-like temperature (#474), or null when it had none."""
     humidity_percent: Mapped[float | None] = mapped_column(Float)
     precipitation_mm: Mapped[float | None] = mapped_column(Float)
-    """In the 15 minutes before the last answer."""
+    """Over the last answer's recent interval, usually 15 minutes."""
     forecast: Mapped[dict[str, Any] | None] = mapped_column(JSON)
-    """The last answer's forecast (#474): today's and tomorrow's summaries and hours, as
+    """The last answer's forecast (#474): the next 3 days' summaries and hours, as
     ``domain.weather.forecast_to_json`` writes it and ``forecast_from_json`` checks it, or null
     when the answer had none."""
     observed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

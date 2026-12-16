@@ -6,7 +6,7 @@ Off by default. An admin turns it on with a postal code on Admin > Web app; the 
 once and stores the place rounded to 0.1°. The scheduler's ``refresh`` asks Open-Meteo for each
 household that's due, and sets the next fetch to a random time before it asks, so fetches come
 1 to 3 hours apart (``domain.weather.next_fetch``). Each answer carries the current conditions
-and, in the same request, today's and tomorrow's forecast in the household's time zone (#474).
+and, in the same request, the next days' forecast in the place's time zone (#474).
 Pages read only the stored answer (``weather_now``), never the network, so a slow or failing
 weather service can't slow a page: the den falls back to the seasonal weather. So does the
 assistant's weather tool (``services.assistant.weather``).
@@ -31,7 +31,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.local_weather import LocalWeatherRepository
-from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.weather import (
     DEADLINE_SECONDS,
@@ -71,7 +70,7 @@ class WeatherSource(Protocol):
 
     async def geocode(self, postal_code: str, country: str) -> Place: ...
 
-    async def forecast(self, place: Place, timezone: str) -> Reading: ...
+    async def forecast(self, place: Place, now: datetime) -> Reading: ...
 
 
 Draw = Callable[[], float]
@@ -228,13 +227,12 @@ async def _refresh_one(
     next_at = next_fetch(now, min(max(draw(), 0.0), 1.0))
     async with sessionmaker() as db, write_transaction(db):
         claimed = await LocalWeatherRepository(db).claim(household_id, place, now, next_at)
-        household = await HouseholdRepository(db).get(household_id)
         await db.commit()
-    if not claimed or household is None:
+    if not claimed:
         return False  # turned off, moved, or another process asked first
     try:
         async with asyncio.timeout(DEADLINE_SECONDS + 1):  # whatever the source, it can't hold the job
-            reading = await source.forecast(place, household.timezone)
+            reading = await source.forecast(place, now)
     except TimeoutError:
         await _failed(sessionmaker, stored, place, WeatherFailure.TIMEOUT, now)
         return True
