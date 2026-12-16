@@ -84,7 +84,7 @@ def test_an_admin_makes_a_code_for_an_active_guest_and_it_signs_them_in(admin: T
     assert len(sessions_of(migrated, jo)) == 1
     assert [a.target for a in audits(migrated, "member.signed_in_with_code")] == [f"member:{jo}"]
     today = page(phone.get("/"))
-    assert "No invitations right now" in today and ">Dietary needs</a>" in today and "Catalog" not in today
+    assert "No invitations right now" in today and ">Settings</a>" in today and "Catalog" not in today
     refused(device(admin), code)  # used once
 
 
@@ -227,6 +227,13 @@ def test_a_guests_page_offers_notifications_and_lists_their_devices(admin: TestC
     here = phone.post(f"/me/devices/{mine.public_id}/sign-out", data={"csrf_token": csrf_from(phone)})
     assert here.headers["location"] == "/" and "Max-Age=0" in here.headers["set-cookie"]
     assert sessions_of(migrated, jo) == []
+
+
+def test_a_refused_save_of_needs_still_lists_their_devices(admin: TestClient) -> None:
+    jo = add_guest(admin, "Jo")
+    phone = redeem(device(admin), admin_code(admin, jo))
+    refused = phone.post("/me", data={"csrf_token": csrf_from(phone), "needs": ["99999"]})
+    assert refused.status_code == 400 and 'id="devices"' in refused.text and "This device" in refused.text
 
 
 def test_a_guest_cant_sign_out_someone_elses_device(admin: TestClient, migrated: Settings) -> None:

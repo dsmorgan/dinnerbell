@@ -20,6 +20,6 @@
 {% include "_fun_mode.html" %}
 {% include "_color_mode.html" %}
 {% if tags %}
-{% with needs_action="/me", needs_tags=tags, needs_chosen=mine, needs_heading=true, needs_admin=false %}{% include "_dietary_needs.html" %}{% endwith %}
+{% with needs_action="/me", needs_tags=tags, needs_chosen=mine, needs_admin=false %}{% include "_dietary_needs.html" %}{% endwith %}
 {% endif %}
 {% endblock %}

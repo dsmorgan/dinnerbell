@@ -70,7 +70,8 @@ An admin can see and change any member's preferences. On **Admin** > **Members**
 - Each change writes an audit row with you as the actor. A member's own changes aren't audited, except dietary needs and away days.
 - Setting away days answers the member Out on calls still taking answers on those days, unless they answered already.
 - Dietary needs can't change while a call the member is in is voting. Change them once it's decided. If you were adding one, tell whoever's deciding the meal, because the proposals might not fit it.
-- Guests have no **Preferences** page. To change a guest's dietary needs, edit their row under **Guests**. Whoever invited a guest without Slack to a call can also change them on the call's page while answers are open. Guests set their own fun mode and light, dark, or auto on their **Settings** page. A guest's **Settings** also has their dietary needs, last, when the household has any dietary tags. A dietary need has to be a tag of kind dietary, so a household that wants a need such as "vegetarian" adds a dietary tag for it. Tag names are unique across kinds, so merge or rename the protein tag first: vegetarian and vegan in the example catalog are protein tags, which describe dishes.
+- Guests have no **Preferences** page. To change a guest's dietary needs, edit their row under **Guests**. Whoever invited a guest without Slack to a call can also change them on the call's page while answers are open. Guests set their own fun mode and light, dark, or auto on their **Settings** page.
+- A guest's **Settings** also has their dietary needs, last, when the household has any dietary tags. A dietary need has to be a tag of kind dietary, so a household that wants a need such as "vegetarian" adds a dietary tag for it. Tag names are unique across kinds, so merge or rename the protein tag first: vegetarian and vegan in the example catalog are protein tags, which describe dishes.
 
 ## Controls on Members
 

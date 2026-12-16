@@ -2,12 +2,11 @@
 {#- Dietary needs, one card for a member's Preferences and a guest's own page (#447). Each box
     saves as it's tapped (web/autosave.py); without scripts, Save needs posts them all. Expects
     needs_action (where it posts), needs_tags (the household's dietary tags), needs_chosen (the IDs
-    on now), needs_heading (true on both pages: a member's Preferences and a guest's Settings), and
-    needs_admin (true when an admin edits someone's Preferences). Both pages show the card only
+    on now), and needs_admin (true when an admin edits someone's Preferences). Both pages show the card only
     when the household has dietary tags. -#}
 {% from "_buttons.html" import save_button %}
-<form method="post" action="{{ needs_action }}" class="card stack" id="dietary-needs" data-autosave data-in-order autocomplete="off"{% if needs_heading %} aria-labelledby="dietary-needs-heading"{% endif %}>
-  {% if needs_heading %}<h2 id="dietary-needs-heading">Your dietary needs</h2>{% endif %}
+<form method="post" action="{{ needs_action }}" class="card stack" id="dietary-needs" data-autosave data-in-order autocomplete="off" aria-labelledby="dietary-needs-heading">
+  <h2 id="dietary-needs-heading">Your dietary needs</h2>
   <p class="small muted">Every meal you're {{ "invited to" if principal.member.is_guest else "in or maybe for" }} fits these, whoever cooks or orders. Only the needs show, never who has them.</p>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <fieldset class="field"><legend>I need</legend>
