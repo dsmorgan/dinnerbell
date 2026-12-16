@@ -168,6 +168,13 @@ def test_refresh_swaps_at_once_and_focuses_the_page(admin: TestClient) -> None:
         today.click("page-changed-refresh")
         assert today.page["cards"] == [f"event-{event_id}"]
         assert today.page["changed"] == "" and today.page["focused"] == "content"
+    with Browser(admin, "/") as today:
+        today.expand("details.today-action")
+        lunch(admin)
+        today.wait(CHECK)
+        answer_check(today)
+        today.touch("#page-changed-refresh")  # a click that doesn't focus the button, as in Safari
+        assert today.page["changed"] == "" and today.page["focused"] == "content"
 
 
 @needs_node
@@ -295,6 +302,12 @@ def test_a_push_to_a_hidden_tab_waits_until_it_shows(admin: TestClient) -> None:
         today.show()  # nothing since
         assert today.waiting == []
         assert f"event-{event_id}" in today.page["cards"]
+
+
+def period_in(html: str) -> str:
+    found = re.search(r'<div id="den-state"[^>]* data-period="([a-z]+)"', html)
+    assert found
+    return found.group(1)
 
 
 def run_worker(payload: Any) -> dict[str, Any]:
@@ -468,6 +481,12 @@ def test_focus_on_refresh_holds_the_page_and_goes_to_the_page(admin: TestClient)
         today.wait(3 * 5)
         assert today.page["changed"].startswith(CHANGED)  # not taken away under their focus
         assert today.page["focused"] == "page-changed-refresh"
+        today.wait(3 * 60 - 10)  # as in a card, focus holds for 3 minutes after the last key, then
+        assert len(checks(today)) == 1  # what waited is fetched again
+        today.serve()
+        today.wait(1)
+        assert today.page["changed"] == "" and len(today.page["cards"]) == 1
+        assert today.page["focused"] == "content"  # the line went, and focus with it to the page
 
 
 @needs_node
@@ -511,3 +530,64 @@ def test_a_redirected_check_loads_the_page_again(client: TestClient, provider: F
         assert response.history and MARK in response.text
         stats.answer(check, response)
         assert stats.went_to == "reload"
+
+
+@needs_node
+def test_a_draft_folded_in_a_card_doesnt_hold_the_page(admin: TestClient) -> None:
+    """The swap keeps open cards in place, drafts and all, so only a folded draft outside them
+    holds the page."""
+    event_id = start(admin)
+    with Browser(admin, "/") as today:
+        today.type_in("input[name=eat_from]", "18:30")  # the card's Details, folded
+        other = lunch(admin)
+        today.wait(POLL)
+        today.serve()  # the card's refresh: unchanged, so the draft stays
+        today.wait(CHECK - POLL)
+        answer_check(today)
+        assert set(today.page["cards"]) == {f"event-{event_id}", f"event-{other}"}
+        assert today.page["changed"] == "" and today.page["values"] == {"eat_from": "18:30"}
+
+
+@needs_node
+def test_the_line_is_said_after_a_saves_words_and_not_once_its_gone(admin: TestClient) -> None:
+    with Browser(admin, "/") as today:
+        today.expand("details.today-action")
+        start(admin)
+        today.wait(CHECK)
+        today.said("You're in.")
+        answer_check(today)
+        assert today.page["changed"].startswith(CHANGED)
+        today.wait(1)
+        assert today.page["status"] == "You're in."  # not cut off
+        today.wait(1.1)
+        assert today.page["status"] == CHANGED  # 2 seconds later
+    with Browser(admin, "/") as today:
+        today.expand("details.today-action")
+        lunch(admin)
+        today.wait(CHECK)
+        today.said("You're in.")
+        answer_check(today)
+        today.click("page-changed-refresh")  # the line goes before its turn to be said
+        today.wait(3)
+        assert today.page["changed"] == "" and today.page["status"] != CHANGED
+
+
+@needs_node
+def test_a_check_doesnt_put_back_an_older_den_state(admin: TestClient, clock: FakeClock) -> None:
+    """A card's swap that brought the den's state after the check set out has the newer one."""
+    event_id = start(admin)
+    with Browser(admin, "/") as today:
+        before = today.page["den_state"]
+        assert before is not None
+        clock.advance(timedelta(hours=4))
+        today.message(CHANGED_MESSAGE)  # the cards' refresh and the page's check, together
+        (check,) = checks(today)
+        (refresh,) = card_refreshes(today)
+        older = today.reach(check, follow=True)  # the page, newer than the load
+        clock.advance(timedelta(hours=4))
+        today.answer(refresh, today.reach(refresh))  # the card, newer still, brings the den's state
+        newer = today.page["den_state"]
+        today.answer(check, older)
+        assert today.page["den_state"] == newer
+        assert len({before["period"], newer["period"], period_in(older.text)}) == 3
+        assert f"event-{event_id}" in today.page["cards"]

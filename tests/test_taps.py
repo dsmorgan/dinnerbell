@@ -251,7 +251,9 @@ def test_a_repeat_tap_is_dropped_and_polls_share_the_cards_sync(client: TestClie
     # In a card, any open form; only the page as a whole (#468) leaves out one the server sent open.
     assert 'if (holder.id !== "content" || !openAsServed.has(open[i])) {' in script
     assert 'querySelectorAll("textarea, select, input:not([type=hidden])")' in script
-    assert '!fields[i].closest("details:not([open])")' in script  # a closed form's changes don't hold it
+    # A closed form's changes don't hold a card; on the page (#468), they hold it outside open cards.
+    assert 'var folded = Boolean(fields[i].closest("details:not([open])"));' in script
+    assert 'var counts = !folded || (page && !fields[i].closest(".event[data-poll]"));' in script
     assert "field.checked !== field.defaultChecked" in script
     assert "field.value !== field.defaultValue" in script
     assert "field.selectedIndex !== defaultIndex(field)" in script  # no option marked: the first one
