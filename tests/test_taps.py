@@ -212,13 +212,14 @@ def test_a_failing_refresh_backs_off_and_a_gone_card_stops(client: TestClient) -
     script = re.sub(r"\s+", " ", client.get("/static/app.js").text)  # whitespace doesn't matter
     assert "window.setInterval" not in script  # each round sets the next, so the wait can change
     assert "var POLL_MS = 45000;" in script and "var POLL_MAX_MS = 600000;" in script
-    assert "pollDelay = Math.min(pollDelay * 2, POLL_MAX_MS);" in script
-    assert "pollStarted + pollDelay - Date.now()" in script  # timed from the round's start
+    assert "var cardPace = pace(POLL_MS, pollRound);" in script  # the page's check (#468) has its own
+    assert "p.delay = Math.min(p.delay * 2, POLL_MAX_MS);" in script
+    assert "p.started + p.delay - Date.now()" in script  # timed from the round's start
     # Only a refresh counts: a GET whose target is a card with data-poll, never a save.
     assert 'return !isSave(event) && target instanceof Element && target.hasAttribute("data-poll");' in script
     # Once a round, and a request that worked in the round wins over a failure.
-    assert "if (slowed || answered) { return; }" in script
-    assert "slowed = false; answered = false;" in script
+    assert "if (p.slowed || p.answered) { return; }" in script
+    assert re.search(r"p\.slowed = false; // .*? p\.answered = false;", script)
     # No answer: the error events count; an abort (a tap replaced the poll) doesn't.
     assert 'document.addEventListener("htmx:sendError", pollFailed);' in script
     assert 'document.addEventListener("htmx:timeout", pollFailed);' in script
@@ -226,11 +227,12 @@ def test_a_failing_refresh_backs_off_and_a_gone_card_stops(client: TestClient) -
     # Any 2xx resets the wait before the refresh-only checks, so a tap's save counts too.
     listener = script[script.index('addEventListener("htmx:afterRequest", function (event) { var status') :]
     listener = listener[: listener.index("});")]
-    reset = "if (status >= 200 && status < 300) { answered = true; backToNormal(); return; }"
+    reset = "if (status >= 200 && status < 300) { cardPace.answered = true; answering(); return; }"
     assert reset in listener and listener.index(reset) < listener.index("if (!isPoll(event)) { return; }")
     assert 'if (status === 403 || status === 404) { event.detail.target.removeAttribute("data-poll"); }' in listener
-    assert "else if (status >= 400 && status !== 401) { slowDown(); }" in listener
-    assert 'window.addEventListener("online", backToNormal);' in script
+    assert "else if (status >= 400 && status !== 401) { slowDown(cardPace); }" in listener
+    assert 'window.addEventListener("online", answering);' in script
+    assert "function answering() { backToNormal(cardPace); backToNormal(pagePace); }" in script
 
 
 def test_a_repeat_tap_is_dropped_and_polls_share_the_cards_sync(client: TestClient) -> None:
@@ -245,7 +247,9 @@ def test_a_repeat_tap_is_dropped_and_polls_share_the_cards_sync(client: TestClie
     assert "source: card, target: card" in script
     assert "input:not([type=hidden]):not([type=radio]):not([type=checkbox])" in script
     assert "return focused.matches(TYPING) || !focusByPointer;" in script
-    assert '|| card.querySelector("details[open]") || unsavedIn(card)' in script
+    assert "|| formOpen(card) || unsavedIn(card)" in script
+    # In a card, any open form; only the page as a whole (#468) leaves out one the server sent open.
+    assert 'if (holder.id !== "content" || !openAsServed.has(open[i])) {' in script
     assert 'querySelectorAll("textarea, select, input:not([type=hidden])")' in script
     assert '!fields[i].closest("details:not([open])")' in script  # a closed form's changes don't hold it
     assert "field.checked !== field.defaultChecked" in script

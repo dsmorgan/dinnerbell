@@ -135,6 +135,26 @@ class Browser:
     def wait(self, seconds: float) -> None:
         self._do("wait", ms=int(seconds * 1000))
 
+    def hide(self) -> None:
+        """Switch to another tab or app: this one goes to the background."""
+        self._do("hide")
+
+    def show(self) -> None:
+        """Come back to this tab."""
+        self._do("show")
+
+    def message(self, data: Any) -> None:
+        """The service worker posts ``data`` to this tab, as sw.js does when a push arrives."""
+        self._do("message", data=data)
+
+    def touch(self, selector: str) -> None:
+        """Tap or click the first element ``selector`` finds, such as ``h1``."""
+        self._do("touch", selector=selector)
+
+    def expand(self, selector: str, *, open: bool = True) -> None:
+        """Open (or close) the first ``<details>`` ``selector`` finds."""
+        self._do("expand", selector=selector, open=open)
+
     # What the page shows
 
     @property
@@ -165,6 +185,19 @@ class Browser:
     def banner(self) -> str:
         return str(self.state["banner"])
 
+    @property
+    def page(self) -> dict[str, Any]:
+        """What app.js's page check and cards' refresh show: ``text`` (of ``<main>``), ``cards``
+        (their ids), ``changed`` (the line saying the page changed, or ""), ``status`` (the
+        status line), ``focused``, ``hidden``, ``listening`` (to the service worker), and
+        ``processed`` (how often HTMX was asked to process new content)."""
+        return dict(self.state["page"])
+
+    @property
+    def went_to(self) -> str | None:
+        """Where the page sent the browser: a URL, or ``"reload"``."""
+        return self.state["went_to"]
+
     # What the network does
 
     @property
@@ -182,7 +215,9 @@ class Browser:
         headers = dict(sent["headers"])
         if sent["method"] == "POST":
             headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8"
-        return self.client.request(sent["method"], urlsplit(sent["url"]).path, content=sent["body"], headers=headers)
+        url = urlsplit(sent["url"])
+        where = url.path + (f"?{url.query}" if url.query else "")
+        return self.client.request(sent["method"], where, content=sent["body"], headers=headers)
 
     def answer(self, request: int, response: httpx.Response) -> None:
         self.done.add(request)

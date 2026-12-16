@@ -49,7 +49,10 @@
   <script src="/static/fun.js?v={{ version|urlencode }}" defer></script>
   {%- endif %}
 </head>
-<body{% if csrf_token %} hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'{% endif %}{% if fun %} data-fun="on" data-period="{{ fun.period }}" data-season="{{ fun.season }}" data-season-depth="{{ fun.depth }}" {% with s = fun %}{% include "_weather_attrs.html" %}{% endwith %}{% endif %}>
+{#- A page that checks now and then whether it has changed and shows the change in place (app.js,
+    #468): Today, a call's page, History, and Stats set page_check, and only at their own address,
+    never as a form's answer. #}
+<body{% if page_check and request.method == "GET" %} data-page-check{% endif %}{% if csrf_token %} hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'{% endif %}{% if fun %} data-fun="on" data-period="{{ fun.period }}" data-season="{{ fun.season }}" data-season-depth="{{ fun.depth }}" {% with s = fun %}{% include "_weather_attrs.html" %}{% endwith %}{% endif %}>
   {#- The first stop for a keyboard: past the top bar to the page (#336). app.css hides it until
       it has focus. <main> takes focus, so the next Tab starts inside it. #}
   <a class="skip-link" href="#content">Skip to content</a>

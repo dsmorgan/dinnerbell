@@ -543,6 +543,12 @@
     apply(false);
     remeasureSoon();
   });
+  // The page's own check (app.js, #468) swaps in a changed page around the den, which stays put,
+  // with a new #den-state and new cards: the same as a card's swap.
+  document.addEventListener("dinnerbell:page-swapped", function () {
+    apply(false);
+    remeasureSoon();
+  });
 
   // Taps ------------------------------------------------------------------------------------
 

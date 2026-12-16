@@ -5,26 +5,31 @@
 // fetch that the test answers. An unknown selector throws, so a test never passes by finding nothing.
 // For push.js, a device (``fakeDevice``): the installed app or a tab, the permission and the answer
 // the person gives its prompt, a service worker, a push subscription, and local storage.
+// For app.js, enough of HTMX for the cards' refresh (``ajax``, answered as the test says), a tab
+// that hides and shows, messages from the service worker, and a clock (``Date``) that moves when
+// the test says.
 "use strict";
 
 const readline = require("node:readline");
 const vm = require("node:vm");
 const { createHash } = require("node:crypto");
 
-const SIMPLE = /^(?:([a-z]+[1-6]?)|\.([\w-]+)|#([\w-]+)|\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]|:(checked))/i;
+const SIMPLE = /^(?:([a-z]+[1-6]?)|\.([\w-]+)|#([\w-]+)|\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]|:(checked)|:not\(([^()]*)\))/i;
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
 function matchesOne(element, selector) {
   let rest = selector.trim();
   while (rest) {
     const found = SIMPLE.exec(rest);
     if (!found) throw new Error(`browser.js doesn't know the selector ${selector}`);
-    const [all, tag, name, id, attribute, value, checked] = found;
+    const [all, tag, name, id, attribute, value, checked, not] = found;
     if (tag && element.tag !== tag.toLowerCase()) return false;
     if (name && !element.classList.contains(name)) return false;
     if (id && element.id !== id) return false;
     if (attribute && !element.hasAttribute(attribute)) return false;
     if (attribute && value !== undefined && element.getAttribute(attribute) !== value) return false;
     if (checked && !element.checked) return false;
+    if (not !== undefined && matchesOne(element, not)) return false;
     rest = rest.slice(all.length);
   }
   return true;
@@ -37,12 +42,72 @@ class Target {
   addEventListener(type, run) {
     this.listeners.push({ type, run });
   }
+  removeEventListener(type, run) {
+    this.listeners = this.listeners.filter((l) => l.type !== type || l.run !== run);
+  }
+  /** Bubbles from here up the tree, then to the window, as fire() does. */
+  dispatchEvent(event) {
+    event.target = this;
+    const path = [];
+    for (let at = this; at; at = at.parent) path.push(at);
+    if (this !== window && event.bubbles !== false) path.push(window);
+    (event.bubbles ? path : [this]).forEach((at) => at.listeners.filter((l) => l.type === event.type).forEach((l) => l.run(event)));
+    return true;
+  }
 }
 
-class Element extends Target {
+class CustomEvent {
+  constructor(type, options = {}) {
+    Object.assign(this, { type, bubbles: Boolean(options.bubbles), detail: options.detail });
+  }
+  preventDefault() {}
+}
+
+/** Text and elements: each has a parent, and leaves it to go elsewhere. */
+class Node extends Target {
+  get parentNode() {
+    return this.parent;
+  }
+  remove() {
+    if (this.parent) {
+      this.parent.childNodes = this.parent.childNodes.filter((child) => child !== this);
+      this.parent = null;
+    }
+  }
+  get isConnected() {
+    let at = this;
+    while (at.parent) at = at.parent;
+    return at === document;
+  }
+}
+
+function escape(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+class Text extends Node {
+  constructor(data) {
+    super();
+    Object.assign(this, { data: String(data), parent: null });
+  }
+  get textContent() {
+    return this.data;
+  }
+  get outerHTML() {
+    return escape(this.data);
+  }
+  cloneNode() {
+    return new Text(this.data);
+  }
+}
+
+let serials = 0;
+
+class Element extends Node {
   constructor(tag, attributes = {}) {
     super();
-    Object.assign(this, { tag, attributes: { ...attributes }, childNodes: [], parent: null });
+    // serial: which element this is, so a test can tell one kept from a copy put in its place.
+    Object.assign(this, { tag, attributes: { ...attributes }, childNodes: [], parent: null, serial: (serials += 1) });
     const element = this;
     this.classList = {
       contains: (name) => element.className.split(/\s+/).includes(name),
@@ -70,12 +135,46 @@ class Element extends Target {
   get firstElementChild() {
     return this.children[0] || null;
   }
+  get tagName() {
+    return this.tag.toUpperCase();
+  }
   get textContent() {
-    return this.childNodes.map((child) => (child instanceof Element ? child.textContent : child)).join("");
+    return this.childNodes.map((child) => child.textContent).join("");
   }
   set textContent(text) {
-    this.children.forEach((child) => (child.parent = null));
-    this.childNodes = text ? [String(text)] : [];
+    this.childNodes.forEach((child) => (child.parent = null));
+    this.childNodes = [];
+    if (text) this.appendChild(new Text(text));
+  }
+  get outerHTML() {
+    const attributes = Object.entries(this.attributes).map(([name, value]) => ` ${name}="${escape(value)}"`);
+    const inside = this.childNodes.map((child) => child.outerHTML).join("");
+    return `<${this.tag}${attributes.join("")}>` + (VOID.has(this.tag) ? "" : `${inside}</${this.tag}>`);
+  }
+  cloneNode(deep) {
+    const copy = create(this.tag, this.attributes);
+    if (deep) this.childNodes.forEach((child) => copy.appendChild(child.cloneNode(true)));
+    return copy;
+  }
+  getAttributeNames() {
+    return Object.keys(this.attributes);
+  }
+  contains(other) {
+    for (let at = other; at; at = at.parent) {
+      if (at === this) return true;
+    }
+    return false;
+  }
+  insertBefore(child, before) {
+    if (!before) return this.appendChild(child);
+    child.remove();
+    child.parent = this;
+    this.childNodes.splice(this.childNodes.indexOf(before), 0, child);
+    return child;
+  }
+  removeChild(child) {
+    child.remove();
+    return child;
   }
   getAttribute(name) {
     return name in this.attributes ? this.attributes[name] : null;
@@ -90,18 +189,11 @@ class Element extends Target {
     delete this.attributes[name];
   }
   appendChild(child) {
-    if (child instanceof Element) {
-      child.remove();
-      child.parent = this;
-    }
+    if (typeof child === "string") child = new Text(child);
+    child.remove();
+    child.parent = this;
     this.childNodes.push(child);
     return child;
-  }
-  remove() {
-    if (this.parent) {
-      this.parent.childNodes = this.parent.childNodes.filter((child) => child !== this);
-      this.parent = null;
-    }
   }
   matches(selector) {
     return selector.split(",").some((one) => matchesOne(this, one));
@@ -121,8 +213,13 @@ class Element extends Target {
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] || null;
   }
+  /** Focus moves here, with focusout and focusin, as a browser's does. */
   focus() {
+    const before = document.activeElement;
+    if (before === this) return;
     document.activeElement = this;
+    if (before instanceof Element) before.dispatchEvent(Object.assign(new CustomEvent("focusout", { bubbles: true }), { relatedTarget: this }));
+    this.dispatchEvent(new CustomEvent("focusin", { bubbles: true }));
   }
   get disabled() {
     return Boolean(this._disabled);
@@ -170,12 +267,22 @@ class HTMLInputElement extends Element {
     return this.attributes.name || "";
   }
   get value() {
-    return "value" in this.attributes ? this.attributes.value : "on";
+    if (this.typed !== undefined) return this.typed;
+    return "value" in this.attributes ? this.attributes.value : ["checkbox", "radio"].includes(this.type) ? "on" : "";
+  }
+  set value(text) {
+    this.typed = String(text);
+  }
+  get defaultValue() {
+    return this.attributes.value || "";
   }
   get form() {
     return this.closest("form");
   }
 }
+
+/** Only so app.js can ask whether a field is one; cards' drop-downs aren't changed in these tests. */
+class HTMLSelectElement extends Element {}
 
 const KINDS = { form: HTMLFormElement, input: HTMLInputElement };
 
@@ -189,7 +296,7 @@ function build(page) {
   (function fill(parent, children) {
     for (const child of children) {
       if (typeof child === "string") {
-        parent.appendChild(child);
+        parent.appendChild(new Text(child));
       } else {
         fill(parent.appendChild(create(child[0], child[1])), child[2]);
       }
@@ -200,6 +307,10 @@ function build(page) {
   root.body = root.querySelector("body");
   root.getElementById = (id) => root.querySelector(`#${id}`);
   root.createElement = (tag) => create(tag);
+  root.importNode = (node, deep) => node.cloneNode(deep);
+  root.activeElement = null;
+  root.hidden = false;
+  root.hasFocus = () => !root.hidden;
   return root;
 }
 
@@ -313,13 +424,89 @@ function fakeDevice(device) {
 
 let device = null;
 let clicking = false;
+const START = Date.UTC(2026, 9, 22, 16);
+/** The clock app.js reads: it moves only when the test waits. */
+class FakeDate extends Date {
+  constructor(...args) {
+    if (args.length) super(...args);
+    else super(START + now);
+  }
+  static now() {
+    return START + now;
+  }
+}
+
+/** Enough of HTMX for the cards' refresh: ``ajax`` sends a request the test answers, and the answer
+ * goes through htmx:beforeSwap (which may say not to swap) and replaces the card, as HTMX would. */
+function fakeHtmx() {
+  const event = (target, type, detail) => target.dispatchEvent(new CustomEvent(type, { bubbles: true, detail }));
+  return {
+    processed: 0,
+    process() {
+      this.processed += 1;
+    },
+    ajax(verb, url, context) {
+      const source = context.source;
+      const requestConfig = { verb: verb.toLowerCase() };
+      source.classList.add("htmx-request");
+      const done = (status, body) => {
+        source.classList.remove("htmx-request");
+        const detail = { target: context.target, requestConfig, xhr: { status }, elt: source };
+        if (status >= 200 && status < 300) {
+          const swap = { ...detail, serverResponse: body, shouldSwap: true };
+          event(context.target, "htmx:beforeSwap", swap);
+          if (swap.swapOverride !== "none" && context.target.isConnected) {
+            const fresh = build(JSON.parse(body)).getElementById(context.target.id);
+            if (fresh) {
+              context.target.parent.insertBefore(fresh, context.target);
+              context.target.remove();
+            }
+          }
+        } else if (status === 0) {
+          event(source, "htmx:sendError", detail);
+        }
+        event(source, "htmx:afterRequest", detail);
+      };
+      return new Promise((settled) => {
+        requests.push({
+          url: String(url),
+          method: verb,
+          headers: { "HX-Request": "true" },
+          body: "",
+          htmx: true,
+          resolve: (response) => response.text().then((body) => settled(done(response.status, body))),
+          reject: () => settled(done(0, "")),
+        });
+      });
+    },
+  };
+}
+
+/** A service worker to hear from: ``message`` posts what sw.js would. */
+function fakeWorker() {
+  const worker = new Target();
+  worker.started = false;
+  worker.startMessages = () => (worker.started = true);
+  return worker;
+}
 
 function open({ page, script, path, device: start }) {
   document = build(page);
+  const [pathname, query] = path.split("?");
   window = Object.assign(new Target(), {
     document,
     navigator: {},
-    location: { pathname: path, assign: (to) => (window.wentTo = to) },
+    location: {
+      pathname,
+      search: query ? `?${query}` : "",
+      assign: (to) => (window.wentTo = to),
+      reload: () => (window.wentTo = "reload"),
+    },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo(x, y) {
+      window.scrolledTo = [x, y];
+    },
     setTimeout(run, wait = 0) {
       timers.push({ id: (lastTimer += 1), at: now + wait, run });
       return lastTimer;
@@ -327,7 +514,7 @@ function open({ page, script, path, device: start }) {
     clearTimeout: (id) => (timers = timers.filter((timer) => timer.id !== id)),
     fetch: (url, options) =>
       new Promise((resolve, reject) => {
-        const request = { url: String(url), method: options.method || "GET", headers: options.headers, resolve, reject };
+        const request = { url: String(url), method: options.method || "GET", headers: options.headers || {}, resolve, reject };
         request.body = String(options.body || "");
         request.keepalive = Boolean(options.keepalive);
         if (options.signal) {
@@ -346,14 +533,20 @@ function open({ page, script, path, device: start }) {
     AbortController,
     URLSearchParams,
     crypto: globalThis.crypto,
+    Node,
     Element,
     HTMLFormElement,
     HTMLInputElement,
+    HTMLSelectElement,
+    CustomEvent,
   });
   window.window = window;
   if (start) {
     device = fakeDevice(start);
     Object.assign(window, device.globals);
+  } else {
+    Object.assign(window, { Date: FakeDate, htmx: fakeHtmx() });
+    window.navigator.serviceWorker = fakeWorker();
   }
   vm.runInNewContext(script, window, { filename: start ? "push.js" : "app.js" });
 }
@@ -407,9 +600,36 @@ const commands = {
     }
     now = until;
   },
+  /** The tab goes to the background, or comes back. */
+  hide() {
+    document.hidden = true;
+    fire(document, "visibilitychange");
+  },
+  show() {
+    document.hidden = false;
+    fire(document, "visibilitychange");
+  },
+  /** The service worker posts ``data`` to this tab. */
+  message({ data }) {
+    window.navigator.serviceWorker.dispatchEvent(Object.assign(new CustomEvent("message"), { data }));
+  },
+  /** A tap or click on the first element ``selector`` finds. */
+  touch({ selector }) {
+    const at = document.querySelector(selector);
+    if (!at) throw new Error(`no ${selector} to touch`);
+    fire(at, "click");
+  },
+  /** Open or close the first <details> ``selector`` finds. */
+  expand({ selector, open }) {
+    const at = document.querySelector(selector);
+    if (!at) throw new Error(`no ${selector} to open`);
+    if (open) at.setAttribute("open", "");
+    else at.removeAttribute("open");
+  },
   answer({ id, status, type, body }) {
     requests[id].resolve({
       ok: status >= 200 && status < 300,
+      redirected: false,
       status,
       headers: { get: (name) => (name.toLowerCase() === "content-type" ? type : null) },
       text: async () => body,
@@ -445,6 +665,25 @@ function pushState() {
   };
 }
 
+/** What app.js's page check and cards' refresh show. */
+function pageState() {
+  const main = document.getElementById("content");
+  const line = document.getElementById("page-changed");
+  const status = document.getElementById("saved-status");
+  const den = document.querySelector(".den");
+  return {
+    den: den ? den.serial : null,
+    text: main ? main.textContent.replace(/\s+/g, " ").trim() : "",
+    cards: main ? main.querySelectorAll(".event").map((card) => card.id) : [],
+    changed: line && !line.hidden ? line.textContent : "",
+    status: status ? status.textContent : "",
+    focused: document.activeElement ? document.activeElement.id || document.activeElement.tag : null,
+    hidden: Boolean(document.hidden),
+    listening: Boolean(window.navigator.serviceWorker && window.navigator.serviceWorker.started),
+    processed: window.htmx ? window.htmx.processed || 0 : 0,
+  };
+}
+
 /** Let every promise that can finish do so. */
 function settle() {
   return new Promise((resolve) => setImmediate(resolve));
@@ -471,14 +710,16 @@ function state() {
     banner: banner.hidden ? "" : banner.textContent,
     theme: document.documentElement.getAttribute("data-theme"),
     went_to: window.wentTo || null,
+    page: pageState(),
     push: device && pushState(),
-    requests: requests.map(({ url, method, headers, body, keepalive, aborted }) => ({
+    requests: requests.map(({ url, method, headers, body, keepalive, aborted, htmx }) => ({
       url,
       method,
       headers,
       body,
       keepalive,
       aborted: Boolean(aborted),
+      htmx: Boolean(htmx),
     })),
   };
 }
