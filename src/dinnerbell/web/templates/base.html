@@ -115,10 +115,20 @@
       data-announce here. It's on the page before any swap, so it's announced, once and politely. #}
   <div id="saved-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="page{% if admin_page %} admin-page{% endif %}" id="content" tabindex="-1">
-    {#- Inside the installed app, push.js shows this until the member answers the permission
-        prompt on Preferences, or a guest on their page (spec 6.15, #437). -#}
-    {%- if web_app and push_key and principal and principal.member.delivery.value != "slack" %}
-    <p class="alert editing" id="push-nudge" hidden>Get notifications on this device: <a href="{{ '/me#notifications' if principal.member.is_guest else '/preferences#notify-via' }}">turn them on</a>.</p>
+    {#- Inside the installed app, push.js shows this while this device has no notifications: the
+        permission is unanswered, or allowed with no subscription for this key (Turn on), or
+        blocked (where to allow it). Not now hides it on the device for 14 days. Never on the
+        pages with the Notifications card, nor under Admin, whose pages have no primary (spec
+        6.15, #437, #463). -#}
+    {%- if web_app and push_key and principal and principal.member.delivery.value != "slack" and not request.url.path.startswith("/admin") %}
+    <section class="card nudge" id="push-nudge" aria-label="Notifications" hidden>
+      <p id="push-nudge-text" role="status">Turn on notifications to hear about meals on this device.</p>
+      <div class="button-row">
+        <button type="button" class="button primary" id="push-nudge-on">Turn on</button>
+        <button type="button" class="button" id="push-nudge-later">Not now</button>
+      </div>
+      <p class="small">Or open <a href="{{ '/me#notifications' if principal.member.is_guest else '/preferences#notify-via' }}">{{ "your page" if principal.member.is_guest else "Preferences" }}</a>.</p>
+    </section>
     {%- endif %}
     {% block content %}{% endblock %}
   </main>

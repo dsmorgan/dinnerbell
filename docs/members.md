@@ -196,7 +196,7 @@ On an iPhone or iPad (iOS 16.4 or later), notifications work only in the app on 
 
 1. Add Dinnerbell to the Home Screen, as **Get the app** shows, and open it from there.
 2. Sign in in the app, such as with a code (see [Sign in with a code](#sign-in-with-a-code)).
-3. Tap the banner's **turn them on** link, or open **Preferences**, and under **Notifications**, tap **Turn on notifications**.
+3. Tap **Turn on** in the banner at the top of the page, or open **Preferences**, and under **Notifications**, tap **Turn on notifications**.
 4. Tap **Allow**.
 
 On Android, in Chrome or in the installed app:
@@ -205,6 +205,10 @@ On Android, in Chrome or in the installed app:
 2. Tap **Allow**.
 
 It then says "Notifications are on for this device." To stop them, tap **Turn off** there. You need **Web app** or **Both** chosen above them.
+
+Inside the app on the Home Screen, the banner shows on each page while that device has no notifications. **Turn on** turns them on right there. **Not now** hides the banner on that device for 14 days. If notifications are blocked, the banner says to allow them in the device's settings instead.
+
+If you're on **Web app** and none of your devices has notifications on, **Today** says you won't hear about meals, on every device, until you turn them on on one. A guest without Slack sees the same.
 
 Notifications go with the sign-in that turned them on. Signing out on the device, or the sign-in running out, stops them there. When you sign in again in the installed app, they turn back on by themselves, as long as the device still allows them; in a browser, open **Preferences** to turn them back on. If someone else signs in in the app on the device, it gets their notifications instead of yours. If it says notifications are blocked, allow them for Dinnerbell in the device's settings (on iPhone, **Settings** > **Notifications** > **Dinnerbell**), and open the page again.
 

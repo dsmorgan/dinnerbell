@@ -3,10 +3,13 @@
 // command a line and gets the page's state back. Only as much of a browser as app.js needs to save
 // settings: elements, simple selectors, bubbling events, a clock that moves when told to, and a
 // fetch that the test answers. An unknown selector throws, so a test never passes by finding nothing.
+// For push.js, a device (``fakeDevice``): the installed app or a tab, the permission and the answer
+// the person gives its prompt, a service worker, a push subscription, and local storage.
 "use strict";
 
 const readline = require("node:readline");
 const vm = require("node:vm");
+const { createHash } = require("node:crypto");
 
 const SIMPLE = /^(?:([a-z]+[1-6]?)|\.([\w-]+)|#([\w-]+)|\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]|:(checked))/i;
 
@@ -184,6 +187,7 @@ function build(page) {
   })(root, page);
   root.documentElement = root.querySelector("html");
   root.head = root.querySelector("head");
+  root.body = root.querySelector("body");
   root.getElementById = (id) => root.querySelector(`#${id}`);
   root.createElement = (tag) => create(tag);
   return root;
@@ -196,7 +200,89 @@ const requests = [];
 let document;
 let window;
 
-function open({ page, script, path }) {
+/** Base64url, as push.js reads the push key, to bytes. */
+function keyBytes(text) {
+  return new Uint8Array(Buffer.from(text, "base64url"));
+}
+
+/** What push.js needs of the device: ``device`` says how it starts. */
+function fakeDevice(device) {
+  const key = keyBytes(document.querySelector("meta[name=dinnerbell-push-key]").getAttribute("content"));
+  const fake = { permission: device.permission, asked: 0, registered: Boolean(device.registered), subscription: null, dropped: [] };
+  const subscription = (applicationServerKey) => {
+    const made = {
+      endpoint: device.endpoint,
+      options: { applicationServerKey: applicationServerKey.buffer },
+      toJSON: () => ({ endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } }),
+      unsubscribe: async () => {
+        fake.dropped.push(made.endpoint);
+        fake.subscription = null;
+        return true;
+      },
+    };
+    return made;
+  };
+  if (device.subscribed) {
+    fake.registered = true;
+    fake.subscription = subscription(device.subscribed === "same" ? key : new Uint8Array(65).fill(4));
+  }
+  const registration = {
+    pushManager: {
+      getSubscription: async () => fake.subscription,
+      subscribe: async (options) => (fake.subscription = subscription(new Uint8Array(options.applicationServerKey))),
+    },
+  };
+  const storage = new Map(Object.entries(device.storage || {}));
+  if (device.later_days_ago !== undefined) {
+    storage.set("dinnerbell-push-later", String(Date.now() - device.later_days_ago * 24 * 60 * 60 * 1000));
+  }
+  const store = device.private
+    ? new Proxy({}, { get: () => () => { throw new Error("private browsing"); } })
+    : {
+        getItem: (name) => (storage.has(name) ? storage.get(name) : null),
+        setItem: (name, value) => storage.set(name, String(value)),
+        removeItem: (name) => storage.delete(name),
+      };
+  const Notification = {
+    get permission() {
+      return fake.permission;
+    },
+    requestPermission: async () => {
+      fake.asked += 1;
+      fake.permission = device.answer;
+      return device.answer;
+    },
+  };
+  const serviceWorker = {
+    getRegistration: async () => (fake.registered ? registration : undefined),
+    register: async () => {
+      fake.registered = true;
+      return registration;
+    },
+    get ready() {
+      return Promise.resolve(registration);
+    },
+  };
+  return {
+    fake,
+    storage,
+    globals: {
+      navigator: { userAgent: "", platform: "", maxTouchPoints: 0, serviceWorker },
+      matchMedia: () => ({ matches: Boolean(device.installed) }),
+      Notification,
+      PushManager: function PushManager() {},
+      localStorage: store,
+      atob,
+      TextEncoder,
+      // SHA-256 at once, so the page settles as soon as its requests are answered.
+      crypto: { subtle: { digest: async (_, data) => new Uint8Array(createHash("sha256").update(data).digest()).buffer } },
+    },
+  };
+}
+
+let device = null;
+
+function open({ page, script, path, device: start }) {
   document = build(page);
   window = Object.assign(new Target(), {
     document,
@@ -212,10 +298,12 @@ function open({ page, script, path }) {
         const request = { url: String(url), method: options.method || "GET", headers: options.headers, resolve, reject };
         request.body = String(options.body || "");
         request.keepalive = Boolean(options.keepalive);
-        options.signal.addEventListener("abort", () => {
-          request.aborted = true;
-          reject(new Error("aborted"));
-        });
+        if (options.signal) {
+          options.signal.addEventListener("abort", () => {
+            request.aborted = true;
+            reject(new Error("aborted"));
+          });
+        }
         requests.push(request);
       }),
     DOMParser: class {
@@ -231,7 +319,11 @@ function open({ page, script, path }) {
     HTMLInputElement,
   });
   window.window = window;
-  vm.runInNewContext(script, window, { filename: "app.js" });
+  if (start) {
+    device = fakeDevice(start);
+    Object.assign(window, device.globals);
+  }
+  vm.runInNewContext(script, window, { filename: start ? "push.js" : "app.js" });
 }
 
 function fire(target, type) {
@@ -260,6 +352,11 @@ const commands = {
     fire(buttons[0], "click");
   },
   leave: () => fire(window, "pagehide"),
+  click({ id }) {
+    const button = document.getElementById(id);
+    if (!button || button.hidden || button.disabled) throw new Error(`no ${id} to tap`);
+    fire(button, "click");
+  },
   async wait({ ms }) {
     const until = now + ms;
     for (;;) {
@@ -283,6 +380,30 @@ const commands = {
   },
   drop: ({ id }) => requests[id].reject(new TypeError("Failed to fetch")),
 };
+
+/** What push.js shows, and what the device holds. */
+function pushState() {
+  const shown = (id) => {
+    let at = document.getElementById(id);
+    if (!at) return false;
+    for (; at instanceof Element; at = at.parent) {
+      if (at.hidden) return false;
+    }
+    return true;
+  };
+  const text = document.getElementById(document.getElementById("notifications") ? "push-state" : "push-nudge-text");
+  return {
+    banner: shown("push-nudge"),
+    card: shown("notifications"),
+    text: text ? text.textContent : "",
+    buttons: ["push-nudge-on", "push-nudge-later", "push-on", "push-off"].filter(shown),
+    permission: device.fake.permission,
+    asked: device.fake.asked,
+    subscribed: Boolean(device.fake.subscription),
+    dropped: device.fake.dropped,
+    later: device.storage.get("dinnerbell-push-later") || null,
+  };
+}
 
 /** Let every promise that can finish do so. */
 function settle() {
@@ -310,6 +431,7 @@ function state() {
     banner: banner.hidden ? "" : banner.textContent,
     theme: document.documentElement.getAttribute("data-theme"),
     went_to: window.wentTo || null,
+    push: device && pushState(),
     requests: requests.map(({ url, method, headers, body, keepalive, aborted }) => ({
       url,
       method,

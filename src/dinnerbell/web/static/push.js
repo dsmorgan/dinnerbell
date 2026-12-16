@@ -13,6 +13,11 @@
 // ends. So on every other page inside the installed app, an existing subscription is sent again
 // (one POST, and none when this session sent it in the last 10 minutes): after a new sign-in, the
 // device's notifications come back on their own.
+//
+// On those other pages, the banner (#463) shows while this device has no notifications: the
+// permission is unanswered, or allowed with no subscription for this key, and then its Turn on
+// runs the card's turn-on, in place; or blocked, and then it says where to allow them. Not now
+// hides it on this device for 14 days.
 (function () {
   "use strict";
 
@@ -21,11 +26,13 @@
     return;
   }
   var card = document.getElementById("notifications");
+  var nudge = card ? null : document.getElementById("push-nudge");
   var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   var installed = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window) || (ios && !installed)) {
     // Say why, rather than leave the card out: on an iPhone or iPad, only the Home Screen app
-    // gets pushes (Safari and in-app browsers such as Slack's have no push at all).
+    // gets pushes (Safari and in-app browsers such as Slack's have no push at all). The banner
+    // stays hidden: it shows only inside the installed app.
     if (card) {
       document.getElementById("push-state").hidden = true;
       document.getElementById(ios && !installed ? "push-install" : "push-unsupported").hidden = false;
@@ -166,35 +173,6 @@
       });
   }
 
-  // Every other page, inside the installed app: until the member answers the permission prompt,
-  // point them to it; once they allow, send an existing subscription again.
-  if (!card) {
-    var nudge = document.getElementById("push-nudge");
-    if (installed && nudge && Notification.permission === "default") {
-      nudge.hidden = false;
-    }
-    if (!installed || Notification.permission !== "granted") {
-      return;
-    }
-    navigator.serviceWorker
-      .getRegistration("/")
-      .then(function (reg) {
-        return reg ? reg.pushManager.getSubscription() : null;
-      })
-      .then(function (subscription) {
-        if (!subscription || !sameKey(subscription.options.applicationServerKey)) {
-          return null;
-        }
-        return savedRecently(subscription).then(function (recent) {
-          return recent ? null : save(subscription);
-        });
-      })
-      .catch(function () {
-        // the next page tries again
-      });
-    return;
-  }
-
   function registration() {
     return navigator.serviceWorker.getRegistration("/").then(function (found) {
       return found || navigator.serviceWorker.register("/sw.js", { scope: "/" });
@@ -218,32 +196,141 @@
     });
   }
 
-  function failed(error) {
-    show("error", error && error.message ? error.message : STATES.error);
+  // Turns on notifications for this device, for the card and the banner alike: asks first, inside
+  // the tap, since iOS refuses a permission request that isn't one; registers the service worker;
+  // drops a subscription made with another key; subscribes; and sends it to Dinnerbell. Resolves
+  // with "on", "blocked" (the person blocked it), or "off" (they closed the prompt); rejects with
+  // the server's message, or none, when it fails.
+  function turnOn() {
+    return Notification.requestPermission().then(function (permission) {
+      if (permission !== "granted") {
+        return permission === "denied" ? "blocked" : "off";
+      }
+      return registration()
+        .then(function (reg) {
+          return current(reg).then(function (subscription) {
+            return subscription || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: KEY });
+          });
+        })
+        .then(save)
+        .then(function () {
+          return "on";
+        });
+    });
   }
 
-  function turnOn() {
-    onButton.disabled = true;
-    // Ask first, inside the tap: iOS refuses a permission request that isn't one.
-    Notification.requestPermission()
-      .then(function (permission) {
-        if (permission !== "granted") {
-          show(permission === "denied" ? "blocked" : "off");
+  function message(error) {
+    return error && error.message ? error.message : STATES.error;
+  }
+
+  // The banner, on every page without the card, inside the installed app ------------------------
+
+  var LATER = "dinnerbell-push-later";
+  var LATER_MS = 14 * 24 * 60 * 60 * 1000;
+  var SHOWN_MS = 4000;
+  var NUDGE_BLOCKED =
+    "Notifications are blocked for Dinnerbell. To get them, allow notifications for Dinnerbell in your device's settings.";
+
+  // Not now: when it was tapped on this device, so the banner stays away for 14 days.
+  function putOffRecently() {
+    try {
+      var at = Number(window.localStorage.getItem(LATER));
+      return at > 0 && at <= Date.now() && Date.now() - at < LATER_MS;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function putOff() {
+    try {
+      window.localStorage.setItem(LATER, String(Date.now()));
+    } catch (e) {
+      // private browsing: hidden for this page only
+    }
+  }
+
+  // Shows the banner, saying "ask" (the text it came with, and Turn on) or "blocked".
+  function offer(name) {
+    if (!nudge || putOffRecently()) {
+      return;
+    }
+    var text = document.getElementById("push-nudge-text");
+    var on = document.getElementById("push-nudge-on");
+    var later = document.getElementById("push-nudge-later");
+    function say(name, words) {
+      if (name !== "ask") {
+        text.textContent = words || (name === "blocked" ? NUDGE_BLOCKED : STATES[name]);
+      }
+      on.hidden = name === "on" || name === "blocked";
+      later.hidden = name === "on";
+    }
+    on.addEventListener("click", function () {
+      on.disabled = true;
+      turnOn()
+        .then(
+          function (result) {
+            say(result);
+            if (result === "on") {
+              window.setTimeout(function () {
+                nudge.hidden = true;
+              }, SHOWN_MS);
+            }
+          },
+          function (error) {
+            say("error", message(error));
+          }
+        )
+        .then(function () {
+          on.disabled = false;
+        });
+    });
+    later.addEventListener("click", function () {
+      putOff();
+      nudge.hidden = true;
+    });
+    say(name);
+    nudge.hidden = false;
+  }
+
+  if (!card) {
+    if (!installed) {
+      return;
+    }
+    if (Notification.permission !== "granted") {
+      offer(Notification.permission === "denied" ? "blocked" : "ask");
+      return;
+    }
+    // Allowed: send this key's subscription again, or, with none, offer to turn it on.
+    navigator.serviceWorker
+      .getRegistration("/")
+      .then(function (reg) {
+        return reg ? reg.pushManager.getSubscription() : null;
+      })
+      .then(function (subscription) {
+        if (!subscription || !sameKey(subscription.options.applicationServerKey)) {
+          offer("ask");
           return null;
         }
-        return registration()
-          .then(function (reg) {
-            return current(reg).then(function (subscription) {
-              return subscription || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: KEY });
-            });
-          })
-          .then(function (subscription) {
-            return save(subscription).then(function () {
-              show("on");
-            });
-          });
+        return savedRecently(subscription).then(function (recent) {
+          return recent ? null : save(subscription);
+        });
       })
-      .catch(failed)
+      .catch(function () {
+        // the next page tries again
+      });
+    return;
+  }
+
+  // The card, on Get the app, Preferences, and a guest's page -----------------------------------
+
+  function failed(error) {
+    show("error", message(error));
+  }
+
+  function turnOnHere() {
+    onButton.disabled = true;
+    turnOn()
+      .then(show, failed)
       .then(function () {
         onButton.disabled = false;
       });
@@ -275,7 +362,7 @@
       });
   }
 
-  onButton.addEventListener("click", turnOn);
+  onButton.addEventListener("click", turnOnHere);
   offButton.addEventListener("click", turnOff);
   card.hidden = false;
 

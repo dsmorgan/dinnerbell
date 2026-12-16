@@ -168,7 +168,7 @@ While **Admin** > **Web app** is on, Dinnerbell sends push notifications to the 
 | `*.push.apple.com`, such as `web.push.apple.com` | Safari on iPhone, iPad, and Mac |
 | `*.notify.windows.com` | Edge on Windows |
 
-Dinnerbell posts only to these hosts, directly, as [Outbound connections](#outbound-connections) describes, and connects to none of them while the switch is off. A browser whose push service isn't listed gets "That browser's push service isn't one Dinnerbell knows.", and the log line `push subscription refused` names its host. The push key comes from `DINNERBELL_SECRET_KEY`, so changing the secret key ends every device's notifications until each member taps **Turn on notifications** again. Apple refuses pushes unless `DINNERBELL_BASE_URL` is https, and Dinnerbell warns at startup.
+Dinnerbell posts only to these hosts, directly, as [Outbound connections](#outbound-connections) describes, and connects to none of them while the switch is off. A browser whose push service isn't listed gets "That browser's push service isn't one Dinnerbell knows.", and the log line `push subscription refused` names its host. The push key comes from `DINNERBELL_SECRET_KEY`, so changing the secret key ends every device's notifications until each member taps **Turn on notifications** again, or **Turn on** in the banner the installed app then shows. Apple refuses pushes unless `DINNERBELL_BASE_URL` is https, and Dinnerbell warns at startup.
 
 ## Local weather
 
