@@ -115,7 +115,7 @@
       data-announce here. It's on the page before any swap, so it's announced, once and politely. #}
   <div id="saved-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="page{% if admin_page %} admin-page{% endif %}" id="content" tabindex="-1">
-    {#- Inside the installed app, push.js shows this while this device has no notifications: the
+    {#- In any browser that can take pushes, push.js shows this while this device has no notifications: the
         permission is unanswered, or allowed with no subscription for this key (Turn on), or
         blocked (where to allow it). Not now hides it on the device for 14 days. Never on the
         pages with the Notifications card; under Admin, whose pages have no primary; on the

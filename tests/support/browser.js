@@ -288,7 +288,7 @@ function fakeDevice(device) {
     fake,
     storage,
     globals: {
-      navigator: { userAgent: "", platform: "", maxTouchPoints: 0, serviceWorker },
+      navigator: { userAgent: device.ios ? "iPhone" : "", platform: "", maxTouchPoints: 0, serviceWorker },
       matchMedia: () => ({ matches: Boolean(device.installed) }),
       Notification,
       PushManager: function PushManager() {},
