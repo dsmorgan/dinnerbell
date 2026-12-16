@@ -210,7 +210,8 @@ def test_admins_reach_the_schedule_and_their_own_settings(client: TestClient, pr
     html = client.get("/schedule").text
     assert 'action="/schedule/dinner"' in html and 'href="/admin/schedule"' in html
     assert '<a href="/schedule">Schedule</a>' in client.get("/").text  # the menu's link
-    assert 'action="/admin/schedule/skip"' in html  # Skip a day, beside the schedule (#149)
+    assert 'action="/admin/schedule/skip"' in html  # Skip a day, first on the page (#458)
+    assert html.index("<h1>Schedule</h1>") < html.index('id="skip"') < html.index('<fieldset class="card">')
     tabs = client.get("/admin/schedule").text
     assert ">Ranking</a>" in tabs and 'action="/admin/schedule/skip"' not in tabs and 'href="/schedule#skip"' in tabs
     assert re.search(

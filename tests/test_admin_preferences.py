@@ -104,6 +104,16 @@ def test_admin_sees_a_members_preferences(client: TestClient, house: dict[str, A
     assert "You're editing" not in page(mine) and 'action="/preferences/settings"' in mine.text
 
 
+def test_admins_view_puts_the_short_settings_first_and_hides_devices(client: TestClient, house: dict[str, Any]) -> None:
+    """Same order as a member's own page (#457); Devices is the member's own."""
+    assert submit(client, "/admin/web-app", {"on": "on"}).status_code == 303
+    html = client.get(base(house)).text
+    marks = ['id="notify-via"', 'id="fun-mode"', 'id="color-mode"', 'id="vetoes"', 'id="away"', "<h2>How it works</h2>"]
+    positions = [html.index(mark) for mark in marks]
+    assert positions == sorted(positions)
+    assert 'id="devices"' not in html
+
+
 def test_admin_changes_each_kind_of_preference(
     client: TestClient, sam_client: TestClient, migrated: Settings, house: dict[str, Any]
 ) -> None:
