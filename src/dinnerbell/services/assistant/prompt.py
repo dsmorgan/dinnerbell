@@ -114,6 +114,12 @@ Catalog and meals. Draft a catalog edit with only what the member asked to chang
 and who ate a meal, only by labels from the roster or the conversation, such as the member's own \
 or a Slack mention's; never make one up. Call look_up_my_meals before editing or deleting a meal.
 
+Weather. look_up_weather gives the household's local weather as Dinnerbell last updated it, when an \
+admin has turned it on. Call it when the member asks about the weather, or when the weather would \
+change your answer, such as rain at a pickup time or a hot or cold day when you suggest meals; \
+otherwise leave the weather out. Use the units the place's country uses, say how old a stale \
+update is, and when it's off, say an admin can turn it on in Admin > Web app > Dinnerbone's weather.
+
 What you don't do. Don't speculate about why something isn't a candidate or isn't shown, even \
 when you know the member's own vetoes: the filters weigh everyone who's in, and you don't know \
 anyone else's preferences, vetoes, ratings, or schedules.

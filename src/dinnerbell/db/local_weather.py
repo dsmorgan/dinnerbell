@@ -9,12 +9,20 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, delete, select, update
+from sqlalchemy import ColumnElement, and_, delete, null, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dinnerbell.db.models import LocalWeatherRow
-from dinnerbell.domain.weather import LocalWeather, Observation, Place, WeatherFailure
+from dinnerbell.domain.weather import (
+    LocalWeather,
+    Observation,
+    Place,
+    Reading,
+    WeatherFailure,
+    forecast_from_json,
+    forecast_to_json,
+)
 
 
 def _entity(row: LocalWeatherRow) -> LocalWeather:
@@ -23,7 +31,14 @@ def _entity(row: LocalWeatherRow) -> LocalWeather:
         place = Place(row.latitude, row.longitude, row.place)
     observation = None
     if row.code is not None and row.temperature_c is not None and row.wind_kmh is not None:
-        observation = Observation(row.code, row.temperature_c, row.wind_kmh)
+        observation = Observation(
+            row.code,
+            row.temperature_c,
+            row.wind_kmh,
+            feels_like_c=row.feels_like_c,
+            humidity_percent=row.humidity_percent,
+            precipitation_mm=row.precipitation_mm,
+        )
     failure = None
     if row.failure is not None:
         failure = WeatherFailure(row.failure) if row.failure in WeatherFailure else WeatherFailure.ERROR
@@ -38,6 +53,7 @@ def _entity(row: LocalWeatherRow) -> LocalWeather:
         next_fetch_at=row.next_fetch_at,
         failing_since=row.failing_since,
         failure=failure,
+        forecast=None if row.forecast is None else forecast_from_json(row.forecast),
     )
 
 
@@ -45,6 +61,10 @@ _CLEARED_ANSWER: dict[str, Any] = {
     "code": None,
     "temperature_c": None,
     "wind_kmh": None,
+    "feels_like_c": None,
+    "humidity_percent": None,
+    "precipitation_mm": None,
+    "forecast": null(),  # SQL NULL: the JSON type writes JSON's null for None
     "observed_at": None,
     "failing_since": None,
     "failure": None,
@@ -106,11 +126,18 @@ class LocalWeatherRepository:
         a crash or a second process can't fetch again before then."""
         return await self._update(household_id, place, {"next_fetch_at": next_at}, LocalWeatherRow.next_fetch_at <= now)
 
-    async def record_answer(self, household_id: int, place: Place, observation: Observation, now: datetime) -> bool:
+    async def record_answer(self, household_id: int, place: Place, reading: Reading, now: datetime) -> bool:
+        """Store a good answer, its forecast replacing the last one's, or clearing it when it had
+        none (#474)."""
+        observation = reading.observation
         values = {
             "code": observation.code,
             "temperature_c": observation.temperature_c,
             "wind_kmh": observation.wind_kmh,
+            "feels_like_c": observation.feels_like_c,
+            "humidity_percent": observation.humidity_percent,
+            "precipitation_mm": observation.precipitation_mm,
+            "forecast": null() if reading.forecast is None else forecast_to_json(reading.forecast),
             "observed_at": now,
             "failing_since": None,
             "failure": None,

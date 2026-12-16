@@ -279,6 +279,7 @@ class TestAssistantOn:
             "draft_catalog_edit",
             "look_up_my_meals",
             "draft_meal",
+            "look_up_weather",
         ]
         for tool in request["tools"]:
             assert "strict" not in tool  # every tool checks its own input

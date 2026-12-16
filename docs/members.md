@@ -216,7 +216,7 @@ Each member can have up to 10 devices; turning on an eleventh drops the one turn
 
 ## Dinnerbone's weather
 
-In fun mode, the den on Today and on each call's page shows the season's weather. To show the weather outside instead, turn on local weather ([ADR 0011](adr/0011-local-weather.md)). It works whether or not the web app is on.
+In fun mode, the den on Today and on each call's page shows the season's weather. To show the weather outside instead, turn on local weather ([ADR 0011](adr/0011-local-weather.md)). It works whether or not the web app is on. With the [assistant](#the-assistant-page) on, local weather also lets members ask it about the weather today and tomorrow.
 
 1. Open **Admin** > **Web app**, and find **Dinnerbone's weather**.
 2. Select **Show local weather**.
@@ -227,9 +227,9 @@ The card says which place Dinnerbell found, such as "Showing the weather near El
 
 Within about 5 minutes, the den shows the weather there, and then updates every 1 to 3 hours. If Open-Meteo can't be reached, the card says "Couldn't reach the weather service since" and the time, and the den keeps the last weather for up to 6 hours, then shows the season's weather until Open-Meteo answers again. Nothing else in Dinnerbell waits on it.
 
-**What leaves Dinnerbell.** When you save, Dinnerbell sends Open-Meteo the postal code and country, to find the place. After that, it sends only the place's location rounded to about 10 km. Open-Meteo also sees the server's internet address. Nothing about members is sent. Open-Meteo's free service is for non-commercial use, and its data is licensed CC BY 4.0, which is why the pages credit it.
+**What leaves Dinnerbell.** When you save, Dinnerbell sends Open-Meteo the postal code and country, to find the place. After that, it sends only the place's location rounded to about 10 km, and the household's time zone, so that "today" is your day. Open-Meteo also sees the server's internet address. Nothing about members is sent. While the assistant is on, it can look up the weather Dinnerbell has, so Anthropic gets the place's name and that weather when it does ([ADR 0014](adr/0014-assistant-weather.md)); never the postal code or the location. Open-Meteo's free service is for non-commercial use, and its data is licensed CC BY 4.0, which is why the pages credit it.
 
-To turn it off, clear **Show local weather** and select **Save**. Dinnerbell stops asking at once and deletes the place and the weather it stored. The code stays in the field for next time; clear it too if you'd rather it didn't.
+To turn it off, clear **Show local weather** and select **Save**. Dinnerbell stops asking at once and deletes the place and the weather it stored, the forecast included. The assistant then says local weather is off. The code stays in the field for next time; clear it too if you'd rather it didn't.
 
 ## The Assistant page
 
@@ -280,6 +280,7 @@ What the assistant sees:
 - For a call in progress, who's in, maybe, or out, and who hasn't answered yet, as labels, with the roles offered, who joined late, who coordinates, and how many are eating, guests included, as the call shows everyone. So you can ask "Who's in tonight?", in a channel thread too. Never a guest's name, the note or times on an answer, or anyone else's vote.
 - For a call with places nominated to go out to, who nominated each, as labels, and how many would go out or eat at home, as the call shows everyone. A place someone typed shows only its cuisine.
 - For a call you coordinate, in private, also which picks are tied, and the plan; never anyone's vote.
+- When an admin has turned on [Dinnerbone's weather](#dinnerbones-weather), the local weather Dinnerbell last updated: the place's name, the weather now, today's and tomorrow's highs, lows, and chances of rain or snow, and the hours still ahead. So you can ask "Will it rain at pickup?" or "What's good on a hot day like today?" Asking never fetches new weather: Dinnerbell updates it every 1 to 3 hours, and the assistant says when what it has is over 6 hours old. It brings the weather up on its own only when it matters, such as rain at pickup time. When local weather is off, it says an admin can turn it on.
 
 With [Memory](configuration.md#turn-on-memory) on, it also sees every active member's notes, and in private, housemates' levels, vetoes, dietary needs, and **I can usually** when you ask about their tastes. It answers taste questions from **Preferences** first, and when you tell it something **Preferences** can hold, such as a level for a place, it can set that for you instead.
 

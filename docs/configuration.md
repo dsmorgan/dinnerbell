@@ -131,6 +131,7 @@ Production and a [test instance](test-instance.md) each keep their own cap and u
 - **For questions about what the household ate:** each item's household hint, such as "Well liked", the words every member sees on **Catalog**.
 - **When the assistant looks up a call in progress,** as it does when a member asks about the call or votes: every member's answer, as "Member 2" (in, maybe, out, or none yet), the roles each person who's in offered, who joined late, who coordinates, how many guests are in, and how many are eating, as the call shows everyone. Never a guest's name or dietary needs, or the notes, eating times, or away days on an answer.
 - **For a call with places nominated to go out to:** each place, who nominated it, as "Member 2", and how many would go out or eat at home, as the call shows everyone. A place a member typed goes as its cuisine only.
+- **When the assistant looks up the weather,** while [local weather](#local-weather) is on: the place's name that the postal code found, and the weather Dinnerbell stored, now, today, and tomorrow. Never the postal code, country, or coordinates.
 - **For a menu or recipe link a member gives it:** the text of that page, which Dinnerbell fetches. The separate call that drafts items from it carries only the page's text, with no conversation or member data.
 - **Only when a member asks about their own data in private,** on the Assistant page or in a direct message: their preferences, vetoes, dietary needs, what they can usually do (cook, pick up, or order), ratings, feedback, and away days. Dietary needs can reveal health or religion.
 - **With Memory on, with every message:** every active member's notes, at the start of the member's message, marked as data, up to 16,000 bytes, in private and in channel threads. **In private, when a member asks about a housemate's tastes:** each housemate's levels and vetoes on tags and items, their dietary needs, and **I can usually**, never their ratings, feedback, notes, or away days.
@@ -177,7 +178,7 @@ While **Dinnerbone's weather** on **Admin** > **Web app** is on, Dinnerbell asks
 | Host | For |
 |---|---|
 | `geocoding-api.open-meteo.com` | Finding the place for a postal code, once each time an admin saves it |
-| `api.open-meteo.com` | The current weather there, every 1 to 3 hours |
+| `api.open-meteo.com` | The current weather there, with today's and tomorrow's forecast in the same request, every 1 to 3 hours |
 
 Dinnerbell calls only these hosts, at addresses it builds itself, directly, as [Outbound connections](#outbound-connections) describes, and connects to neither while local weather is off, the default. If it can't reach them, the den shows the season's weather, and the log says `local weather failed; the den shows the seasonal weather` once, with the reason, until it recovers. Open-Meteo's free API is for non-commercial use: check that its terms fit your install.
 
