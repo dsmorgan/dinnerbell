@@ -289,7 +289,7 @@ def test_a_guests_page_saves_each_setting_as_its_changed(
 def test_a_guest_turns_fun_mode_off_on_their_page(
     admin: TestClient, provider: FakeProvider, migrated: Settings
 ) -> None:
-    """A guest's switch for Dinnerbone's Den (#153) is on their dietary-needs page, the one page
+    """A guest's switch for Dinnerbone's Den (#153) is on their Settings page, the one page
     of their own, and changes only their row."""
     pat = add_guest(admin, "Pat", slack="U07PAT")
     guest = as_guest(admin, provider)
@@ -330,7 +330,7 @@ def test_a_guests_den_follows_the_call_on_its_page_only_when_invited(
 def test_a_guest_chooses_light_or_dark_on_their_page(
     admin: TestClient, provider: FakeProvider, migrated: Settings
 ) -> None:
-    """A guest's light, dark, or auto (#231) is beside fun mode on their dietary-needs page, and
+    """A guest's light, dark, or auto (#231) is beside fun mode on their Settings page, and
     changes only their row and their pages."""
     pat = add_guest(admin, "Pat", slack="U07PAT")
     guest = as_guest(admin, provider)
