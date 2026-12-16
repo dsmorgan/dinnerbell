@@ -71,7 +71,8 @@ def test_web_app_with_no_device_says_nothing_reaches_them_until_one_turns_on(
     card = unreachable_card(today)
     assert "You won't hear about meals" in card and "None of your devices has notifications on" in card
     assert 'href="/app"' in card and 'href="/preferences#notify-via"' in card
-    assert "On an iPhone or iPad, <a" in card  # a computer isn't told to install anything
+    # a computer isn't told to install anything
+    assert "On an iPhone or iPad, <a" in card and "work only in the app" in card
     assert "Both" not in card  # no Slack user, so no Slack to choose
     assert "<button" not in card and "Not now" not in card  # not dismissible
     assert submit(admin, "/app/notifications", FORM).status_code == 204
@@ -87,7 +88,7 @@ def test_slack_still_reaches_both_and_slack(admin: TestClient, migrated: Setting
     assert UNREACHABLE not in admin.get("/").text  # Both, by default
     via(admin, "web")
     card = unreachable_card(page(admin.get("/")))
-    assert "Or choose <strong>Both</strong> there to get Slack messages too." in card
+    assert "Or choose <strong>Both</strong> in Preferences to get Slack messages too." in card
     via(admin, "slack")
     assert UNREACHABLE not in admin.get("/").text
     via(admin, "both")
@@ -147,7 +148,7 @@ def test_a_guests_banner_points_to_their_page(admin: TestClient) -> None:
     jo = guest_phone(admin, "Jo")
     jos = {"endpoint": endpoint("Jo"), "p256dh": P256DH, "auth": AUTH}
     assert submit(jo, "/app/notifications", jos).status_code == 204  # so Today has no card
-    assert 'Or open <a href="/me#notifications">your page</a>.' in banner(jo.get("/").text)
+    assert 'Or open <a href="/me#notifications">Settings</a>.' in banner(jo.get("/").text)
 
 
 def test_todays_card_replaces_the_banner(admin: TestClient) -> None:
@@ -243,6 +244,9 @@ def test_iphone_safari_outside_the_app_gets_no_banner_and_sends_nothing(admin: T
         assert not tab.push["banner"] and tab.requests == []
     with Browser(admin, PAGE, device=TAB | {"ios": True, "permission": "granted", "subscribed": "same"}) as tab:
         assert not tab.push["banner"] and tab.requests == []
+    ipad = TAB | {"platform": "MacIntel", "touch": 5}  # iPadOS says it's a Mac
+    with Browser(admin, PAGE, device=ipad) as tab:
+        assert not tab.push["banner"] and tab.requests == []
     with Browser(admin, PAGE, device=DEVICE | {"ios": True}) as app:  # the installed app still does
         assert app.push["banner"]
 
@@ -272,10 +276,11 @@ def test_a_subscription_for_this_key_is_sent_again_without_a_banner(admin: TestC
 
 @needs_node
 def test_blocked_says_where_to_allow_them_without_turn_on(admin: TestClient) -> None:
-    with Browser(admin, PAGE, device=DEVICE | {"permission": "denied"}) as today:
+    phone = DEVICE | {"ios": True}
+    with Browser(admin, PAGE, device=phone | {"permission": "denied"}) as today:
         shown = today.push
         assert shown["banner"] and shown["text"] == BLOCKED and shown["buttons"] == ["push-nudge-later"]
-    with Browser(admin, PAGE, device=DEVICE | {"answer": "denied"}) as today:
+    with Browser(admin, PAGE, device=phone | {"answer": "denied"}) as today:
         today.click("push-nudge-on")
         shown = today.push
         assert shown["text"] == BLOCKED and shown["buttons"] == ["push-nudge-later"] and today.requests == []
@@ -292,7 +297,32 @@ def test_blocked_in_a_browser_tab_names_the_browsers_site_settings(admin: TestCl
     with Browser(admin, "/preferences", device=TAB | {"permission": "denied"}) as prefs:  # the card says it too
         assert "browser's site settings" in prefs.push["text"] and "device's settings" not in prefs.push["text"]
     with Browser(admin, "/preferences", device=DEVICE | {"permission": "denied"}) as prefs:
-        assert "device's settings" in prefs.push["text"]
+        assert "browser's site settings" in prefs.push["text"]  # installed on a computer
+    phones = (DEVICE | {"ios": True}, DEVICE | {"user_agent": "Mozilla/5.0 (Linux; Android 14)"})
+    for phone in phones:
+        with Browser(admin, PAGE, device=phone | {"permission": "denied"}) as app:
+            assert app.push["text"] == BLOCKED  # the device's settings, in an app on a phone
+        with Browser(admin, "/preferences", device=phone | {"permission": "denied"}) as prefs:
+            assert "device's settings" in prefs.push["text"]
+
+
+@needs_node
+def test_a_browser_with_no_push_service_says_so_and_the_banner_stops_asking(admin: TestClient) -> None:
+    broken = TAB | {"permission": "granted", "subscribe_error": "AbortError"}
+    with Browser(admin, PAGE, device=broken) as tab:
+        assert tab.push["banner"]
+        tab.click("push-nudge-on")
+        shown = tab.push
+        assert shown["text"] == "This browser can't take notifications."  # not the browser's own words
+        assert "Registration failed" not in shown["text"] and tab.requests == []
+    with Browser(admin, PAGE, device=broken | {"storage": {"dinnerbell-push-cant": "1"}}) as tab:
+        assert not tab.push["banner"]  # remembered
+    with Browser(admin, PAGE, device=TAB | {"storage": {"dinnerbell-push-cant": "1"}}) as tab:
+        assert not tab.push["banner"]
+    with Browser(admin, PAGE, device=broken | {"subscribe_error": "Error"}) as tab:  # any other refusal
+        tab.click("push-nudge-on")
+        assert tab.push["text"] == "That didn't work. Check your connection and try again."
+        assert tab.push["buttons"] == ["push-nudge-on", "push-nudge-later"]
 
 
 @needs_node
