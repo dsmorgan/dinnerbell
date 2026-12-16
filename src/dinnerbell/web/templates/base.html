@@ -118,11 +118,14 @@
     {#- Inside the installed app, push.js shows this while this device has no notifications: the
         permission is unanswered, or allowed with no subscription for this key (Turn on), or
         blocked (where to allow it). Not now hides it on the device for 14 days. Never on the
-        pages with the Notifications card, nor under Admin, whose pages have no primary (spec
-        6.15, #437, #463). -#}
-    {%- if web_app and push_key and principal and principal.member.delivery.value != "slack" and not request.url.path.startswith("/admin") %}
+        pages with the Notifications card; under Admin, whose pages have no primary; on the
+        Assistant, a screen-high column (#449); nor on Today when its card says nothing reaches
+        the viewer (spec 6.15, #437, #463). -#}
+    {%- set path = request.url.path %}
+    {%- set nudge_page = not (path == "/admin" or path.startswith("/admin/") or path == "/assistant" or path.startswith("/assistant/") or unreachable) %}
+    {%- if web_app and push_key and principal and principal.member.delivery.value != "slack" and nudge_page %}
     <section class="card nudge" id="push-nudge" aria-label="Notifications" hidden>
-      <p id="push-nudge-text" role="status">Turn on notifications to hear about meals on this device.</p>
+      <p id="push-nudge-text" role="status" tabindex="-1">Turn on notifications to hear about meals on this device.</p>
       <div class="button-row">
         <button type="button" class="button primary" id="push-nudge-on">Turn on</button>
         <button type="button" class="button" id="push-nudge-later">Not now</button>

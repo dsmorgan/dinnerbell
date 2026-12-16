@@ -257,12 +257,16 @@
     var text = document.getElementById("push-nudge-text");
     var on = document.getElementById("push-nudge-on");
     var later = document.getElementById("push-nudge-later");
-    function say(name, words) {
-      if (name !== "ask") {
-        text.textContent = words || (name === "blocked" ? NUDGE_BLOCKED : STATES[name]);
+    function say(result, words) {
+      if (result !== "ask") {
+        text.textContent = words || (result === "blocked" ? NUDGE_BLOCKED : STATES[result]);
       }
-      on.hidden = name === "on" || name === "blocked";
-      later.hidden = name === "on";
+      var hiding = result === "on" || result === "blocked";
+      if (hiding && document.activeElement === on) {
+        text.focus(); // the tapped button goes: keep focus in the banner, on what it says now
+      }
+      on.hidden = hiding;
+      later.hidden = result === "on";
     }
     on.addEventListener("click", function () {
       on.disabled = true;
@@ -273,6 +277,9 @@
             if (result === "on") {
               window.setTimeout(function () {
                 nudge.hidden = true;
+                if (document.activeElement === text) {
+                  document.getElementById("content").focus();
+                }
               }, SHOWN_MS);
             }
           },
@@ -287,6 +294,7 @@
     later.addEventListener("click", function () {
       putOff();
       nudge.hidden = true;
+      document.getElementById("content").focus(); // the banner went: on to the page
     });
     say(name);
     nudge.hidden = false;
