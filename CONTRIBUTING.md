@@ -189,7 +189,7 @@ The `main` ruleset requires a pull request and these checks before a merge. An a
 | Release scan | `scan-release.yml` | Scans the image tagged `latest` with Grype every night. A fixable HIGH or CRITICAL finding fails the run: cut a patch release. | No (scheduled) |
 | `pip-audit` | `pip-audit.yml` | Audits the locked Python dependencies every Monday. | No (scheduled) |
 | Scorecard | `scorecard.yml` | Rates the repository's supply-chain practices every Monday and on each push to `main`. Treat the score as a checklist, not a target. | No (scheduled) |
-| Dependabot | `.github/dependabot.yml` | Opens grouped update PRs for Python, Actions, and base images every Monday, waiting 7 days after a release, plus security fixes for Python and Actions; Grype covers base images. Nothing auto-merges. | Its PRs pass the same checks |
+| Dependabot | `.github/dependabot.yml` | Opens grouped update PRs for Python, Actions, base images, and CI's BuildKit image every Monday, waiting 7 days after a release, plus security fixes for Python and Actions; Grype covers base images. Nothing auto-merges. | Its PRs pass the same checks |
 
 Every workflow pins its actions by commit SHA and grants each job only the token permissions it needs. The repository allows only GitHub-owned actions plus `astral-sh`, `docker`, `anchore`, and `ossf` actions.
 
