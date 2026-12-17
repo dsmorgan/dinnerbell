@@ -8,7 +8,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Changed
 
-- CI only: CI pulls BuildKit by tag and digest from mirror.gcr.io, Google's cache of Docker Hub, instead of the floating `moby/buildkit:buildx-stable-1` from Docker Hub (#480). Dependabot bumps the pin in `.github/buildkit/Containerfile`. On 2026-12-16, Docker Hub refused that pull for an hour and failed every image build. The Python base image still comes from Docker Hub.
+- CI only: CI pulls BuildKit by tag and digest from mirror.gcr.io, Google's cache of Docker Hub, instead of the floating `moby/buildkit:buildx-stable-1` from Docker Hub (#480). Dependabot bumps the pin in `.github/buildkit/Containerfile`. On 2026-12-16, Docker Hub refused that pull for an hour and failed every image build. BuildKit reads the Python base image from the mirror too, by the same digest, and falls back to Docker Hub.
 
 ## [0.28.0] - 2026-12-17
 

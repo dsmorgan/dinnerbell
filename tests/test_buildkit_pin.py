@@ -4,6 +4,7 @@
 Dependabot bumps that file, and every `setup-buildx-action` step reads the pin from it, so the
 two can't drift. A step without `driver-opts: image=...`, or with an empty one, makes the action
 fall back to the floating `moby/buildkit:buildx-stable-1` from Docker Hub; these tests stop that.
+Each step also points BuildKit's Docker Hub pulls, such as the python base image, at the mirror.
 """
 
 import re
@@ -17,6 +18,7 @@ STUB = ROOT / ".github" / "buildkit" / "Containerfile"
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
 BUILDX = "docker/setup-buildx-action@"
 IMAGE = "image=${{ steps.buildkit.outputs.image }}"
+MIRROR = '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]\n'
 
 
 def _jobs() -> list[tuple[str, list[dict[str, Any]]]]:
@@ -41,7 +43,9 @@ def test_every_buildx_step_uses_the_image_read_from_the_stub() -> None:
             if not str(step.get("uses", "")).startswith(BUILDX):
                 continue
             found += 1
-            assert (step.get("with") or {}).get("driver-opts") == IMAGE, job
+            options = step.get("with") or {}
+            assert options.get("driver-opts") == IMAGE, job
+            assert options.get("buildkitd-config-inline") == MIRROR, job
             readers = [s for s in steps[:i] if s.get("id") == "buildkit"]
             assert len(readers) == 1, f"{job}: one earlier step needs id: buildkit"
             run = readers[0].get("run", "")
