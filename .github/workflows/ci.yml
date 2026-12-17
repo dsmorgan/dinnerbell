@@ -215,7 +215,20 @@ jobs:
           # Release images show the bare version; every other build shows version+<sha7>.
           if [[ "$REF" == refs/tags/v* ]]; then build=""; else build="${SHA:0:7}"; fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
+      # BuildKit by the tag and digest .github/buildkit/Containerfile pins (Dependabot bumps it),
+      # from mirror.gcr.io, Google's cache of Docker Hub, so a Docker Hub outage doesn't stop CI.
+      - name: Read the BuildKit image from .github/buildkit/Containerfile
+        id: buildkit
+        run: |
+          image=$(sed -n 's|^FROM \(moby/buildkit:v[0-9][0-9.]*@sha256:[0-9a-f]\{64\}\)$|\1|p' .github/buildkit/Containerfile)
+          if [[ $(wc -l <<< "$image") -ne 1 || -z "$image" ]]; then
+            echo "::error file=.github/buildkit/Containerfile::Can't read one FROM moby/buildkit:vX.Y.Z@sha256:... line."
+            exit 1
+          fi
+          echo "image=mirror.gcr.io/$image" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ steps.buildkit.outputs.image }}
       # Tag builds start from scratch. Other builds share the GitHub Actions cache with `publish`,
       # so a main build publishes the same layers this job smoke-tested and scanned.
       - name: Build
@@ -348,7 +361,20 @@ jobs:
               echo "newest-main=$newest"
             } >> "$GITHUB_OUTPUT"
           fi
+      # BuildKit by the tag and digest .github/buildkit/Containerfile pins (Dependabot bumps it),
+      # from mirror.gcr.io, Google's cache of Docker Hub, so a Docker Hub outage doesn't stop CI.
+      - name: Read the BuildKit image from .github/buildkit/Containerfile
+        id: buildkit
+        run: |
+          image=$(sed -n 's|^FROM \(moby/buildkit:v[0-9][0-9.]*@sha256:[0-9a-f]\{64\}\)$|\1|p' .github/buildkit/Containerfile)
+          if [[ $(wc -l <<< "$image") -ne 1 || -z "$image" ]]; then
+            echo "::error file=.github/buildkit/Containerfile::Can't read one FROM moby/buildkit:vX.Y.Z@sha256:... line."
+            exit 1
+          fi
+          echo "image=mirror.gcr.io/$image" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ steps.buildkit.outputs.image }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io

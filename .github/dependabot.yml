@@ -54,3 +54,12 @@ updates:
       docker:
         applies-to: version-updates
         patterns: ["*"]
+
+  # Bumps the BuildKit image CI builds with; CI reads the pin from this file (see its comment).
+  - package-ecosystem: docker
+    directory: /.github/buildkit
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
