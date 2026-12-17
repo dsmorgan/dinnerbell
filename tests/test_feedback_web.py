@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -279,9 +280,29 @@ def test_the_feedback_push_link_names_the_meal_and_item(
     event_id = done_tacos(client, provider, clock, migrated)
     sign_in_as(client, provider, KIM)
     event = page(client.get(f"/events/{event_id}"))
-    section = event[event.index('id="feedback"') :]
+    start_at = event.index('id="feedback"')
+    section = event[start_at : event.index("</section>", start_at)]
     assert "Dinner" in section and "<strong>Tacos</strong>" in section and "Cook" in section
     assert "/feedback?from=event" in section
+
+
+def test_a_done_offers_feedback_section_names_the_item_and_way(
+    client: TestClient, provider: FakeProvider, household: dict[str, int], migrated: Settings, clock: FakeClock
+) -> None:
+    siam = household["siam"]
+    day = clock.now.astimezone(ZoneInfo("America/Chicago")).date().isoformat()
+    form = {"slot": "dinner", "day": day, "mode": "pickup", "at": "18:00", "capacity": "2", "item_id": str(siam)}
+    made = submit(client, "/offers", form)
+    assert made.status_code == 303
+    offer_id = int(made.headers["location"].rsplit("/", 1)[1])
+    sign_in_as(client, provider, KIM)
+    htmx(client, f"/events/{offer_id}/join", {"guests": "0", "run": "1", "from": "event"})
+    clock.advance(timedelta(hours=10))
+    tick(client, clock)
+    event = page(client.get(f"/events/{offer_id}"))
+    start_at = event.index('id="feedback"')
+    section = event[start_at : event.index("</section>", start_at)]
+    assert "<strong>Siam Garden</strong> · Pickup" in section
 
 
 def pref_row(html: str, item_id: int) -> str:
