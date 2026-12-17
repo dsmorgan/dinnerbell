@@ -51,8 +51,13 @@ async def database(migrated: Settings) -> AsyncIterator[Database]:
 
 
 @pytest.fixture
-async def house(database: Database, clock: FakeClock, migrated: Settings) -> House:
-    return await furnish(await make_house(database.sessionmaker, clock, migrated.admin_email))
+async def house(database: Database, clock: FakeClock, migrated: Settings) -> AsyncIterator[House]:
+    house = await furnish(await make_house(database.sessionmaker, clock, migrated.admin_email))
+    yield house
+    # Stops every connection the test made, and the badge pictures a delivery started in the
+    # background, before the database closes: a picture still reading the database would leave
+    # its connection open past the event loop (#479, #93).
+    await house.close()
 
 
 async def posts(house: House, kind: str) -> list[note.Notification]:
