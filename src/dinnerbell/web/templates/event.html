@@ -21,6 +21,8 @@
 {% set meal, fb = meal_feedback %}
 <section class="card" id="feedback" aria-labelledby="feedback-heading">
   <h2 id="feedback-heading">How was it?</h2>
+  {#- Names what is being rated, as the form does, since the push opens here (#476). -#}
+  <p class="muted small feedback-meal">{{ meal.slot.value|capitalize }} · {{ meal.day|day }} · <strong>{{ meal.item_name }}</strong>{% if v.decision %} · {{ v.decision.proposal.mode.label }}{% endif %}</p>
   {% with from_page="event" %}{% include "_meal_feedback.html" %}{% endwith %}
   {% if not fb.mine and not fb.can_give and not fb.thanks.count and not fb.thanks.notes %}<p class="small muted">Feedback is for the people who ate, for 7 days after the meal.</p>{% endif %}
 </section>
