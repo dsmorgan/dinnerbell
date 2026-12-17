@@ -272,6 +272,18 @@ def test_the_event_page_takes_feedback_and_only_the_cook_sees_notes(
     assert "hated" not in exported and "Thanks for trying" not in exported and "feedback" not in exported
 
 
+def test_the_feedback_push_link_names_the_meal_and_item(
+    client: TestClient, provider: FakeProvider, household: dict[str, int], migrated: Settings, clock: FakeClock
+) -> None:
+    """The reminder opens the event page (#476): its feedback section says what is being rated."""
+    event_id = done_tacos(client, provider, clock, migrated)
+    sign_in_as(client, provider, KIM)
+    event = page(client.get(f"/events/{event_id}"))
+    section = event[event.index('id="feedback"') :]
+    assert "Dinner" in section and "<strong>Tacos</strong>" in section and "Cook" in section
+    assert "/feedback?from=event" in section
+
+
 def pref_row(html: str, item_id: int) -> str:
     match = re.search(rf'<li class="pref" id="pref-item-{item_id}">(.*?)</li>', html, re.S)
     assert match, f"no preference row for item {item_id}"
