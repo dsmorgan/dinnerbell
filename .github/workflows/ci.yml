@@ -216,7 +216,8 @@ jobs:
           if [[ "$REF" == refs/tags/v* ]]; then build=""; else build="${SHA:0:7}"; fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
       # BuildKit by the tag and digest .github/buildkit/Containerfile pins (Dependabot bumps it),
-      # from mirror.gcr.io, Google's cache of Docker Hub, so a Docker Hub outage doesn't stop CI.
+      # from mirror.gcr.io, Google's cache of Docker Hub, so the builder starts without Docker
+      # Hub. The Build step still reads the python base image from Docker Hub.
       - name: Read the BuildKit image from .github/buildkit/Containerfile
         id: buildkit
         run: |
@@ -362,7 +363,8 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
       # BuildKit by the tag and digest .github/buildkit/Containerfile pins (Dependabot bumps it),
-      # from mirror.gcr.io, Google's cache of Docker Hub, so a Docker Hub outage doesn't stop CI.
+      # from mirror.gcr.io, Google's cache of Docker Hub, so the builder starts without Docker
+      # Hub. The Build step still reads the python base image from Docker Hub.
       - name: Read the BuildKit image from .github/buildkit/Containerfile
         id: buildkit
         run: |

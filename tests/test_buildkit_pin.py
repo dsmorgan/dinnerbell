@@ -1,16 +1,31 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """CI builds with the BuildKit image that .github/buildkit/Containerfile pins by digest.
 
-Dependabot bumps that file, and each `setup-buildx-action` step in ci.yml reads the pin from
-it, so the two can't drift and no step falls back to the floating `buildx-stable-1` tag.
+Dependabot bumps that file, and every `setup-buildx-action` step reads the pin from it, so the
+two can't drift. A step without `driver-opts: image=...`, or with an empty one, makes the action
+fall back to the floating `moby/buildkit:buildx-stable-1` from Docker Hub; these tests stop that.
 """
 
 import re
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 STUB = ROOT / ".github" / "buildkit" / "Containerfile"
-CI = ROOT / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+BUILDX = "docker/setup-buildx-action@"
+IMAGE = "image=${{ steps.buildkit.outputs.image }}"
+
+
+def _jobs() -> list[tuple[str, list[dict[str, Any]]]]:
+    jobs = []
+    for path in WORKFLOWS:
+        workflow = yaml.safe_load(path.read_text())
+        for name, job in (workflow.get("jobs") or {}).items():
+            jobs.append((f"{path.name}:{name}", job.get("steps") or []))
+    return jobs
 
 
 def test_the_stub_pins_one_buildkit_by_tag_and_digest() -> None:
@@ -20,19 +35,25 @@ def test_the_stub_pins_one_buildkit_by_tag_and_digest() -> None:
 
 
 def test_every_buildx_step_uses_the_image_read_from_the_stub() -> None:
-    workflow = CI.read_text()
-    steps = workflow.split("      - ")
-    buildx = [i for i, step in enumerate(steps) if step.startswith("uses: docker/setup-buildx-action@")]
-    assert buildx
-    for i in buildx:
-        assert "driver-opts: image=${{ steps.buildkit.outputs.image }}" in steps[i]
-        assert steps[i - 1].startswith("name: Read the BuildKit image from .github/buildkit/Containerfile")
-        assert 'echo "image=mirror.gcr.io/$image"' in steps[i - 1]
+    found = 0
+    for job, steps in _jobs():
+        for i, step in enumerate(steps):
+            if not str(step.get("uses", "")).startswith(BUILDX):
+                continue
+            found += 1
+            assert (step.get("with") or {}).get("driver-opts") == IMAGE, job
+            readers = [s for s in steps[:i] if s.get("id") == "buildkit"]
+            assert len(readers) == 1, f"{job}: one earlier step needs id: buildkit"
+            run = readers[0].get("run", "")
+            assert ".github/buildkit/Containerfile" in run, job
+            assert 'echo "image=mirror.gcr.io/$image" >> "$GITHUB_OUTPUT"' in run, job
+    assert found >= 2  # image and publish
 
 
-def test_no_step_names_a_buildkit_image_of_its_own() -> None:
-    workflow = CI.read_text()
-    assert "buildx-stable" not in workflow
-    for line in workflow.splitlines():
-        if "moby/buildkit" in line:
-            assert ".github/buildkit/Containerfile" in line, line
+def test_no_workflow_names_a_buildkit_image_of_its_own() -> None:
+    for path in WORKFLOWS:
+        text = path.read_text()
+        assert "buildx-stable" not in text, path.name
+        for line in text.splitlines():
+            if "moby/buildkit" in line:
+                assert ".github/buildkit/Containerfile" in line, f"{path.name}: {line.strip()}"
