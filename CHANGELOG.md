@@ -6,6 +6,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-17
+
 ### Added
 
 - **The assistant knows the local weather** (#474, [ADR 0014](docs/adr/0014-assistant-weather.md)). While an admin has **Dinnerbone's weather** on, the assistant can look up the weather Dinnerbell last updated: the place, the weather now, today's and tomorrow's highs, lows, and chances of precipitation, and the hours still ahead. Ask "Will it rain at pickup?" in any conversation, and it brings the weather up on its own when it matters, such as rain at pickup time or a hot day when it suggests meals. Asking never fetches: the forecast comes in the same request Dinnerbell already makes every 1 to 3 hours, which sends Open-Meteo nothing new, and the assistant says when the weather is over 6 hours old, or that an admin can turn it on. It answers in °F and mph in the US, Liberia, and Myanmar, and in °C and km/h elsewhere. When the assistant uses it, Anthropic gets the place's name and the weather, never the postal code or the location; the Admin card says so. Migration 0054 adds the forecast to `local_weather`; it fills in at the next refresh. See [What the assistant sees](docs/members.md#the-assistant-page).
@@ -26,6 +28,12 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **The feedback reminder opens a section that says what you're rating** (#476). Tapping "How was dinner?" opens the call's page, whose **How was it?** section held only the button. It now names the meal, the day, the item, and the way, so you can tell what you're rating without scrolling up.
 - **The image installs Debian's fixed shadow** (CVE-2026-150246, high). No `python:3.12-slim` digest has it yet, so the image installs `passwd` and `login.defs` 1:4.17.5-0+deb13u1 from Debian security until one does, beside the fixed glibc and OpenSSL (#236). Dinnerbell runs no shadow tools after the image is built.
 - **Rain down the page's edges falls like rain** (#454). With fun mode on, the raindrops beside the cards on Today and a call's page fell together, in one row; now each starts at its own time and falls at its own speed, in rain, drizzle, heavy rain, a storm, and sleet. Sleet's raindrops in the den no longer fall together either, and the den's rain starts out of step instead of only drifting apart. Gusts down the page's edges now show, at their own heights and times; before, they sat above the top of the page, out of sight. Snow, leaves, and blossom were already out of step, and with reduced motion every drop still hangs in place.
+
+### Upgrade notes
+
+- Back up first, as always. Upgrading runs migration 0054, which adds the feels-like temperature, humidity, recent precipitation, and a forecast to `local_weather`, empty until the next weather refresh (#474). `dinnerbell serve` and `dinnerbell migrate` take a `pre-migrate-*` backup before they run it. No configuration changes.
+- While **Dinnerbone's weather** is on, each refresh asks Open-Meteo for a 3-day forecast in the same request as before, still 1 to 3 hours apart. It sends nothing new: the rounded coordinates, as before, and `timezone=auto`. If the assistant is on too, the place's name and the weather go to Anthropic when the assistant looks the weather up ([ADR 0014](docs/adr/0014-assistant-weather.md)).
+- Open pages check about once a minute for other people's changes, only while the tab is visible (#468). Each check is one ordinary page load by a signed-in member.
 
 ## [0.27.0] - 2026-12-13
 
@@ -1013,7 +1021,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.28.0
 [0.27.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.27.0
 [0.26.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.26.0
 [0.25.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.25.0
