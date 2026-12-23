@@ -41,6 +41,7 @@ from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import BadFormValue, RowId, choice, iso_date, page_number, parse_id
 from dinnerbell.web.redirects import local_path, local_redirect
 from dinnerbell.web.render import render
+from dinnerbell.web.routes.pages import FEEDBACK_NOTICES
 
 router = APIRouter(prefix="/history")
 
@@ -48,9 +49,7 @@ NOTICES = {
     "logged": "Meal logged.",
     "updated": "Meal updated.",
     "deleted": "Meal deleted.",
-    "feedback": "Thanks for the feedback! Only you see it.",
-    "no_feedback": "Got it: no feedback from you on that meal.",
-}
+} | FEEDBACK_NOTICES
 REFUSALS = {"changed": MEAL_CHANGED}
 """Notices that say something didn't happen, which show as errors."""
 FormText = Annotated[str, Form(max_length=40)]
@@ -338,10 +337,13 @@ PostedFeedback = Annotated[FeedbackInput, Depends(posted_feedback)]
 
 async def _back(db: Database, principal: Principal, meal: MealLog, came_from: str, notice: str = "") -> str:
     """Where the form returns: the meal's event page or its card on Today when it came from there,
-    else the History page that lists the meal. ``came_from`` only chooses among these."""
+    else the History page that lists the meal. ``came_from`` only chooses among these. ``notice``
+    (a ``FEEDBACK_NOTICES`` key) shows beside the meal on whichever it is (#489)."""
     if came_from == "event" and meal.event_id is not None:
-        return local_path("/events/{}#feedback", meal.event_id)
+        return local_path(f"/events/{{}}{f'?notice={notice}' if notice else ''}#feedback", meal.event_id)
     if came_from == "today" and meal.event_id is not None:
+        if notice:
+            return local_path(f"/?notice={notice}&call={{}}#feedback-notice", meal.event_id)
         return local_path("/#event-{}", meal.event_id)
     return await _history_path(db, principal, meal, notice)
 

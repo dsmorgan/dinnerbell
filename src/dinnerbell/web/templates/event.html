@@ -21,6 +21,7 @@
 {% set meal, fb = meal_feedback %}
 <section class="card" id="feedback" aria-labelledby="feedback-heading">
   <h2 id="feedback-heading">How was it?</h2>
+  {% if feedback_notice %}<p class="alert ok" role="status">{{ feedback_notice }}</p>{% endif %}
   {#- Names what is being rated, since the push opens here (#476). The item and the way both come from the call. -#}
   {% set picked = v.decision.proposal if v.decision else none %}
   {% set what = picked.item.name if picked else (v.offer.item.name if v.offer else meal.item_name) %}

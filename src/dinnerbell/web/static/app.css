@@ -655,6 +655,10 @@ ul.chips { list-style: none; padding: 0; margin: 0.35rem 0 0.75rem; }
    without :has() drops this rule and always shows it. */
 .issues:not(:has(input[value="other"]:checked)) .issue-note:has(input:placeholder-shown) { display: none; }
 .new-tags { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0.5rem; align-items: end; }
+/* A logged meal's date and its Breakfast, Lunch, Dinner (#490): side by side only where each gets
+   16rem, which fits the three labels in full; stacked on a phone. */
+.day-and-meal { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem 0.5rem; }
+.day-and-meal > .field { flex: 1 1 16rem; min-width: 0; }
 
 /* Tags page */
 .tag-list li { padding: 0.25rem 0; border-bottom: 1px solid var(--hair); }

@@ -84,7 +84,7 @@ from dinnerbell.web.context import AppContext
 from dinnerbell.web.forms import BadFormValue, RowId, choice, iso_date, optional_int, parse_id
 from dinnerbell.web.redirects import local_redirect
 from dinnerbell.web.render import is_htmx, render
-from dinnerbell.web.routes.pages import today_feedback, today_page
+from dinnerbell.web.routes.pages import FEEDBACK_NOTICES, today_feedback, today_page
 
 router = APIRouter()
 
@@ -316,13 +316,15 @@ def _refused(request: Request, principal: Principal, exc: Exception, shown: str,
 
 @router.get("/events/{event_id}")
 async def event_page(
-    request: Request, principal: GuestOrMember, context: Context, db: Database, event_id: RowId
+    request: Request, principal: GuestOrMember, context: Context, db: Database, event_id: RowId, notice: str = ""
 ) -> Response:
+    """A call's page. ``notice`` is what saving **How was it?** says in its section (#489)."""
     view = await event_views.event_view(
         db, principal.member, event_id, now=context.clock(), any_time=_any_time(context)
     )
     meal = await feedback.event_meal(db, principal.member, event_id, now=context.clock())
-    page = {"v": view, "from_page": "event", "meal_feedback": meal}
+    said = FEEDBACK_NOTICES.get(notice)
+    page = {"v": view, "from_page": "event", "meal_feedback": meal, "feedback_notice": said}
     return await render(request, "event.html", page | await _event_den(principal, context, db, event_id))
 
 

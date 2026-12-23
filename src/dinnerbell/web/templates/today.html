@@ -36,6 +36,9 @@
 {% endfor %}
 {% else %}
 {% for v in today.current %}
+{#- What saving How was it? said, above the card of the meal it's about (#489), where the redirect
+    lands. Outside the card, which refreshes on its own. -#}
+{% if feedback_notice and v.event.id == notice_call %}<p class="alert ok" id="feedback-notice" role="status">{{ feedback_notice }}</p>{% endif %}
 {% include "_event.html" %}
 {% else %}
 <section class="card">
