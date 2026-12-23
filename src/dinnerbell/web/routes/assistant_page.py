@@ -21,6 +21,7 @@ never HTML. The member's own messages stay plain text.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -61,6 +62,7 @@ from dinnerbell.web.redirects import local_path, local_redirect
 from dinnerbell.web.render import is_htmx, render
 from dinnerbell.web.routes.catalog import draft_import_page
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/assistant")
 
 MAX_FORM_CHARS = 20_000
@@ -135,6 +137,17 @@ async def _notes(
         "experience_days": EXPERIENCE_DAYS,
         "max_fact_chars": MAX_FACT_CHARS,
     }
+
+
+async def _fresh_notes(db: AsyncSession, assistant: Assistant, principal: Principal, now: datetime) -> dict[str, Any]:
+    """The notes as a reply leaves them (#496), or nothing when they can't be read, such as when
+    an admin turned the assistant off just now. The reply is stored and paid for by then, so it
+    shows either way, and the page keeps the notes it has."""
+    try:
+        return await _notes(db, assistant, principal, now, None, None)
+    except Exception:
+        log.warning("could not read the notes after a reply", exc_info=True, extra={"member_id": principal.member.id})
+        return {}
 
 
 async def _page(
@@ -281,7 +294,7 @@ async def send(
         cards: tuple[DraftView, ...] | list[DraftView] = reply.drafts
         if not before.keeps_history:  # the exchange replaces what's shown, so keep the waiting cards
             _, cards = await _cards(db, member, (), context.clock())
-        notes = await _notes(db, assistant, principal, context.clock(), None, None)
+        notes = await _fresh_notes(db, assistant, principal, context.clock())
         response = await render(request, "_assistant_exchange.html", {"turns": exchange, "drafts": cards, **notes})
         if not before.keeps_history:
             response.headers["HX-Reswap"] = "innerHTML"
@@ -314,7 +327,7 @@ async def _streamed(
             cards: Sequence[DraftView] = reply.drafts
             if not before.keeps_history:  # the exchange replaces what's shown, so keep the waiting cards
                 _, cards = await _cards(own, member, (), context.clock())
-            return reply, cards, await _notes(own, assistant, principal, context.clock(), None, None)
+            return reply, cards, await _fresh_notes(own, assistant, principal, context.clock())
 
     async def done(result: tuple[Reply, Sequence[DraftView], dict[str, Any]]) -> str:
         reply, cards, notes = result
