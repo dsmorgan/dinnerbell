@@ -70,7 +70,7 @@ async def today(
 ) -> Response:
     """Today's calls with the roster, proposals, and actions (spec 11), or the sign-in page.
     ``notice`` (a ``FEEDBACK_NOTICES`` key) shows above the card of ``call``, the call whose meal
-    it's about (#489)."""
+    it's about, or at the top when Today no longer lists that call, as after midnight (#489)."""
     if principal is None:
         return await render(request, "signin.html")
     any_time = is_test_instance(context.settings.instance_label)  # #60: see routes/events.py
@@ -82,6 +82,8 @@ async def today(
     form = await offers.offer_form(db, principal.member, now=now)
     said = FEEDBACK_NOTICES.get(notice)
     about = parse_id(call) if said and len(call) <= 20 else None  # as History's: 20 digits is past any row ID
+    if about not in {v.event.id for v in view.current}:
+        about = None
     return await render(
         request, "today.html", page | {"offer_form": form, "feedback_notice": said, "notice_call": about}
     )

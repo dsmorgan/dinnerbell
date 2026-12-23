@@ -17,6 +17,7 @@
 {% else %}
 <h1>Hi, {{ principal.member.display_name }}</h1>
 {% endif %}
+{% if feedback_notice and not notice_call %}<p class="alert ok" id="feedback-notice" role="status">{{ feedback_notice }}</p>{% endif %}
 {% if unreachable %}
 {#- On Web app with no device's notifications on (#463), nothing outside these pages reaches
     them. Not dismissible: it goes when a device turns notifications on, or they choose Both. -#}

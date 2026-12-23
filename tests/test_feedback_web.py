@@ -303,15 +303,26 @@ def test_saving_says_thanks_on_the_page_it_returns_to(
         f"/events/{event_id}",
         f"/events/{event_id}?notice=made-up",
         "/",
-        "/?notice=feedback",
-        "/?notice=feedback&call=999",
-        "/?notice=feedback&call=x",
         f"/?notice=made-up&call={event_id}",
-        f"/?notice=feedback&call={'9' * 30}",
     ):
         shown = client.get(path)
         assert shown.status_code == 200, path
         assert THANKS not in page(shown) and "made-up" not in page(shown), path
+
+    # Saved after midnight, or for a call Today doesn't list: at the top, once.
+    for call in ("", "&call=999", "&call=x", f"&call={'9' * 30}"):
+        today = page(client.get(f"/?notice=feedback{call}"))
+        assert today.count(THANKS) == 1 and today.index(THANKS) < today.index(f'id="event-{event_id}"'), call
+    clock.advance(timedelta(hours=12))
+    today = page(client.get(f"/?notice=feedback&call={event_id}"))
+    assert today.count(THANKS) == 1 and f'id="event-{event_id}"' not in today
+
+
+def test_log_a_meal_gives_its_buttons_their_own_row_on_a_phone(client: TestClient, household: dict[str, int]) -> None:
+    """#490: not the catalog's grid, whose second column is a third of the row."""
+    shown = page(client.get("/history"))
+    assert '<div class="day-and-meal">' in shown and "new-tags" not in shown
+    assert ".day-and-meal { display: flex; flex-wrap: wrap;" in client.get("/static/app.css").text
 
 
 def test_the_feedback_push_link_names_the_meal_and_item(
