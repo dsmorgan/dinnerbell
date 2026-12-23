@@ -1,0 +1,5 @@
+{#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
+{#- Expects what _assistant_notes.html does, but notes_url, and oob to swap it in place of the list on the page (#496). The notes in the Assistant page's sheet. -#}
+<div id="notes-list" class="stack"{% if oob %} hx-swap-oob="true"{% endif %}>
+{% with notes_url = "/assistant" %}{% include "_assistant_notes.html" %}{% endwith %}
+</div>

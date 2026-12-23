@@ -1,0 +1,3 @@
+{#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
+{#- Expects: memory, and oob to swap it in place of the count on the page (#496). How many notes the member has, on the Assistant page's Notes. -#}
+<span id="notes-count"{% if oob %} hx-swap-oob="true"{% endif %}>{% if memory.facts %} {{ memory.facts|length }}{% endif %}</span>

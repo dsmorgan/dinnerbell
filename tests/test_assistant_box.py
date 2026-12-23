@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The **Assistant** page's message box: ``app.js`` itself, run on the page the server drew
 (``tests/support/browser.py``). It empties as the message shows in the conversation (#488), never
-loses what was typed, and stays above a phone's keyboard (#487)."""
+loses what was typed, and stays above a phone's keyboard (#487). A reply brings **Notes** up to
+date (#496)."""
 
 from __future__ import annotations
 
@@ -9,8 +10,19 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.support.browser import Browser, needs_node
+from tests.support.fake_model import FakeModel, answer, tool_call
 from tests.support.fake_oidc import FakeProvider
-from tests.test_assistant_page import as_who, client, furnish, model, provider, settings_overrides  # noqa: F401  (fixtures)
+from tests.test_assistant_page import (  # noqa: F401  (fixtures)
+    as_who,
+    client,
+    furnish,
+    model,
+    provider,
+    send,
+    set_assistant,
+    settings_overrides,
+)
+from tests.test_assistant_streaming_page import parsed
 
 pytestmark = needs_node
 SENT, NEXT = "Ideas for tonight?", "And lunch?"
@@ -107,3 +119,60 @@ def test_the_styles_follow_the_keyboard(kim: TestClient) -> None:
     assert "height: var(--visible-height); margin-top: var(--visible-top)" in css
     for part in (".assistant-intro", ".assistant-head", ".assistant-page", ".assistant-actions"):
         assert f".keyboard-open {part} {{" in css, part
+
+
+def ask(page: Browser, model: FakeModel, text: str, reply: str, *, focus: str = "") -> None:  # noqa: F811
+    """Ask to remember ``text``, which the app saves, and let the whole answer arrive. With
+    ``focus``, that's where they are, such as in the sheet, when the reply is done."""
+    model.script = [tool_call("save_note", {"kind": "like", "text": text, "quote": text}), answer(reply)]
+    page.type_in("textarea", f"Remember I {text}")
+    page.send()
+    request = page.waiting[-1]
+    answered = page.reach(request)
+    page.stream(request)
+    for name, data in parsed(answered.text):
+        if name == "done" and focus:
+            page.key(focus)
+        page.event(request, name, data)
+    page.finish(request)
+
+
+def test_a_note_the_reply_saved_shows_at_once(kim: TestClient, model: FakeModel) -> None:  # noqa: F811
+    """#496: the count and the sheet's list both follow, and focus stays on the note's own button."""
+    with Browser(kim, "/assistant") as page:
+        assert "No notes yet." in page.page["text"]
+        ask(page, model, "love spicy ramen", "Saved.")
+        shown = page.page["text"]
+        assert "Saved." in shown and "Notes 1 " in shown and page.banner == ""
+        assert "No notes yet." not in shown and shown.count("kept at your request") == 1
+        ask(page, model, "love crispy tacos", "Saved again.", focus="fact-1-edit")
+        shown = page.page["text"]
+        assert "Notes 2 " in shown and shown.count("kept at your request") == 2
+        assert page.page["focused"] == "fact-1-edit"
+
+
+def test_a_note_being_edited_keeps_what_was_typed(kim: TestClient, model: FakeModel) -> None:  # noqa: F811
+    """#496: the other notes come up to date around the form."""
+    with Browser(kim, "/assistant") as page:
+        ask(page, model, "love spicy ramen", "Saved.")
+    with Browser(kim, "/assistant?edit=1") as page:
+        page.type_in("#fact-1-field", "love very spicy ramen")
+        ask(page, model, "love crispy tacos", "Saved.")
+        assert page.page["values"]["text"] == "love very spicy ramen"
+        assert "Notes 2 " in page.page["text"] and page.page["text"].count("Keep for") == 1
+
+
+def test_htmx_without_streaming_gets_the_notes_too_and_memory_off_sends_none(
+    kim: TestClient,
+    provider: FakeProvider,  # noqa: F811
+    model: FakeModel,  # noqa: F811
+) -> None:
+    note = {"kind": "like", "text": "love spicy ramen", "quote": "love spicy ramen"}
+    model.script = [tool_call("save_note", note), answer("Saved.")]
+    shown = send(kim, "Remember I love spicy ramen", **{"HX-Request": "true"}).text
+    assert '<span id="notes-count" hx-swap-oob="true"> 1</span>' in shown
+    assert '<div id="notes-list" class="stack" hx-swap-oob="true">' in shown and 'id="fact-1-edit"' in shown
+    as_who(kim, provider, "admin")
+    set_assistant(kim)  # Memory off, and the admin has no notes: their page has no Notes
+    model.script = [answer("Hi.")]
+    assert "notes-" not in send(kim, "Hello", **{"HX-Request": "true"}).text
