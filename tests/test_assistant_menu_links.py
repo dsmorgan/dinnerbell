@@ -834,6 +834,7 @@ async def test_a_fallback_that_continues_mid_line_still_parses(
         (
             {"type": "thinking", "thinking": "", "signature": "sig"},
             {"type": "text", "text": "version: 1\nrestaurants:\n  - {name: Basil Ho"},
+            {"type": "fallback", "from": {"model": "claude-sonnet-5-6"}, "to": {"model": "claude-sonnet-5"}},
             {"type": "text", "text": "use, cuisine: [Thai]}\n"},
         ),
         "end_turn",

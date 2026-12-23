@@ -413,6 +413,7 @@ async def _call(
         payload_bytes=request_bytes(request),
         max_tokens=int(request["max_tokens"]),
         extra_input_tokens=earlier_output_tokens,
+        falls_back="fallbacks" in request,
     )
     repo = AssistantRepository(db)
     async with write_transaction(db):
@@ -492,14 +493,15 @@ def _seconds_left(assistant: Assistant, deadline: datetime) -> float:
     return (deadline - assistant.clock()).total_seconds()
 
 
-def _over_covered(reply: ModelReply, model: str, member: Member) -> bool:
+def _over_covered(reply: ModelReply, request: Mapping[str, Any], member: Member) -> bool:
     """Whether the API billed more attempts than the reservation covered. The cost is recorded
     as it was; the message makes no further calls."""
-    if len(reply.usage) <= attempts_covered(model):
+    covered = attempts_covered(str(request["model"]), falls_back="fallbacks" in request)
+    if len(reply.usage) <= covered:
         return False
     log.error(
         "assistant call billed more attempts than reserved",
-        extra={"member_id": member.id, "attempts": len(reply.usage), "covered": attempts_covered(model)},
+        extra={"member_id": member.id, "attempts": len(reply.usage), "covered": covered},
     )
     return True
 
@@ -579,7 +581,7 @@ class _LinkCalls:
             )
         except _Refused as refused:
             raise ToolRefusal(refused.reply) from None
-        self.over = _over_covered(reply, str(request["model"]), self.member) or overran or self.over
+        self.over = _over_covered(reply, request, self.member) or overran or self.over
         return reply
 
 
@@ -703,7 +705,7 @@ async def _run_loop(
         except _Refused as refused:
             return refused.reply, False
         written += sum(part.output_tokens for part in reply.usage)
-        over = _over_covered(reply, str(request["model"]), member) or overran
+        over = _over_covered(reply, request, member) or overran
         # Check why it stopped before running any tool: a refusal or a cut-off can leave a
         # tool call half-written.
         if reply.stop_reason == "refusal":
@@ -773,7 +775,7 @@ async def call_outside_message(
         if refused.no_room:
             raise NoRoom from None
         return None
-    if overran or _over_covered(reply, str(request["model"]), member):
+    if overran or _over_covered(reply, request, member):
         return None
     return reply
 

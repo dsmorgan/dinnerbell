@@ -20,12 +20,13 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **The Assistant's message box empties when your message is sent** (#488), as the message shows in the conversation, instead of when the reply is done. If the send fails, the text comes back, before anything you typed since.
 - **Feedback given from a call's page or Today says thanks** (#489). Saving **How was it?** showed "Thanks for the feedback! Only you see it." only on History. The call's page, where the notification leads, and Today now show it too, beside the meal it's about.
 - **Log a meal's Breakfast, Lunch, and Dinner fit on a phone** (#490). They had a third of the row, so their labels overlapped. They now sit under the date on a phone, and beside it where all three fit. **Edit meal** too.
-- **A reply that another Claude model finished can go on to use tools** (#494). When Anthropic's safety checks decline a request partway and another model takes over, Dinnerbell now sends back Anthropic's marker of the switch with the next request. The 5.6 models can refuse a request without it.
+- **Dinnerbell keeps Anthropic's marker when another Claude model finishes a reply** (#494). When Anthropic's safety checks decline a request partway and another model takes over, the message's next request now carries the marker of the switch, as Anthropic requires.
+- **A memory rollup reserves for one attempt** (#494). It never asks for a second model, but its reservation, and what a failed try costs under the cap, counted them.
 - **Sonnet 5.5's cached input is counted at its real price** (#494), $0.10 per million tokens instead of $0.20, so the monthly total no longer overstates it.
 
 ### Upgrade notes
 
-- To move to a new model, choose it on **Admin** > **Assistant** (#494). Dinnerbell reserves more for each call to a 5.6 model, so check the cap first: at least $2 for `claude-sonnet-5-6` with **Memory** on, $3 for `claude-opus-5-6`, or $4 for `claude-opus-5-6` with **Memory** on. With a lower cap, long conversations, or every message, can be refused.
+- To move to a new model, choose it on **Admin** > **Assistant** (#494). Dinnerbell reserves more for each call to a 5.6 model, so check the cap first: at least $2 for `claude-sonnet-5-6`, and for `claude-opus-5-6` $4, or $5 with **Memory** on. With a lower cap, long conversations with several lookups can be refused, and with a much lower one, every message.
 - `claude-opus-5-6` requires Anthropic to keep requests for 30 days (#494). The other models don't.
 
 ## [0.28.0] - 2026-12-17

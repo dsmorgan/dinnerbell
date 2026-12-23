@@ -70,6 +70,7 @@ from tests.test_assistant_security import (  # noqa: F401 - fixtures
     settings_overrides,
     stance,
     switch,
+    usage_rows,
     web,
 )
 from tests.test_auth_flow import rows
@@ -740,6 +741,22 @@ async def test_a_rollup_that_fails_or_races_leaves_the_messages_waiting(
     model.rollups = [rollup_answer({"text": "loves ramen", "quote": "I love ramen"})]
     assert (await roll(house, helper, key)).changed == 1
     assert await facts_of(house, "Sam") == ["loves ramen"]
+
+
+async def test_a_failed_rollup_keeps_one_attempts_reservation(house: House, helper: Assistant, model: Attacker) -> None:
+    """#494: a rollup asks for no fallback, so a try that may have run costs one attempt's worst
+    case under the cap, not one for each model a message's fallback can reach."""
+    await remember(house, helper, rollup_model="claude-opus-5-6")
+    await say(house, helper, "Sam", "I love pho")
+    before = {row.id for row in await usage_rows(house)}
+    model.rollups = [conversation.ModelCallFailed(maybe_billed=True)]
+    assert (await roll(house, helper, web_key(house["Sam"].id))).waiting == 1
+    [request] = model.rolling
+    assert "fallbacks" not in request and "betas" not in request
+    [row] = [row for row in await usage_rows(house) if row.id not in before]
+    size, most = conversation.request_bytes(request), request["max_tokens"]
+    one = reservation_micros("claude-opus-5-6", payload_bytes=size, max_tokens=most, falls_back=False)
+    assert row.cost_micros == one < reservation_micros("claude-opus-5-6", payload_bytes=size, max_tokens=most)
 
 
 async def start_over(house: House, helper: Assistant, who: str = "Sam") -> None:
