@@ -4,6 +4,7 @@ pages carry with it on and off."""
 
 from __future__ import annotations
 
+import itertools
 import re
 import xml.etree.ElementTree as ElementTree
 from datetime import UTC, date, datetime, time, timedelta
@@ -498,6 +499,9 @@ def test_no_snow_on_a_turning_wheel() -> None:
 _WX_SELECTOR = re.compile(r'^(?:body((?:\[data-[\w-]+="[\w-]+"\])*) )?\.(den-wx|edge-wx) i(?::nth-child\(([^)]+)\))?$')
 
 
+_EDGE_TIMING = "linear calc(var(--fall) * var(--pace) * var(--phase) * -1) infinite; }"  # after the duration
+
+
 def _nth(formula: str | None, n: int) -> bool:
     """Whether the n-th child matches ``:nth-child(formula)``, for the an+b forms fun.css uses."""
     if formula is None:
@@ -539,12 +543,18 @@ def _wx_drops(body: dict[str, str], box: str, count: int) -> list[dict[str, str]
                 if name == "animation":
                     parts = value.split()
                     times = [p for p in parts if re.fullmatch(r"-?[\d.]+s", p)]
-                    values = {"animation-name": parts[0], "animation-duration": times[0]}
+                    values = {"animation-name": parts[0], "animation-duration": times[0] if times else "0s"}
                     values["animation-delay"] = times[1] if len(times) > 1 else "0s"
                 for key, value_ in values.items():
                     if key not in winners or (specificity, order) >= winners[key][:2]:
                         winners[key] = (specificity, order, value_)
-        drops.append({key: value for key, (_, _, value) in winners.items()})
+        drop = {key: value for key, (_, _, value) in winners.items()}
+        if box == "edge-wx":  # its timing is calc() on these three, in the one shorthand
+            assert _EDGE_TIMING in FUN_CSS
+            fall, pace, phase = (float(drop[k].removesuffix("s")) for k in ("--fall", "--pace", "--phase"))
+            drop["animation-duration"] = f"{fall * pace:.4f}s"
+            drop["animation-delay"] = f"{-fall * pace * phase:.4f}s"
+        drops.append(drop)
     return drops
 
 
@@ -565,7 +575,7 @@ def _wx_drops(body: dict[str, str], box: str, count: int) -> list[dict[str, str]
     ],
     ids=lambda body: "-".join(body.values()),
 )
-@pytest.mark.parametrize(("box", "count"), [("den-wx", 12), ("edge-wx", 18)])
+@pytest.mark.parametrize(("box", "count"), [("den-wx", 12), ("edge-wx", 36)])
 def test_weather_drops_fall_out_of_step(body: dict[str, str], box: str, count: int) -> None:
     """No two drops share a start and a speed, or they fall as one row (#454): the rain, sleet,
     and gust rules' animation shorthand resets the delay and outranks a bare nth-child rule, so
@@ -579,8 +589,33 @@ def test_weather_drops_fall_out_of_step(body: dict[str, str], box: str, count: i
         if "rain" in drop["animation-name"]:
             assert float(drop["animation-duration"].removesuffix("s")) <= 2, drop
     if body["fall"] == "gusts":
-        tops = [drop["top"] for drop in drops]
-        assert len(set(tops)) == len(tops) and all(top.endswith("%") for top in tops), tops
+        if box == "edge-wx":
+            assert {drop["top"] for drop in drops} == {"calc(var(--phase) * 100%)"}
+            tops = [drop["--phase"] for drop in drops]
+        else:
+            tops = [drop["top"] for drop in drops]
+            assert all(top.endswith("%") for top in tops), tops
+        assert len(set(tops)) == len(tops), tops
+
+
+@pytest.mark.parametrize("weather", ["drizzle", "rain"])
+def test_page_rain_is_spread_across_and_never_paired(weather: str) -> None:
+    """The page's rain covers its full width with no wide gap, and drops close together across
+    differ in speed, so no two keep falling side by side as a lump (#499)."""
+    drops = [d for d in _wx_drops({"weather": weather, "fall": "rain"}, "edge-wx", 36) if d.get("display") == "block"]
+    across = sorted((float(d["left"].removesuffix("%")), float(d["--pace"])) for d in drops)
+    lefts = [0.0, *(left for left, _ in across), 100.0]
+    assert max(b - a for a, b in itertools.pairwise(lefts)) < 10, lefts
+    for (left, pace), (other, other_pace) in itertools.combinations(across, 2):
+        if other - left < 5:
+            assert abs(pace - other_pace) / max(pace, other_pace) >= 0.05, (left, other)
+
+
+@pytest.mark.parametrize("template", ["today.html", "event.html"])
+def test_the_page_has_a_drop_for_each_rule(template: str) -> None:
+    source = (STATIC.parent / "templates" / template).read_text()
+    assert '<div class="edge-wx" aria-hidden="true">{% for _ in range(36) %}' in source
+    assert len(re.findall(r"^\.edge-wx i:nth-child\(\d+\) \{ left:", FUN_CSS, re.MULTILINE)) == 36
 
 
 # The den on a call's page (#241) --------------------------------------------------------------------

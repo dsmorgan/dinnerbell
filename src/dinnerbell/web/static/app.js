@@ -1257,7 +1257,7 @@
   // with the last one the server sent, never the page as it is now, and changes nothing when
   // they match. Open calls' cards refresh themselves (above), so each counts only as its id and
   // address: a call appearing, finishing, or moving counts, and a card changing doesn't. The den,
-  // its caption, the rain down the page's edges, and the notifications banner don't count at
+  // its caption, the rain down the page, and the notifications banner don't count at
   // all, since their scripts change them. The den's state (#den-state) is compared by itself: a
   // new one replaces the old in place, as a card's swap brings one, and fun.js follows it.
   //
