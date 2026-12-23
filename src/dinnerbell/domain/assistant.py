@@ -293,7 +293,9 @@ def _attempt_bound(prices: Prices, input_tokens: int, max_tokens: int) -> int:
     return _cost(input_tokens, worst_input) + _cost(max_tokens, prices.output)
 
 
-def reservation_micros(model: str, *, payload_bytes: int, max_tokens: int, extra_input_tokens: int = 0) -> int:
+def reservation_micros(
+    model: str, *, payload_bytes: int, max_tokens: int, extra_input_tokens: int = 0, falls_back: bool = True
+) -> int:
     """What to reserve for one request, in micro-dollars: an upper bound on what it can cost,
     given the assumptions here. Dinnerbell still checks each reply against it (``converse``
     ends the message on an overrun), since the API's billing can change.
@@ -307,24 +309,26 @@ def reservation_micros(model: str, *, payload_bytes: int, max_tokens: int, extra
     request again on each of its fallback models in turn, each one billing, or a sticky
     conversation can run it there instead (``attempts_covered``). Each hop is priced at the
     highest prices among those models, and its input grows by ``max_tokens`` per earlier hop,
-    because after a decline mid-stream the next model reads the partial text as context."""
+    because after a decline mid-stream the next model reads the partial text as context. A request
+    that doesn't ask for the fallback, such as a memory rollup, is one attempt: pass ``falls_back``
+    False."""
     input_tokens = payload_bytes + OVERHEAD_TOKENS + extra_input_tokens
     card = PRICE_TABLE.get(model)
     if card is None:
         return _attempt_bound(UNKNOWN_MODEL_PRICES, input_tokens, max_tokens)
     bound = _attempt_bound(card.prices_for(input_tokens), input_tokens, max_tokens)
     fallback = fallback_prices(card)
-    if fallback is not None:
+    if fallback is not None and falls_back:
         for hop in range(1, len(card.falls_back_to) + 1):
             bound += _attempt_bound(fallback, input_tokens + hop * max_tokens, max_tokens)
     return bound
 
 
-def attempts_covered(model: str) -> int:
-    """How many billed attempts one reservation for ``model`` covers: the model itself, and one
-    hop to each model its fallback can run on."""
+def attempts_covered(model: str, *, falls_back: bool = True) -> int:
+    """How many billed attempts one reservation for ``model`` covers: the model itself, and, when
+    the request asks for the fallback, one hop to each model it can run on."""
     card = PRICE_TABLE.get(model)
-    return 1 + (len(card.falls_back_to) if card is not None else 0)
+    return 1 + (len(card.falls_back_to) if card is not None and falls_back else 0)
 
 
 def month_key(now: datetime, zone: tzinfo) -> str:

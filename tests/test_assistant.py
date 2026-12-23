@@ -533,6 +533,32 @@ class TestAssistantOn:
         echoed = real.requests[1]["messages"][-2]
         assert echoed == {"role": "assistant", "content": blocks}  # exactly what came, nothing doubled
 
+    async def test_a_reply_a_fallback_finished_goes_back_with_its_marker(self, house: House, helper: Assistant) -> None:
+        """#494: Sonnet 5.6 declines partway and Sonnet 5.5 finishes with a tool call. The next request
+        has the declined text and the marker in place, not the declined thinking or tool call, one
+        result for the call that ran, and the beta the marker needs."""
+        from dinnerbell.services.assistant.anthropic_client import echoed_content
+
+        marker = {"type": "fallback", "from": {"model": "claude-sonnet-5-6"}, "to": {"model": "claude-sonnet-5-5"}}
+        blocks: list[dict[str, Any]] = [
+            {"type": "thinking", "thinking": "", "signature": "sig-declined"},
+            {"type": "text", "text": "Let me "},
+            {"type": "tool_use", "id": "toolu_cut", "name": LOOKUP, "input": {}},
+            marker,
+            {"type": "thinking", "thinking": "", "signature": "sig-fallback"},
+            {"type": "tool_use", "id": "toolu_ran", "name": LOOKUP, "input": {"name": "siam", "tag": ""}},
+        ]
+        await switch(house, helper)
+        rescued = replace(_lookup("", ""), content=tuple(echoed_content(blocks)))
+        fake = FakeModel(script=[rescued, answer("Siam Garden is there.")])
+        assert await ask(house, replace(helper, client=fake), "Sam", "Is Siam Garden there?") == Reply(
+            "Siam Garden is there."
+        )
+        request = fake.requests[1]
+        assert request["messages"][-2] == {"role": "assistant", "content": [blocks[1], *blocks[3:]]}
+        assert [r["tool_use_id"] for r in request["messages"][-1]["content"]] == ["toolu_ran"]
+        assert request["fallbacks"] == "default" and request["betas"] == ["server-side-fallback-2026-07-01"]
+
     @pytest.mark.parametrize(
         "parts",
         [(usage(10_000_000, 1_000),), (TokenUsage("claude-mystery-9", 100, 10),)],
@@ -1274,3 +1300,11 @@ async def test_a_saved_model_is_never_seeded_over(house: House, helper: Assistan
     async with house.sessionmaker() as db:
         assert await admin.seed_model(db, house.household.id, "claude-opus-5-5", now=house.clock()) is None
     assert (await stored_settings(house))[MODEL_KEY] == "claude-haiku-5-5" and await model_audits(house) == []
+
+
+async def test_a_household_on_the_old_default_keeps_it(house: House, helper: Assistant) -> None:
+    """#494: a new default reaches only households with no stored model."""
+    await switch(house, helper, model="claude-sonnet-5-5")
+    async with house.sessionmaker() as db:
+        assert await admin.seed_model(db, house.household.id, None, now=house.clock()) is None
+    assert (await stored_settings(house))[MODEL_KEY] == "claude-sonnet-5-5"

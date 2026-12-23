@@ -152,6 +152,14 @@ def test_a_reservation_covers_the_model_and_one_hop_per_fallback_model() -> None
     assert attempts_covered("claude-mystery") == 1
 
 
+def test_a_request_without_the_fallback_reserves_one_attempt() -> None:
+    """#494: a memory rollup never asks for the fallback, so its reservation counts no hops."""
+    for model in MODELS:
+        assert attempts_covered(model, falls_back=False) == 1
+    bound = reservation_micros("claude-opus-5-6", payload_bytes=8_000, max_tokens=6_000, falls_back=False)
+    assert bound == 50_000 + 120_000
+
+
 def test_the_ceiling_is_above_every_price_in_the_table() -> None:
     for card in PRICE_TABLE.values():
         assert card.highest.most(UNKNOWN_MODEL_PRICES) == UNKNOWN_MODEL_PRICES
