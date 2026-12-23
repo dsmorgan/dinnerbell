@@ -6,6 +6,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-23
+
 ### Added
 
 - **The assistant can use Claude Sonnet 5.6 and Opus 5.6** (#494). **Model** and **Rollup model** on **Admin** > **Assistant** list both, at the same prices as the 5.5 models, which stay. New households start on `claude-sonnet-5-6`; yours keeps the model it has until you choose another. See [Choose the model](docs/configuration.md#choose-the-model).
@@ -28,6 +30,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Upgrade notes
 
+- Back up first, as always. No migrations and no configuration changes.
 - To move to a new model, choose it on **Admin** > **Assistant** (#494). Dinnerbell reserves more for each call to a 5.6 model, so check the cap first: at least $2 for `claude-sonnet-5-6`, and for `claude-opus-5-6` $4, or $5 with **Memory** on. With a lower cap, long conversations with several lookups can be refused, and with a much lower one, every message.
 - `claude-opus-5-6` requires Anthropic to keep requests for 30 days (#494). The other models don't.
 
@@ -1046,7 +1049,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.29.0
 [0.28.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.28.0
 [0.27.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.27.0
 [0.26.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.26.0
