@@ -19,7 +19,7 @@ A language model can't make guarantees, and a veto is a guarantee (ADR 0005). Ca
 
 Retired 2026-11-15 (#294): the `assistant` flag (ADR 0006), which hid the half-built assistant even with a key set, was on in production from 0.16.0 and is removed in 0.18.0. A `DINNERBELL_FEATURES` that still names it starts with a warning.
 
-**Anthropic, through its Python SDK.** Anthropic's Messages API with client-side tools, through the official `anthropic` package (Apache-2.0). The default model is `claude-sonnet-5-5`; `DINNERBELL_ASSISTANT_MODEL` can name another in Dinnerbell's price table.
+**Anthropic, through its Python SDK.** Anthropic's Messages API with client-side tools, through the official `anthropic` package (Apache-2.0). The default model is `claude-sonnet-5-5` (`claude-sonnet-5-6` for new households since #494); `DINNERBELL_ASSISTANT_MODEL` can name another in Dinnerbell's price table.
 
 Amended 2026-11-29 ([#389](https://github.com/dsmorgan/dinnerbell/issues/389)): the admin picks the model on **Admin** > **Assistant**, from the same table, instead of the operator through `DINNERBELL_ASSISTANT_MODEL`, which is retired. The upgrade keeps the model it named.
 

@@ -78,7 +78,7 @@ class TestAdminAssistant:
         sign_in(client, provider)
         assert 'href="/admin/assistant"' in client.get("/admin/members").text
         first = page(client.get("/admin/assistant"))
-        assert "Turn on the assistant" in first and "claude-sonnet-5-5" in first
+        assert "Turn on the assistant" in first and "claude-sonnet-5-6" in first
         assert "$0.00 of $5.00 used." in first and "Nobody has used the assistant this month." in first
         response = save(client, FORM)
         assert response.status_code == 303 and response.headers["location"] == "/admin/assistant?notice=saved"
@@ -98,7 +98,7 @@ class TestAdminAssistant:
         sign_in(client, provider)
         shown = " ".join(page(client.get("/admin/assistant")).split())
         assert (
-            "The assistant answers members with Anthropic's claude-sonnet-5-5 model, acting only as the member who "
+            "The assistant answers members with Anthropic's claude-sonnet-5-6 model, acting only as the member who "
             "asks. Anthropic gets members' display names, and everyone's answers to a call in progress when the "
             "assistant looks it up. It gets a member's own preferences and dietary needs only when they ask in "
             "private: see"
@@ -116,12 +116,15 @@ class TestAdminAssistant:
         sign_in(client, provider)
         shown = client.get("/admin/assistant").text
         assert '<select name="model" aria-describedby="model-help">' in shown and 'id="model-help"' in shown
-        assert '<option value="claude-sonnet-5-5" selected>' in shown.split('name="rollup_model"')[0]
+        model_list = shown.split('name="rollup_model"')[0]
+        assert '<option value="claude-sonnet-5-6" selected>' in model_list
+        for other in ("claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"):  # #494
+            assert f'<option value="{other}">' in model_list
         assert save(client, FORM | {"model": "claude-opus-5-5"}).status_code == 303
         [household] = rows(migrated, HouseholdRow)
         assert household.settings["assistant_model"] == "claude-opus-5-5"
         [audit] = [a for a in rows(migrated, AuditRow) if a.action == "household.assistant_updated"]
-        assert audit.payload["assistant_model"] == {"from": "claude-sonnet-5-5", "to": "claude-opus-5-5"}
+        assert audit.payload["assistant_model"] == {"from": "claude-sonnet-5-6", "to": "claude-opus-5-5"}
         shown = page(client.get("/admin/assistant"))
         assert "Anthropic's claude-opus-5-5 model" in shown
         assert save(client, FORM | {"model": "claude-sonnet-5"}).status_code == 400  # not in the price table

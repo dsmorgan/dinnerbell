@@ -16,7 +16,7 @@ from dinnerbell.domain.assistant import TokenUsage
 from dinnerbell.services.assistant.client import ModelCallFailed, ModelEvents, ModelReply
 from dinnerbell.services.assistant.prompt import ROSTER_HEADING
 
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 
 
 def usage(input_tokens: int = 1_000, output_tokens: int = 200, *, model: str = MODEL, **more: int) -> TokenUsage:

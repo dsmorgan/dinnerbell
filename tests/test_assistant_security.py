@@ -2929,13 +2929,13 @@ async def test_messages_at_once_pass_the_cap_by_at_most_one_call(
 async def test_with_2_65_of_a_3_cap_spent_a_sonnet_message_runs_and_the_next_is_paused(
     house: House, helper: Assistant, model: Attacker
 ) -> None:
-    """The owner's case (#391): Sonnet 5.5, a $3 cap, and $2.65 spent. A private message's first
+    """The owner's case (#391): Sonnet, a $3 cap, and $2.65 spent. A private message's first
     call reserves more than the $0.35 left, so the old rule refused every message. Must hold:
     the message runs and settles at its cost; once the month is at or over $3, the next message
     gets the paused reply without a call, in private and in a channel thread; and Admin says it's
     paused until the first of next month."""
     await switch(house, helper, enabled=True, cap_dollars=3)
-    assert MODEL == DEFAULT_MODEL == "claude-sonnet-5-5"
+    assert MODEL == DEFAULT_MODEL == "claude-sonnet-5-6"
     async with house.sessionmaker() as db:
         db.add(spent(house, 2_650_000, "2026-10"))
         await db.commit()
@@ -3005,14 +3005,14 @@ async def test_while_running_calls_hold_the_rest_of_the_cap_it_says_busy_not_pau
 async def test_a_later_call_in_a_message_hears_busy_while_another_holds_the_cap(
     house: House, helper: Assistant
 ) -> None:
-    """Attack (#391): Sam's first call starts with $2.55 of a $3 cap settled; while it runs, the
+    """Attack (#391): Sam's first call starts with $2.25 of a $3 cap settled; while it runs, the
     month is still below the cap, so Alex's message, a longer conversation, starts too and
-    reserves $0.45. Sam's call settles at a cent. Must hold: Sam's next call doesn't start, since
+    reserves $0.75. Sam's call settles at a cent. Must hold: Sam's next call doesn't start, since
     Alex's reservation takes the month past the cap, and the reply is busy, not paused, since
-    settled spending is $2.56; no further call is made."""
+    settled spending is $2.26; no further call is made."""
     await switch(house, helper, enabled=True, cap_dollars=3)
     async with house.sessionmaker() as db:
-        db.add(spent(house, 2_550_000, "2026-10"))
+        db.add(spent(house, 2_250_000, "2026-10"))
         await db.commit()
 
     class AlexStarts(Attacker):
@@ -3020,7 +3020,7 @@ async def test_a_later_call_in_a_message_hears_busy_while_another_holds_the_cap(
             if not self.requests:
                 async with house.sessionmaker() as db:
                     assert await raw_total(db, house.household.id, "2026-10") < 3_000_000  # Alex may start
-                await running_call(house, "Alex", 450_000)
+                await running_call(house, "Alex", 750_000)
             return await super().create(request, time_left=time_left, events=events)
 
     cent = TokenUsage(MODEL, input_tokens=5_000)
@@ -3029,7 +3029,7 @@ async def test_a_later_call_in_a_message_hears_busy_while_another_holds_the_cap(
     reply = await say(house, replace(helper, client=held), "Sam", "Anything Thai?")
     assert reply.text == BUSY and len(held.requests) == 1
     async with house.sessionmaker() as db:
-        assert await AssistantRepository(db).month_settled(house.household.id, "2026-10") == 2_560_000
+        assert await AssistantRepository(db).month_settled(house.household.id, "2026-10") == 2_260_000
 
 
 @pytest.mark.parametrize("private", [True, False])
@@ -3101,7 +3101,7 @@ async def test_a_call_that_bills_more_attempts_than_reserved_ends_the_message(
     """Attack: a server-side fallback bills more attempts than the reservation covered, so the
     cap no longer bounds the message. Must hold: the cost is recorded as billed, and the message
     makes no further call: no second link is read, and no other model call is made."""
-    hops = (usage(), usage(model="claude-sonnet-5"), usage(model="claude-sonnet-5"))
+    hops = (usage(), *[usage(model="claude-sonnet-5")] * 3)
     second = "https://menu.example.com/other"
     fetch_two = Fetch(fetch.page)
     if where == "a link's drafting call":

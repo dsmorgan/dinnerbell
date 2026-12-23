@@ -152,15 +152,17 @@ def _report(events: ModelEvents | None, event: Any) -> ModelEvents | None:
 def echoed_content(blocks: Sequence[dict[str, object]]) -> list[dict[str, object]]:
     """The blocks to send back as the assistant turn. Without a server-side fallback, exactly
     the blocks the model sent, unchanged, as preserved thinking requires. After one, only text
-    goes back from before the last ``fallback`` block: the declined model's thinking and tool
-    calls don't, and its text is what the fallback model continued from. The ``fallback``
-    markers themselves are audit markers and stay out. Dinnerbell sends no server tools, so
-    there are no server-tool pairs to keep."""
+    and the ``fallback`` markers go back from before the last marker: the declined model's
+    thinking and tool calls don't, and its text is what the fallback model continued from. Each
+    marker stays where it was, because the API checks the thinking around it by its position, and
+    the 5.6 models refuse a request whose thinking doesn't check out (#494). The API takes a
+    marker only with the fallback beta, which every call to a model with a fallback sends.
+    Dinnerbell sends no server tools, so there are no server-tool pairs to keep."""
     last = max((n for n, block in enumerate(blocks) if block.get("type") == "fallback"), default=-1)
     if last < 0:
         return list(blocks)
-    before = [block for block in blocks[:last] if block.get("type") == "text"]
-    return [*before, *blocks[last + 1 :]]
+    before = [block for block in blocks[:last] if block.get("type") in ("text", "fallback")]
+    return [*before, *blocks[last:]]
 
 
 KNOWN_ITERATIONS = ("message", "fallback_message")

@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Added
+
+- **The assistant can use Claude Sonnet 5.6 and Opus 5.6** (#494). **Model** and **Rollup model** on **Admin** > **Assistant** list both, at the same prices as the 5.5 models, which stay. New households start on `claude-sonnet-5-6`; yours keeps the model it has until you choose another. See [Choose the model](docs/configuration.md#choose-the-model).
+
 ### Changed
 
 - CI only: CI pulls BuildKit by tag and digest from mirror.gcr.io, Google's cache of Docker Hub, instead of the floating `moby/buildkit:buildx-stable-1` from Docker Hub (#480). Dependabot bumps the pin in `.github/buildkit/Containerfile`. On 2026-12-16, Docker Hub refused that pull for an hour and failed every image build. BuildKit reads the Python base image from the mirror too, by the same digest, and falls back to Docker Hub.
@@ -16,6 +20,13 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **The Assistant's message box empties when your message is sent** (#488), as the message shows in the conversation, instead of when the reply is done. If the send fails, the text comes back, before anything you typed since.
 - **Feedback given from a call's page or Today says thanks** (#489). Saving **How was it?** showed "Thanks for the feedback! Only you see it." only on History. The call's page, where the notification leads, and Today now show it too, beside the meal it's about.
 - **Log a meal's Breakfast, Lunch, and Dinner fit on a phone** (#490). They had a third of the row, so their labels overlapped. They now sit under the date on a phone, and beside it where all three fit. **Edit meal** too.
+- **A reply that another Claude model finished can go on to use tools** (#494). When Anthropic's safety checks decline a request partway and another model takes over, Dinnerbell now sends back Anthropic's marker of the switch with the next request. The 5.6 models can refuse a request without it.
+- **Sonnet 5.5's cached input is counted at its real price** (#494), $0.10 per million tokens instead of $0.20, so the monthly total no longer overstates it.
+
+### Upgrade notes
+
+- To move to a new model, choose it on **Admin** > **Assistant** (#494). Dinnerbell reserves more for each call to a 5.6 model, so check the cap first: at least $2 for `claude-sonnet-5-6` with **Memory** on, $3 for `claude-opus-5-6`, or $4 for `claude-opus-5-6` with **Memory** on. With a lower cap, long conversations, or every message, can be refused.
+- `claude-opus-5-6` requires Anthropic to keep requests for 30 days (#494). The other models don't.
 
 ## [0.28.0] - 2026-12-17
 

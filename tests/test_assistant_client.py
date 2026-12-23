@@ -154,14 +154,19 @@ async def test_a_mid_stream_fallback_reports_each_attempt_and_echoes_the_partial
         )
 
     reply = await client_for(handler).create(REQUEST, time_left=TIMEOUT_SECONDS)
-    assert reply.content == ({"type": "text", "text": "Taco Spot is "}, {"type": "text", "text": "open late."})
+    assert reply.content == (
+        {"type": "text", "text": "Taco Spot is "},
+        {"type": "fallback", "from": {"model": "claude-sonnet-5-5"}, "to": {"model": "claude-sonnet-5"}},
+        {"type": "text", "text": "open late."},
+    )
     assert reply.usage == (
-        TokenUsage("claude-sonnet-5-5", 7, 2),  # names no model: the costlier of the two, here the requested
+        TokenUsage("claude-sonnet-5", 7, 2),  # names no model: the costlier of the two, here the fallback
         TokenUsage("claude-sonnet-5", 7, 9, cache_read_tokens=1),
     )
 
 
-def test_the_echo_keeps_only_text_before_the_boundary_and_everything_after() -> None:
+def test_the_echo_keeps_text_and_markers_before_the_boundary_and_everything_after() -> None:
+    """#494: each ``fallback`` marker goes back where it was; the API checks thinking by it."""
     blocks: list[dict[str, object]] = [
         {"type": "thinking", "thinking": "", "signature": "a"},
         {"type": "tool_use", "id": "toolu_0", "name": "x", "input": {}},
@@ -172,8 +177,8 @@ def test_the_echo_keeps_only_text_before_the_boundary_and_everything_after() -> 
         {"type": "thinking", "thinking": "", "signature": "c"},
         {"type": "tool_use", "id": "toolu_1", "name": "x", "input": {}},
     ]
-    assert echoed_content(blocks) == [blocks[2], blocks[4], blocks[6], blocks[7]]
-    assert echoed_content(blocks[4:]) == [blocks[4], blocks[6], blocks[7]]
+    assert echoed_content(blocks) == blocks[2:]
+    assert echoed_content(blocks[3:]) == blocks[3:]  # declined before any output
 
 
 @pytest.mark.parametrize("kinds", [("thinking", "text", "tool_use"), ("thinking", "text"), ("text",), ()])

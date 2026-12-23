@@ -186,7 +186,7 @@ class TestAssistantOn:
         await switch(house, helper, model="claude-haiku-5-5")
         await ask(house, helper, "Sam", "And again", key=slack_key("C0HOUSE", "1730000000.000970"), private=False)
         assert [r["model"] for r in model.requests] == [DEFAULT_MODEL, "claude-opus-5-5", "claude-haiku-5-5"]
-        assert DEFAULT_MODEL == "claude-sonnet-5-5"
+        assert DEFAULT_MODEL == "claude-sonnet-5-6"
 
     async def test_a_call_starts_below_the_cap_whatever_the_households_model_reserves(
         self, house: House, helper: Assistant, model: FakeModel
@@ -231,7 +231,7 @@ class TestAssistantOn:
         await switch(house, helper)
         await ask(house, helper, "Sam", "Hello")
         [request] = model.requests
-        assert request["model"] == "claude-sonnet-5-5"
+        assert request["model"] == "claude-sonnet-5-6"
         assert request["thinking"] == {"type": "adaptive"}
         assert request["output_config"] == {"effort": "medium"}
         assert request["fallbacks"] == "default"
@@ -438,7 +438,7 @@ class TestAssistantOn:
         if billed:
             [request] = model.requests
             assert rows[0].cost_micros == reservation_micros(
-                "claude-sonnet-5-5", payload_bytes=request_bytes(request), max_tokens=6_000
+                DEFAULT_MODEL, payload_bytes=request_bytes(request), max_tokens=6_000
             )
         assert await conversations(house) == []
 
@@ -446,14 +446,14 @@ class TestAssistantOn:
         self, house: House, helper: Assistant, model: FakeModel, caplog: pytest.LogCaptureFixture
     ) -> None:
         await switch(house, helper)
-        hops = (usage(), TokenUsage("claude-sonnet-5", 1_000, 200), TokenUsage("claude-sonnet-5", 1_000, 200))
+        hops = (usage(), *[TokenUsage("claude-sonnet-5", 1_000, 200)] * 3)
         model.script = [replace(_lookup("", ""), usage=hops), answer("Never sent.")]
         assert await ask(house, helper, "Sam", "Everything?") == Reply(FAILED)
         assert len(model.requests) == 1  # no further call in this message
         [row] = await usage_rows(house)
         assert row.cost_micros == sum(cost_micros(part) for part in hops)
         [error] = [r for r in caplog.records if r.getMessage() == "assistant call billed more attempts than reserved"]
-        assert (error.levelname, error.attempts, error.covered) == ("ERROR", 3, 2)
+        assert (error.levelname, error.attempts, error.covered) == ("ERROR", 4, 3)
         model.script = [answer("Taqueria.", parts=hops)]  # a final answer still reaches the member
         assert await ask(house, helper, "Sam", "Tacos?") == Reply("Taqueria.")
 
