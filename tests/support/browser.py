@@ -277,10 +277,10 @@ class Browser:
         """A streamed answer's connection ends."""
         self._do("finish", id=request)
 
-    def keyboard(self, height: int | None, *, top: int = 0, scale: float = 1) -> None:
+    def keyboard(self, height: int | None, *, top: int = 0, scale: float = 1, moved: bool = False) -> None:
         """A phone's keyboard leaves ``height`` pixels of the page showing, from ``top`` down.
-        With None, it closes."""
-        self._do("keyboard", height=height, top=top, scale=scale)
+        With None, it closes. ``moved`` says only what shows moved, as by a drag."""
+        self._do("keyboard", height=height, top=top, scale=scale, moved=moved)
 
     def drop(self, request: int) -> None:
         """The connection fails. Whether the app acted on it first is up to the test."""

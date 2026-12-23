@@ -1128,14 +1128,22 @@ body:has(.assistant-page) > .page {
    page is that tall, so the message box sits right above the keyboard. The heading and the line
    under it make room for the conversation until the keyboard closes. */
 .keyboard-open body:has(.assistant-page) { height: var(--visible-height); margin-top: var(--visible-top); padding-bottom: 0; }
-.keyboard-open .assistant-head, .keyboard-open .assistant-intro { display: none; }
+.keyboard-open .assistant-intro { display: none; }
+.keyboard-open .assistant-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* a screen reader keeps the heading */
+.keyboard-open .assistant-notes-button { visibility: hidden; }
 .keyboard-open .assistant-page { min-height: 0; }
 .keyboard-open .assistant-scroll { min-height: 3rem; }
 .keyboard-open .assistant-form textarea { max-height: calc(var(--visible-height) * 0.3); }
-/* On its side, a phone shows too little above its keyboard for the top bar as well. */
+/* On its side, a phone shows little above its keyboard: no top bar, and the buttons sit beside a
+   one-line box. */
 @media (max-height: 30rem) {
   .keyboard-open body:has(.assistant-page) > .topbar { display: none; }
   .keyboard-open .assistant-scroll { min-height: 0; }
+  .keyboard-open .assistant-form { display: flex; align-items: center; gap: 0.5rem; }
+  .keyboard-open .assistant-form > .field { flex: 1 1 auto; min-width: 0; margin: 0; }
+  .keyboard-open .assistant-form textarea { height: 44px; }
+  .keyboard-open .assistant-actions { flex: none; margin-top: 0; }
+  .keyboard-open .assistant-actions .assistant-thinking { display: none; }
 }
 /* Clear without JavaScript (#446): what it deletes, then its buttons, with no gap under them. */
 .assistant-clear .button-row { margin-bottom: 0; }
