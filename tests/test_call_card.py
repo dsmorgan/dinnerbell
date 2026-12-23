@@ -740,7 +740,7 @@ def test_a_done_call_on_today_asks_how_it_was_and_saving_returns_there(call: Cal
     form = call.see(SAM, link)
     assert f'<a href="/#event-{call.id}">← Today</a>' in form and 'name="from" value="today"' in form
     saved = submit(call.client, "/history/meals/1/feedback", {"rating": "loved", "from": "today"})
-    assert saved.status_code == 303 and saved.headers["location"] == f"/#event-{call.id}"
+    assert saved.status_code == 303 and saved.headers["location"] == f"/?notice=feedback&call={call.id}#feedback-notice"
     today = call.see(SAM, "/")
     assert how_was_it(today) == link and "Change your feedback" in today
     assert "Change your feedback" not in call.see(KIM, "/")  # Sam's answer is Sam's
