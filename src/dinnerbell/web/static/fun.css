@@ -221,12 +221,13 @@ body[data-season-depth="10"] .den-snow { height: 9.0px; } body[data-season-depth
   .den-leaves i:nth-child(even) { margin-left: 20px; }
 }
 
-/* Weather that falls (data-fall), in the den and down the page's edges, behind him and the cards:
+/* Weather that falls (data-fall), in the den and down the whole page, behind him and the cards:
    rain, snow, sleet (both), leaves in autumn, blossom in a spring wind, and gusts in any other
    wind. Still, it hangs where it is; with motion allowed, it falls (at the end). */
 .den-wx { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
 .den-wx i, .edge-wx i { position: absolute; display: none; }
 .edge-wx { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.edge-wx i { top: calc(var(--phase) * 100%); }
 body[data-fall="snow"] .den-wx i:nth-child(-n + 10),
 body[data-weather="heavy-snow"] .den-wx i,
 body[data-fall="rain"] .den-wx i,
@@ -235,14 +236,14 @@ body[data-fall="leaves"] .den-wx i:nth-child(-n + 6),
 body[data-feel="windy"][data-fall="leaves"] .den-wx i:nth-child(-n + 9),
 body[data-fall="petals"] .den-wx i:nth-child(-n + 8),
 body[data-fall="gusts"] .den-wx i:nth-child(-n + 5),
-body[data-fall="snow"] .edge-wx i:nth-child(-n + 14),
+body[data-fall="snow"] .edge-wx i:nth-child(-n + 28),
 body[data-weather="heavy-snow"] .edge-wx i,
 body[data-fall="rain"] .edge-wx i,
 body[data-fall="sleet"] .edge-wx i,
-body[data-fall="leaves"] .edge-wx i:nth-child(-n + 12),
-body[data-fall="petals"] .edge-wx i:nth-child(-n + 12),
-body[data-fall="gusts"] .edge-wx i:nth-child(-n + 8) { display: block; }
-body[data-weather="drizzle"] .den-wx i:nth-child(n + 7), body[data-weather="drizzle"] .edge-wx i:nth-child(n + 9) { display: none; }
+body[data-fall="leaves"] .edge-wx i:nth-child(-n + 22),
+body[data-fall="petals"] .edge-wx i:nth-child(-n + 22),
+body[data-fall="gusts"] .edge-wx i:nth-child(-n + 14) { display: block; }
+body[data-weather="drizzle"] .den-wx i:nth-child(n + 7), body[data-weather="drizzle"] .edge-wx i:nth-child(n + 19) { display: none; }
 body[data-fall="snow"] .den-wx i, body[data-fall="sleet"] .den-wx i:nth-child(even) { width: 4px; height: 4px; border-radius: 50%; background: var(--den-snow); box-shadow: 0 0 2px rgb(0 0 0 / 0.2); }
 body[data-weather="heavy-snow"] .den-wx i:nth-child(3n) { width: 5px; height: 5px; }
 body[data-fall="rain"] .den-wx i, body[data-fall="sleet"] .den-wx i:nth-child(odd) { width: 1.2px; height: 9px; border-radius: 1px; background: linear-gradient(transparent, var(--den-drop)); }
@@ -253,13 +254,15 @@ body[data-fall="leaves"] .den-wx i:nth-child(3n) { background: #b8432a; }
 body[data-fall="leaves"] .den-wx i:nth-child(3n + 1) { background: #e0a92e; }
 body[data-fall="petals"] .den-wx i { width: 6px; height: 5px; border-radius: 60% 0 60% 0; background: #f6a8c0; box-shadow: inset 0 0 0 0.6px #e5577a; }
 body[data-fall="gusts"] .den-wx i { width: 14px; height: 1.2px; border-radius: 1px; background: var(--den-gust); }
-body[data-fall="snow"] .edge-wx i, body[data-fall="sleet"] .edge-wx i:nth-child(even) { width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(110 140 170 / 0.35), 0 1px 3px rgb(0 0 0 / 0.15); opacity: 0.85; }
-body[data-weather="heavy-snow"] .edge-wx i:nth-child(3n) { width: 8px; height: 8px; }
-body[data-fall="leaves"] .edge-wx i { width: 9px; height: 6px; border-radius: 0 100% 0 100%; background: #d9772b; opacity: 0.85; }
+body[data-fall="snow"] .edge-wx i, body[data-fall="sleet"] .edge-wx i:nth-child(even) { width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(110 140 170 / 0.35), 0 1px 3px rgb(0 0 0 / 0.15); opacity: 0.55; }
+body[data-weather="heavy-snow"] .edge-wx i:nth-child(3n + 1) { width: 8px; height: 8px; }
+body[data-fall="leaves"] .edge-wx i { width: 9px; height: 6px; border-radius: 0 100% 0 100%; background: #d9772b; opacity: 0.7; }
 body[data-fall="leaves"] .edge-wx i:nth-child(3n) { background: #b8432a; }
-body[data-fall="petals"] .edge-wx i { width: 7px; height: 6px; border-radius: 60% 0 60% 0; background: #f6a8c0; opacity: 0.85; }
-body[data-fall="rain"] .edge-wx i, body[data-fall="sleet"] .edge-wx i:nth-child(odd) { width: 1.4px; height: 13px; background: linear-gradient(transparent, var(--den-drop)); opacity: 0.85; }
+body[data-fall="petals"] .edge-wx i { width: 7px; height: 6px; border-radius: 60% 0 60% 0; background: #f6a8c0; opacity: 0.7; }
+body[data-fall="rain"] .edge-wx i, body[data-fall="sleet"] .edge-wx i:nth-child(odd) { width: 1.4px; height: 13px; background: linear-gradient(transparent, var(--den-drop)); opacity: 0.6; }
 body[data-weather="heavy-rain"] .edge-wx i, body[data-weather="thunderstorm"] .edge-wx i { width: 1.8px; height: 17px; }
+body[data-fall="rain"] .edge-wx i:nth-child(3n + 1) { height: 18px; opacity: 0.75; }
+body[data-fall="rain"] .edge-wx i:nth-child(3n) { width: 1px; height: 9px; opacity: 0.4; }
 body[data-fall="gusts"] .edge-wx i { width: 18px; height: 1.4px; border-radius: 1px; background: var(--den-gust); }
 .den-wx i:nth-child(1) { left: 3%; top: 5%; }
 .den-wx i:nth-child(2) { left: 32%; top: 46%; }
@@ -273,24 +276,46 @@ body[data-fall="gusts"] .edge-wx i { width: 18px; height: 1.4px; border-radius: 
 .den-wx i:nth-child(10) { left: 76%; top: 14%; }
 .den-wx i:nth-child(11) { left: 11%; top: 55%; }
 .den-wx i:nth-child(12) { left: 40%; top: 36%; }
-.edge-wx i:nth-child(1) { left: max(1px, (100% - 40rem) / 2 * 0.05); top: 11%; }
-.edge-wx i:nth-child(2) { right: max(6px, (100% - 40rem) / 2 * 0.42); top: 48%; }
-.edge-wx i:nth-child(3) { left: max(11px, (100% - 40rem) / 2 * 0.79); top: 85%; }
-.edge-wx i:nth-child(4) { right: max(5px, (100% - 40rem) / 2 * 0.31); top: 27%; }
-.edge-wx i:nth-child(5) { left: max(10px, (100% - 40rem) / 2 * 0.68); top: 64%; }
-.edge-wx i:nth-child(6) { right: max(4px, (100% - 40rem) / 2 * 0.20); top: 6%; }
-.edge-wx i:nth-child(7) { left: max(9px, (100% - 40rem) / 2 * 0.57); top: 43%; }
-.edge-wx i:nth-child(8) { right: max(3px, (100% - 40rem) / 2 * 0.09); top: 80%; }
-.edge-wx i:nth-child(9) { left: max(8px, (100% - 40rem) / 2 * 0.46); top: 22%; }
-.edge-wx i:nth-child(10) { right: max(2px, (100% - 40rem) / 2 * 0.83); top: 59%; }
-.edge-wx i:nth-child(11) { left: max(7px, (100% - 40rem) / 2 * 0.35); top: 1%; }
-.edge-wx i:nth-child(12) { right: max(1px, (100% - 40rem) / 2 * 0.72); top: 38%; }
-.edge-wx i:nth-child(13) { left: max(6px, (100% - 40rem) / 2 * 0.24); top: 75%; }
-.edge-wx i:nth-child(14) { right: max(11px, (100% - 40rem) / 2 * 0.61); top: 17%; }
-.edge-wx i:nth-child(15) { left: max(5px, (100% - 40rem) / 2 * 0.13); top: 54%; }
-.edge-wx i:nth-child(16) { right: max(10px, (100% - 40rem) / 2 * 0.50); top: 91%; }
-.edge-wx i:nth-child(17) { left: max(4px, (100% - 40rem) / 2 * 0.87); top: 33%; }
-.edge-wx i:nth-child(18) { right: max(9px, (100% - 40rem) / 2 * 0.39); top: 70%; }
+/* The page's drops: evenly spread across, whichever first few of them show. A drop's --pace is
+   how long it takes, and --phase how far down it starts. Of each three, the first is near (fast)
+   and the third far (slow). Drops close together across differ in pace, so none fall as a pair
+   (#499). */
+.edge-wx i:nth-child(1) { left: 61.6%; --pace: 0.83; --phase: 0.86; }
+.edge-wx i:nth-child(2) { left: 24.1%; --pace: 1.062; --phase: 0.62; }
+.edge-wx i:nth-child(3) { left: 84.7%; --pace: 1.266; --phase: 0.37; }
+.edge-wx i:nth-child(4) { left: 47.3%; --pace: 0.9; --phase: 0.13; }
+.edge-wx i:nth-child(5) { left: 9.8%; --pace: 1.076; --phase: 0.88; }
+.edge-wx i:nth-child(6) { left: 70.4%; --pace: 1.224; --phase: 0.64; }
+.edge-wx i:nth-child(7) { left: 33%; --pace: 0.886; --phase: 0.39; }
+.edge-wx i:nth-child(8) { left: 93.5%; --pace: 0.95; --phase: 0.15; }
+.edge-wx i:nth-child(9) { left: 56.1%; --pace: 1.238; --phase: 0.9; }
+.edge-wx i:nth-child(10) { left: 18.7%; --pace: 0.872; --phase: 0.66; }
+.edge-wx i:nth-child(11) { left: 79.2%; --pace: 1.048; --phase: 0.41; }
+.edge-wx i:nth-child(12) { left: 41.8%; --pace: 1.182; --phase: 0.17; }
+.edge-wx i:nth-child(13) { left: 4.4%; --pace: 0.788; --phase: 0.92; }
+.edge-wx i:nth-child(14) { left: 64.9%; --pace: 1.034; --phase: 0.68; }
+.edge-wx i:nth-child(15) { left: 27.5%; --pace: 1.196; --phase: 0.43; }
+.edge-wx i:nth-child(16) { left: 88.1%; --pace: 0.914; --phase: 0.19; }
+.edge-wx i:nth-child(17) { left: 50.6%; --pace: 0.978; --phase: 0.94; }
+.edge-wx i:nth-child(18) { left: 13.2%; --pace: 1.21; --phase: 0.7; }
+.edge-wx i:nth-child(19) { left: 73.8%; --pace: 0.858; --phase: 0.45; }
+.edge-wx i:nth-child(20) { left: 36.3%; --pace: 1.02; --phase: 0.21; }
+.edge-wx i:nth-child(21) { left: 96.9%; --pace: 1.168; --phase: 0.96; }
+.edge-wx i:nth-child(22) { left: 59.5%; --pace: 0.774; --phase: 0.72; }
+.edge-wx i:nth-child(23) { left: 22%; --pace: 0.964; --phase: 0.47; }
+.edge-wx i:nth-child(24) { left: 82.6%; --pace: 1.14; --phase: 0.23; }
+.edge-wx i:nth-child(25) { left: 45.2%; --pace: 0.802; --phase: 0.98; }
+.edge-wx i:nth-child(26) { left: 7.8%; --pace: 0.992; --phase: 0.74; }
+.edge-wx i:nth-child(27) { left: 68.3%; --pace: 1.294; --phase: 0.49; }
+.edge-wx i:nth-child(28) { left: 30.9%; --pace: 0.76; --phase: 0.25; }
+.edge-wx i:nth-child(29) { left: 91.5%; --pace: 1.006; --phase: 0; }
+.edge-wx i:nth-child(30) { left: 54%; --pace: 1.154; --phase: 0.76; }
+.edge-wx i:nth-child(31) { left: 16.6%; --pace: 0.816; --phase: 0.51; }
+.edge-wx i:nth-child(32) { left: 77.2%; --pace: 1.104; --phase: 0.27; }
+.edge-wx i:nth-child(33) { left: 39.7%; --pace: 1.252; --phase: 0.02; }
+.edge-wx i:nth-child(34) { left: 2.3%; --pace: 0.844; --phase: 0.78; }
+.edge-wx i:nth-child(35) { left: 62.9%; --pace: 1.09; --phase: 0.53; }
+.edge-wx i:nth-child(36) { left: 25.4%; --pace: 1.28; --phase: 0.29; }
 
 /* Dinnerbone. .den-ham places him and holds the pose; the svg inside faces him. Facing right
    unless a pose turns him toward his bowl. */
@@ -428,11 +453,11 @@ body[data-pile="snow"] .den.den-shake .den-cap-wheel { display: block; }
   body[data-fall="rain"] .den-wx i, body[data-fall="sleet"] .den-wx i:nth-child(odd) { animation: den-rain 0.8s linear infinite; }
   body[data-fall="petals"] .den-wx i, body[data-feel="windy"][data-fall="leaves"] .den-wx i { animation-name: den-blow; }
   body[data-fall="gusts"] .den-wx i { animation: den-gust 2.4s ease-in infinite; }
-  .edge-wx i { animation: den-edge-fall 14s linear infinite; }
+  /* --fall is the time a drop of pace 1 takes. */
+  .edge-wx i { --fall: 14s; top: -24px; animation: den-edge-fall calc(var(--fall) * var(--pace)) linear calc(var(--fall) * var(--pace) * var(--phase) * -1) infinite; }
   .edge-wx i:nth-child(even) { animation-name: den-edge-fall-in; }
-  body[data-fall="rain"] .edge-wx i, body[data-fall="sleet"] .edge-wx i:nth-child(odd) { animation: den-edge-rain 1.6s linear infinite; }
-  body[data-fall="rain"] .edge-wx i:nth-child(even) { animation-name: den-edge-rain-in; }
-  body[data-fall="gusts"] .edge-wx i { animation: den-edge-gust 3s ease-in infinite; }
+  body[data-fall="rain"] .edge-wx i, body[data-fall="sleet"] .edge-wx i:nth-child(odd) { --fall: 1.3s; animation-name: den-edge-rain; }
+  body[data-fall="gusts"] .edge-wx i { --fall: 3s; top: calc(var(--phase) * 100%); animation-name: den-edge-gust; animation-timing-function: ease-in; }
 
   /* fun.js: walking, celebrations, and taps. Walking stops the pose's own motion. */
   .den[data-walking] .den-ham, .den[data-walking] .ham, .den[data-walking] .ham-cheek { animation: none; }
@@ -453,9 +478,8 @@ body[data-pile="snow"] .den.den-shake .den-cap-wheel { display: block; }
   /* Each drop's own start and speed (#454). The rain, sleet, and gust rules above use the
      animation shorthand, which resets the delay and duration, and they outrank a bare
      nth-child rule. So rain (and sleet's raindrops, the odd ones) and gusts get their own
-     per-drop timing here, keyed on data-fall, or every drop would start together. Rain on the
-     page's edges takes a tenth of a flake's time plus 0.2 s; its delays spread the drops'
-     phases evenly. */
+     per-drop timing here, keyed on data-fall, or every drop would start together. The page's
+     drops need none: their timing comes from --fall, --pace, and --phase. */
   .den-wx i:nth-child(1) { top: -10px; animation-delay: -0.0s; animation-duration: 4.0s; }
   body[data-fall="rain"] .den-wx i:nth-child(1), body[data-fall="sleet"] .den-wx i:nth-child(1) { animation-delay: -0.37s; animation-duration: 0.6s; }
   .den-wx i:nth-child(2) { top: -10px; animation-delay: -2.3s; animation-duration: 5.6s; }
@@ -486,50 +510,6 @@ body[data-pile="snow"] .den.den-shake .den-cap-wheel { display: block; }
   body[data-fall="gusts"] .den-wx i:nth-child(3) { top: 28%; animation-delay: -1.9s; }
   body[data-fall="gusts"] .den-wx i:nth-child(4) { top: 55%; animation-delay: -0.7s; }
   body[data-fall="gusts"] .den-wx i:nth-child(5) { top: 12%; animation-delay: -1.5s; }
-  .edge-wx i:nth-child(1) { top: -14px; animation-delay: -0.0s; animation-duration: 11s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(1), body[data-fall="sleet"] .edge-wx i:nth-child(1) { animation-delay: -0.80s; animation-duration: 1.3s; }
-  .edge-wx i:nth-child(2) { top: -14px; animation-delay: -3.7s; animation-duration: 16s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(2) { animation-delay: -0.42s; animation-duration: 1.8s; }
-  .edge-wx i:nth-child(3) { top: -14px; animation-delay: -7.4s; animation-duration: 13s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(3), body[data-fall="sleet"] .edge-wx i:nth-child(3) { animation-delay: -1.28s; animation-duration: 1.5s; }
-  .edge-wx i:nth-child(4) { top: -14px; animation-delay: -11.1s; animation-duration: 18s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(4) { animation-delay: -0.94s; animation-duration: 2.0s; }
-  .edge-wx i:nth-child(5) { top: -14px; animation-delay: -14.8s; animation-duration: 15s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(5), body[data-fall="sleet"] .edge-wx i:nth-child(5) { animation-delay: -0.15s; animation-duration: 1.7s; }
-  .edge-wx i:nth-child(6) { top: -14px; animation-delay: -2.5s; animation-duration: 12s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(6) { animation-delay: -0.99s; animation-duration: 1.4s; }
-  .edge-wx i:nth-child(7) { top: -14px; animation-delay: -6.2s; animation-duration: 17s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(7), body[data-fall="sleet"] .edge-wx i:nth-child(7) { animation-delay: -0.62s; animation-duration: 1.9s; }
-  .edge-wx i:nth-child(8) { top: -14px; animation-delay: -9.9s; animation-duration: 14s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(8) { animation-delay: -1.51s; animation-duration: 1.6s; }
-  .edge-wx i:nth-child(9) { top: -14px; animation-delay: -13.6s; animation-duration: 11s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(9), body[data-fall="sleet"] .edge-wx i:nth-child(9) { animation-delay: -0.73s; animation-duration: 1.3s; }
-  .edge-wx i:nth-child(10) { top: -14px; animation-delay: -1.3s; animation-duration: 16s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(10) { animation-delay: -0.32s; animation-duration: 1.8s; }
-  .edge-wx i:nth-child(11) { top: -14px; animation-delay: -5.0s; animation-duration: 13s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(11), body[data-fall="sleet"] .edge-wx i:nth-child(11) { animation-delay: -1.20s; animation-duration: 1.5s; }
-  .edge-wx i:nth-child(12) { top: -14px; animation-delay: -8.7s; animation-duration: 18s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(12) { animation-delay: -0.83s; animation-duration: 2.0s; }
-  .edge-wx i:nth-child(13) { top: -14px; animation-delay: -12.4s; animation-duration: 15s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(13), body[data-fall="sleet"] .edge-wx i:nth-child(13) { animation-delay: -0.06s; animation-duration: 1.7s; }
-  .edge-wx i:nth-child(14) { top: -14px; animation-delay: -0.1s; animation-duration: 12s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(14) { animation-delay: -0.91s; animation-duration: 1.4s; }
-  .edge-wx i:nth-child(15) { top: -14px; animation-delay: -3.8s; animation-duration: 17s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(15), body[data-fall="sleet"] .edge-wx i:nth-child(15) { animation-delay: -0.51s; animation-duration: 1.9s; }
-  .edge-wx i:nth-child(16) { top: -14px; animation-delay: -7.5s; animation-duration: 14s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(16) { animation-delay: -1.42s; animation-duration: 1.6s; }
-  .edge-wx i:nth-child(17) { top: -14px; animation-delay: -11.2s; animation-duration: 11s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(17), body[data-fall="sleet"] .edge-wx i:nth-child(17) { animation-delay: -0.66s; animation-duration: 1.3s; }
-  .edge-wx i:nth-child(18) { top: -14px; animation-delay: -14.9s; animation-duration: 16s; }
-  body[data-fall="rain"] .edge-wx i:nth-child(18) { animation-delay: -0.22s; animation-duration: 1.8s; }
-  body[data-fall="gusts"] .edge-wx i:nth-child(1) { top: 11%; animation-delay: -1.9s; }
-  body[data-fall="gusts"] .edge-wx i:nth-child(2) { top: 48%; animation-delay: -0.7s; }
-  body[data-fall="gusts"] .edge-wx i:nth-child(3) { top: 85%; animation-delay: -2.6s; }
-  body[data-fall="gusts"] .edge-wx i:nth-child(4) { top: 27%; animation-delay: -1.4s; }
-  body[data-fall="gusts"] .edge-wx i:nth-child(5) { top: 64%; animation-delay: -0.3s; }
-  body[data-fall="gusts"] .edge-wx i:nth-child(6) { top: 6%; animation-delay: -2.1s; }
-  body[data-fall="gusts"] .edge-wx i:nth-child(7) { top: 43%; animation-delay: -1.0s; }
-  body[data-fall="gusts"] .edge-wx i:nth-child(8) { top: 80%; animation-delay: -2.8s; }
 }
 
 @keyframes den-spin { to { transform: rotate(360deg); } }
@@ -569,5 +549,4 @@ body[data-pile="snow"] .den.den-shake .den-cap-wheel { display: block; }
 /* The left margin's drift right, toward the page; the right margin's (even children) drift left. */
 @keyframes den-edge-fall { from { transform: translate(0, 0) rotate(0); } to { transform: translate(10px, 110vh) rotate(320deg); } }
 @keyframes den-edge-fall-in { from { transform: translate(0, 0) rotate(0); } to { transform: translate(-10px, 110vh) rotate(-320deg); } }
-@keyframes den-edge-rain { from { transform: translate(0, 0); } to { transform: translate(6px, 110vh); } }
-@keyframes den-edge-rain-in { from { transform: translate(0, 0); } to { transform: translate(-6px, 110vh); } }
+@keyframes den-edge-rain { from { transform: translate(0, 0); } to { transform: translate(-6px, 110vh); } }
