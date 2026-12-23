@@ -263,6 +263,8 @@ body[data-fall="rain"] .edge-wx i, body[data-fall="sleet"] .edge-wx i:nth-child(
 body[data-weather="heavy-rain"] .edge-wx i, body[data-weather="thunderstorm"] .edge-wx i { width: 1.8px; height: 17px; }
 body[data-fall="rain"] .edge-wx i:nth-child(3n + 1) { height: 18px; opacity: 0.75; }
 body[data-fall="rain"] .edge-wx i:nth-child(3n) { width: 1px; height: 9px; opacity: 0.4; }
+body[data-weather="heavy-rain"] .edge-wx i:nth-child(3n + 1), body[data-weather="thunderstorm"] .edge-wx i:nth-child(3n + 1) { height: 23px; }
+body[data-weather="heavy-rain"] .edge-wx i:nth-child(3n), body[data-weather="thunderstorm"] .edge-wx i:nth-child(3n) { width: 1.4px; height: 13px; }
 body[data-fall="gusts"] .edge-wx i { width: 18px; height: 1.4px; border-radius: 1px; background: var(--den-gust); }
 .den-wx i:nth-child(1) { left: 3%; top: 5%; }
 .den-wx i:nth-child(2) { left: 32%; top: 46%; }
@@ -278,44 +280,44 @@ body[data-fall="gusts"] .edge-wx i { width: 18px; height: 1.4px; border-radius: 
 .den-wx i:nth-child(12) { left: 40%; top: 36%; }
 /* The page's drops: evenly spread across, whichever first few of them show. A drop's --pace is
    how long it takes, and --phase how far down it starts. Of each three, the first is near (fast)
-   and the third far (slow). Drops close together across differ in pace, so none fall as a pair
+   and the third far (slow). --phase doesn't follow left, or they'd line up in slanted rows. Drops close together across differ in pace, so none fall as a pair
    (#499). */
-.edge-wx i:nth-child(1) { left: 61.6%; --pace: 0.83; --phase: 0.86; }
-.edge-wx i:nth-child(2) { left: 24.1%; --pace: 1.062; --phase: 0.62; }
-.edge-wx i:nth-child(3) { left: 84.7%; --pace: 1.266; --phase: 0.37; }
-.edge-wx i:nth-child(4) { left: 47.3%; --pace: 0.9; --phase: 0.13; }
-.edge-wx i:nth-child(5) { left: 9.8%; --pace: 1.076; --phase: 0.88; }
-.edge-wx i:nth-child(6) { left: 70.4%; --pace: 1.224; --phase: 0.64; }
-.edge-wx i:nth-child(7) { left: 33%; --pace: 0.886; --phase: 0.39; }
-.edge-wx i:nth-child(8) { left: 93.5%; --pace: 0.95; --phase: 0.15; }
-.edge-wx i:nth-child(9) { left: 56.1%; --pace: 1.238; --phase: 0.9; }
-.edge-wx i:nth-child(10) { left: 18.7%; --pace: 0.872; --phase: 0.66; }
-.edge-wx i:nth-child(11) { left: 79.2%; --pace: 1.048; --phase: 0.41; }
-.edge-wx i:nth-child(12) { left: 41.8%; --pace: 1.182; --phase: 0.17; }
-.edge-wx i:nth-child(13) { left: 4.4%; --pace: 0.788; --phase: 0.92; }
-.edge-wx i:nth-child(14) { left: 64.9%; --pace: 1.034; --phase: 0.68; }
-.edge-wx i:nth-child(15) { left: 27.5%; --pace: 1.196; --phase: 0.43; }
-.edge-wx i:nth-child(16) { left: 88.1%; --pace: 0.914; --phase: 0.19; }
-.edge-wx i:nth-child(17) { left: 50.6%; --pace: 0.978; --phase: 0.94; }
-.edge-wx i:nth-child(18) { left: 13.2%; --pace: 1.21; --phase: 0.7; }
-.edge-wx i:nth-child(19) { left: 73.8%; --pace: 0.858; --phase: 0.45; }
-.edge-wx i:nth-child(20) { left: 36.3%; --pace: 1.02; --phase: 0.21; }
-.edge-wx i:nth-child(21) { left: 96.9%; --pace: 1.168; --phase: 0.96; }
-.edge-wx i:nth-child(22) { left: 59.5%; --pace: 0.774; --phase: 0.72; }
-.edge-wx i:nth-child(23) { left: 22%; --pace: 0.964; --phase: 0.47; }
-.edge-wx i:nth-child(24) { left: 82.6%; --pace: 1.14; --phase: 0.23; }
-.edge-wx i:nth-child(25) { left: 45.2%; --pace: 0.802; --phase: 0.98; }
-.edge-wx i:nth-child(26) { left: 7.8%; --pace: 0.992; --phase: 0.74; }
-.edge-wx i:nth-child(27) { left: 68.3%; --pace: 1.294; --phase: 0.49; }
-.edge-wx i:nth-child(28) { left: 30.9%; --pace: 0.76; --phase: 0.25; }
-.edge-wx i:nth-child(29) { left: 91.5%; --pace: 1.006; --phase: 0; }
-.edge-wx i:nth-child(30) { left: 54%; --pace: 1.154; --phase: 0.76; }
-.edge-wx i:nth-child(31) { left: 16.6%; --pace: 0.816; --phase: 0.51; }
-.edge-wx i:nth-child(32) { left: 77.2%; --pace: 1.104; --phase: 0.27; }
-.edge-wx i:nth-child(33) { left: 39.7%; --pace: 1.252; --phase: 0.02; }
-.edge-wx i:nth-child(34) { left: 2.3%; --pace: 0.844; --phase: 0.78; }
-.edge-wx i:nth-child(35) { left: 62.9%; --pace: 1.09; --phase: 0.53; }
-.edge-wx i:nth-child(36) { left: 25.4%; --pace: 1.28; --phase: 0.29; }
+.edge-wx i:nth-child(1) { left: 61.6%; --pace: 0.83; --phase: 0.23; }
+.edge-wx i:nth-child(2) { left: 24.1%; --pace: 1.062; --phase: 0.68; }
+.edge-wx i:nth-child(3) { left: 84.7%; --pace: 1.266; --phase: 0.74; }
+.edge-wx i:nth-child(4) { left: 47.3%; --pace: 0.9; --phase: 0.9; }
+.edge-wx i:nth-child(5) { left: 9.8%; --pace: 1.076; --phase: 0.19; }
+.edge-wx i:nth-child(6) { left: 70.4%; --pace: 1.224; --phase: 0; }
+.edge-wx i:nth-child(7) { left: 33%; --pace: 0.886; --phase: 0.36; }
+.edge-wx i:nth-child(8) { left: 93.5%; --pace: 0.95; --phase: 0.29; }
+.edge-wx i:nth-child(9) { left: 56.1%; --pace: 1.238; --phase: 0.58; }
+.edge-wx i:nth-child(10) { left: 18.7%; --pace: 0.872; --phase: 0.95; }
+.edge-wx i:nth-child(11) { left: 79.2%; --pace: 1.048; --phase: 0.45; }
+.edge-wx i:nth-child(12) { left: 41.8%; --pace: 1.182; --phase: 0.13; }
+.edge-wx i:nth-child(13) { left: 4.4%; --pace: 0.788; --phase: 0.56; }
+.edge-wx i:nth-child(14) { left: 64.9%; --pace: 1.034; --phase: 0.83; }
+.edge-wx i:nth-child(15) { left: 27.5%; --pace: 1.196; --phase: 0.52; }
+.edge-wx i:nth-child(16) { left: 88.1%; --pace: 0.914; --phase: 0.12; }
+.edge-wx i:nth-child(17) { left: 50.6%; --pace: 0.978; --phase: 0.39; }
+.edge-wx i:nth-child(18) { left: 13.2%; --pace: 1.21; --phase: 0.35; }
+.edge-wx i:nth-child(19) { left: 73.8%; --pace: 0.858; --phase: 0.62; }
+.edge-wx i:nth-child(20) { left: 36.3%; --pace: 1.02; --phase: 0.79; }
+.edge-wx i:nth-child(21) { left: 96.9%; --pace: 1.168; --phase: 0.63; }
+.edge-wx i:nth-child(22) { left: 59.5%; --pace: 0.774; --phase: 0.06; }
+.edge-wx i:nth-child(23) { left: 22%; --pace: 0.964; --phase: 0.07; }
+.edge-wx i:nth-child(24) { left: 82.6%; --pace: 1.14; --phase: 0.89; }
+.edge-wx i:nth-child(25) { left: 45.2%; --pace: 0.802; --phase: 0.27; }
+.edge-wx i:nth-child(26) { left: 7.8%; --pace: 0.992; --phase: 0.82; }
+.edge-wx i:nth-child(27) { left: 68.3%; --pace: 1.294; --phase: 0.34; }
+.edge-wx i:nth-child(28) { left: 30.9%; --pace: 0.76; --phase: 0.92; }
+.edge-wx i:nth-child(29) { left: 91.5%; --pace: 1.006; --phase: 0.42; }
+.edge-wx i:nth-child(30) { left: 54%; --pace: 1.154; --phase: 0.17; }
+.edge-wx i:nth-child(31) { left: 16.6%; --pace: 0.816; --phase: 0.77; }
+.edge-wx i:nth-child(32) { left: 77.2%; --pace: 1.104; --phase: 0.18; }
+.edge-wx i:nth-child(33) { left: 39.7%; --pace: 1.252; --phase: 0.67; }
+.edge-wx i:nth-child(34) { left: 2.3%; --pace: 0.844; --phase: 0.05; }
+.edge-wx i:nth-child(35) { left: 62.9%; --pace: 1.09; --phase: 0.14; }
+.edge-wx i:nth-child(36) { left: 25.4%; --pace: 1.28; --phase: 0.26; }
 
 /* Dinnerbone. .den-ham places him and holds the pose; the svg inside faces him. Facing right
    unless a pose turns him toward his bowl. */
@@ -453,11 +455,12 @@ body[data-pile="snow"] .den.den-shake .den-cap-wheel { display: block; }
   body[data-fall="rain"] .den-wx i, body[data-fall="sleet"] .den-wx i:nth-child(odd) { animation: den-rain 0.8s linear infinite; }
   body[data-fall="petals"] .den-wx i, body[data-feel="windy"][data-fall="leaves"] .den-wx i { animation-name: den-blow; }
   body[data-fall="gusts"] .den-wx i { animation: den-gust 2.4s ease-in infinite; }
-  /* --fall is the time a drop of pace 1 takes. */
+  /* --fall is the time a drop of pace 1 takes. A gust's --phase is its height, so its start
+     comes from its pace: where each is 20 s in. */
   .edge-wx i { --fall: 14s; top: -24px; animation: den-edge-fall calc(var(--fall) * var(--pace)) linear calc(var(--fall) * var(--pace) * var(--phase) * -1) infinite; }
   .edge-wx i:nth-child(even) { animation-name: den-edge-fall-in; }
   body[data-fall="rain"] .edge-wx i, body[data-fall="sleet"] .edge-wx i:nth-child(odd) { --fall: 1.3s; animation-name: den-edge-rain; }
-  body[data-fall="gusts"] .edge-wx i { --fall: 3s; top: calc(var(--phase) * 100%); animation-name: den-edge-gust; animation-timing-function: ease-in; }
+  body[data-fall="gusts"] .edge-wx i { --fall: 3s; top: calc(var(--phase) * 100%); animation-name: den-edge-gust; animation-timing-function: ease-in; animation-delay: -20s; }
 
   /* fun.js: walking, celebrations, and taps. Walking stops the pose's own motion. */
   .den[data-walking] .den-ham, .den[data-walking] .ham, .den[data-walking] .ham-cheek { animation: none; }
@@ -546,7 +549,7 @@ body[data-pile="snow"] .den.den-shake .den-cap-wheel { display: block; }
 @keyframes den-ripple { from { transform: scale(0.2); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
 @keyframes den-fall { from { transform: translate(0, 0) rotate(0); } to { transform: translate(8px, 64px) rotate(300deg); } }
 @keyframes den-rain { from { transform: translate(0, 0); } to { transform: translate(-6px, 64px); } }
-/* The left margin's drift right, toward the page; the right margin's (even children) drift left. */
+/* On the page, every other flake drifts left instead of right. */
 @keyframes den-edge-fall { from { transform: translate(0, 0) rotate(0); } to { transform: translate(10px, 110vh) rotate(320deg); } }
 @keyframes den-edge-fall-in { from { transform: translate(0, 0) rotate(0); } to { transform: translate(-10px, 110vh) rotate(-320deg); } }
 @keyframes den-edge-rain { from { transform: translate(0, 0); } to { transform: translate(-6px, 110vh); } }
