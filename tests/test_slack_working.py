@@ -32,7 +32,7 @@ from tests.support.calls import House, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_model import FakeModel, answer
 from tests.support.fake_slack import BOT_USER, CHANNEL, Failure, message_event, next_ts, send
-from tests.support.slack import SLACK_IDS, Slack, link, wire
+from tests.support.slack import SLACK_IDS, Slack, link, until, wire
 
 pytestmark = pytest.mark.anyio
 
@@ -127,14 +127,6 @@ def slow_model(slack: Slack) -> Slow:
     assert slack.conn.assistant is not None
     object.__setattr__(slack.conn.assistant.assistant, "client", slow)
     return slow
-
-
-async def until(check: Any) -> None:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 10
-    while not check():
-        assert loop.time() < deadline, "timed out"
-        await asyncio.sleep(0)
 
 
 def mention_event(user: str, text: str, **options: Any) -> dict[str, Any]:

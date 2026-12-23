@@ -5,6 +5,7 @@ the outbox through ``SlackChannel``, and press buttons as Slack users."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -73,6 +74,16 @@ def connection(
     return conn
 
 
+async def until(check: Callable[[], object], doing: Callable[[], object] = str) -> None:
+    """Wait for ``check``, 10 seconds at most; ``doing`` says what had happened by then. It pauses
+    between checks: on Linux, a loop that never does can keep SQLite's thread waiting for its turn."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 10
+    while not check():
+        assert loop.time() < deadline, f"timed out {doing()}"
+        await asyncio.sleep(0.005)
+
+
 async def no_pause(seconds: float) -> None:
     await asyncio.sleep(0)
 
@@ -87,6 +98,10 @@ class Slack:
         result = await outbox.drain(self.house.sessionmaker, self.conn.channel, self.house.clock)
         await self.conn.badge_files.idle()  # the composite pictures a delivery starts in the background
         return result
+
+    async def until_called(self, method: str) -> None:
+        """Wait for the app to call ``method``, or fail with the calls it made instead."""
+        await until(lambda: self.fake.of(method), lambda: self.fake.methods)
 
     async def _send(self, kind: str, payload: dict[str, Any]) -> BoltResponse:
         response = await send(self.conn.app, kind, payload)
