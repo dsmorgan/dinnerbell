@@ -78,7 +78,7 @@ SEASON_STARTS = (
 
 
 class Fall(StrEnum):
-    """What falls in the den and down the page's edges."""
+    """What falls in the den and down the page."""
 
     RAIN = "rain"
     SNOW = "snow"

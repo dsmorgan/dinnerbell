@@ -499,7 +499,8 @@ def test_no_snow_on_a_turning_wheel() -> None:
 _WX_SELECTOR = re.compile(r'^(?:body((?:\[data-[\w-]+="[\w-]+"\])*) )?\.(den-wx|edge-wx) i(?::nth-child\(([^)]+)\))?$')
 
 
-_EDGE_TIMING = "linear calc(var(--fall) * var(--pace) * var(--phase) * -1) infinite; }"  # after the duration
+_EDGE_DURATION = "calc(var(--fall) * var(--pace))"
+_EDGE_DELAY = "calc(var(--fall) * var(--pace) * var(--phase) * -1)"
 
 
 def _nth(formula: str | None, n: int) -> bool:
@@ -541,19 +542,19 @@ def _wx_drops(body: dict[str, str], box: str, count: int) -> list[dict[str, str]
             for name, value in re.findall(r"([\w-]+):\s*([^;]+);", block):
                 values = {name: value.strip()}
                 if name == "animation":
-                    parts = value.split()
-                    times = [p for p in parts if re.fullmatch(r"-?[\d.]+s", p)]
-                    values = {"animation-name": parts[0], "animation-duration": times[0] if times else "0s"}
+                    times = re.findall(r"calc\((?:[^()]|\([^()]*\))*\)|-?[\d.]+s\b", value)
+                    values = {"animation-name": value.split()[0], "animation-duration": times[0]}
                     values["animation-delay"] = times[1] if len(times) > 1 else "0s"
                 for key, value_ in values.items():
                     if key not in winners or (specificity, order) >= winners[key][:2]:
                         winners[key] = (specificity, order, value_)
         drop = {key: value for key, (_, _, value) in winners.items()}
-        if box == "edge-wx":  # its timing is calc() on these three, in the one shorthand
-            assert _EDGE_TIMING in FUN_CSS
+        if box == "edge-wx":  # work out the calc() timing, where it's what wins
             fall, pace, phase = (float(drop[k].removesuffix("s")) for k in ("--fall", "--pace", "--phase"))
-            drop["animation-duration"] = f"{fall * pace:.4f}s"
-            drop["animation-delay"] = f"{-fall * pace * phase:.4f}s"
+            if drop["animation-duration"] == _EDGE_DURATION:
+                drop["animation-duration"] = f"{fall * pace:.4f}s"
+            if drop["animation-delay"] == _EDGE_DELAY:
+                drop["animation-delay"] = f"{-fall * pace * phase:.4f}s"
         drops.append(drop)
     return drops
 
@@ -609,6 +610,17 @@ def test_page_rain_is_spread_across_and_never_paired(weather: str) -> None:
     for (left, pace), (other, other_pace) in itertools.combinations(across, 2):
         if other - left < 5:
             assert abs(pace - other_pace) / max(pace, other_pace) >= 0.05, (left, other)
+
+
+@pytest.mark.parametrize("shown", [14, 18, 22, 28, 36])
+def test_page_drops_start_scattered(shown: int) -> None:
+    """However many show, the page's drops start all the way down it, with no empty band, and no
+    steady step from one to the next, which would line them up in slanted rows (#499)."""
+    phases = [float(d["--phase"]) for d in _wx_drops({"fall": "rain"}, "edge-wx", 36)][:shown]
+    down = sorted(phases)
+    assert max(b - a for a, b in itertools.pairwise([*down, down[0] + 1])) <= 0.16, down
+    steps = {round((b - a) % 1, 1) for a, b in itertools.pairwise(phases)}
+    assert len(steps) >= 6, steps
 
 
 @pytest.mark.parametrize("template", ["today.html", "event.html"])
