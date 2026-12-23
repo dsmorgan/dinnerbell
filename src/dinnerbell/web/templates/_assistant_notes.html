@@ -26,7 +26,7 @@
       </label>
       <label class="field">
         <span>Kind</span>
-        <select name="kind">{% for value, label in kind_labels.items() %}<option value="{{ value }}"{% if value == kind %} selected{% endif %}>{{ label|capitalize }}</option>{% endfor %}</select>
+        <select name="kind" id="fact-{{ f.id }}-kind">{% for value, label in kind_labels.items() %}<option value="{{ value }}"{% if value == kind %} selected{% endif %}>{{ label|capitalize }}</option>{% endfor %}</select>
       </label>
       <label class="field">
         <span>Keep for</span>

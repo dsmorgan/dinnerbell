@@ -793,15 +793,27 @@
   });
 
   // A reply brings the notes as they are now (#496), and HTMX swaps them in place of the sheet's.
-  // A note whose Edit form the page shows keeps that form, with anything typed in it.
+  // A note whose Edit form the page shows keeps that form, with anything typed in it, and focus if
+  // it's in there: moving the form drops focus, and HTMX would give it to the autofocus field.
+  var editing = null;
   document.addEventListener("htmx:oobBeforeSwap", function (event) {
     var list = event.target;
     var form = list instanceof Element && list.id === "notes-list" ? list.querySelector(".memory-edit") : null;
     var row = form ? form.closest("li") : null;
     var fresh = row ? event.detail.fragment.querySelector("#" + row.id) : null;
     if (fresh) {
+      editing = row.contains(document.activeElement) ? document.activeElement : null;
+      row.querySelectorAll("[autofocus]").forEach(function (field) {
+        field.removeAttribute("autofocus");
+      });
       fresh.parentNode.insertBefore(row, fresh);
       fresh.remove();
+    }
+  });
+  document.addEventListener("htmx:oobAfterSwap", function () {
+    if (editing) {
+      editing.focus({ preventScroll: true });
+      editing = null;
     }
   });
 

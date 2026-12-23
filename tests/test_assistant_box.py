@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
+from dinnerbell.services.errors import NotFound
 from tests.support.browser import Browser, needs_node
 from tests.support.fake_model import FakeModel, answer, tool_call
 from tests.support.fake_oidc import FakeProvider
@@ -151,14 +153,15 @@ def test_a_note_the_reply_saved_shows_at_once(kim: TestClient, model: FakeModel)
         assert page.page["focused"] == "fact-1-edit"
 
 
-def test_a_note_being_edited_keeps_what_was_typed(kim: TestClient, model: FakeModel) -> None:  # noqa: F811
-    """#496: the other notes come up to date around the form."""
+@pytest.mark.parametrize("focus", ["fact-1-field", "fact-1-kind", ""])
+def test_a_note_being_edited_keeps_what_was_typed(kim: TestClient, model: FakeModel, focus: str) -> None:  # noqa: F811
+    """#496: the other notes come up to date around the form, and focus stays where it is."""
     with Browser(kim, "/assistant") as page:
         ask(page, model, "love spicy ramen", "Saved.")
     with Browser(kim, "/assistant?edit=1") as page:
         page.type_in("#fact-1-field", "love very spicy ramen")
-        ask(page, model, "love crispy tacos", "Saved.")
-        assert page.page["values"]["text"] == "love very spicy ramen"
+        ask(page, model, "love crispy tacos", "Saved.", focus=focus)
+        assert (page.page["values"]["text"], page.page["focused"]) == ("love very spicy ramen", focus or "textarea")
         assert "Notes 2 " in page.page["text"] and page.page["text"].count("Keep for") == 1
 
 
@@ -176,3 +179,24 @@ def test_htmx_without_streaming_gets_the_notes_too_and_memory_off_sends_none(
     set_assistant(kim)  # Memory off, and the admin has no notes: their page has no Notes
     model.script = [answer("Hi.")]
     assert "notes-" not in send(kim, "Hello", **{"HX-Request": "true"}).text
+
+
+@pytest.mark.parametrize("why", [NotFound("Nothing here."), OperationalError("SELECT", {}, Exception("locked"))])
+def test_a_reply_shows_even_when_the_notes_cant_be_read(
+    kim: TestClient,
+    model: FakeModel,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    why: Exception,
+) -> None:
+    """#496: it's stored and paid for by then, so asking again would pay, and act, twice."""
+
+    async def fail(*_: object) -> None:
+        raise why
+
+    with Browser(kim, "/assistant") as page:
+        monkeypatch.setattr("dinnerbell.web.routes.assistant_page.memory.my_memory", fail)
+        ask(page, model, "love spicy ramen", "Saved.")
+        assert "Saved." in page.page["text"] and (page.page["box"], page.banner) == ("", "")
+    model.script = [answer("Hi.")]
+    shown = send(kim, "Hello", **{"HX-Request": "true"})
+    assert shown.status_code == 200 and "Hi." in shown.text and "notes-" not in shown.text

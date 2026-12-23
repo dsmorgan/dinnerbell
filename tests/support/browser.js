@@ -464,22 +464,35 @@ class FakeDate extends Date {
  * goes through htmx:beforeSwap (which may say not to swap) and replaces the card, as HTMX would. */
 function fakeHtmx() {
   const event = (target, type, detail) => target.dispatchEvent(new CustomEvent(type, { bubbles: true, detail }));
+  /** Out of band, as the notes come with a reply, or the den's state with a card: each goes in place
+   * of the element with its id. Returns those that did. */
+  const outOfBand = (answer) =>
+    answer.querySelectorAll("[hx-swap-oob]").filter((one) => {
+      const old = document.getElementById(one.id);
+      one.removeAttribute("hx-swap-oob");
+      if (!old) {
+        one.remove();
+        return false;
+      }
+      event(old, "htmx:oobBeforeSwap", { shouldSwap: true, target: old, fragment: answer });
+      old.parent.insertBefore(one, old);
+      old.remove();
+      event(one, "htmx:oobAfterSwap", { shouldSwap: true, target: old });
+      return true;
+    });
+  /** As it settles, HTMX focuses the first autofocus field in each element it put in. */
+  const autofocus = (swapped) =>
+    swapped.forEach((one) => {
+      const field = one.querySelector && one.querySelector("[autofocus]");
+      if (field) field.focus();
+    });
   return {
     processed: 0,
     /** Puts ``html``, a page from browser.py, at the end of ``target`` or in its place. */
     swap(target, html, { swapStyle }) {
       const fragment = build(JSON.parse(html));
       const focused = document.activeElement;
-      // Out of band, as the notes come with a reply: in place of the element with its id.
-      fragment.children.filter((one) => one.hasAttribute("hx-swap-oob")).forEach((one) => {
-        const old = document.getElementById(one.id);
-        one.removeAttribute("hx-swap-oob");
-        if (old) {
-          event(old, "htmx:oobBeforeSwap", { shouldSwap: true, target: old, fragment });
-          old.parent.insertBefore(one, old);
-          old.remove();
-        } else one.remove();
-      });
+      const swapped = [...outOfBand(fragment), ...fragment.children];
       if (focused && focused.id && !focused.isConnected && document.getElementById(focused.id)) {
         document.getElementById(focused.id).focus();
       }
@@ -489,6 +502,7 @@ function fakeHtmx() {
         else target.appendChild(one);
       });
       if (swapStyle === "outerHTML") target.remove();
+      autofocus(swapped);
     },
     process() {
       this.processed += 1;
@@ -513,15 +527,7 @@ function fakeHtmx() {
               settled = fresh;
             }
           }
-          // Out of band, as the den's state comes with a card: in place of the element with its id.
-          answer.querySelectorAll("[hx-swap-oob]").forEach((oob) => {
-            const old = document.getElementById(oob.id);
-            if (old) {
-              oob.removeAttribute("hx-swap-oob");
-              old.parent.insertBefore(oob, old);
-              old.remove();
-            }
-          });
+          autofocus(outOfBand(answer));
           event(settled, "htmx:afterSettle", detail);
         } else if (status === 0) {
           event(source, "htmx:sendError", detail);
