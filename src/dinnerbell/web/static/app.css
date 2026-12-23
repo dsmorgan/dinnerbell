@@ -1124,6 +1124,19 @@ body:has(.assistant-page) > .page {
 .assistant-actions { flex-wrap: nowrap; margin-top: 0.5rem; }
 .assistant-actions .assistant-thinking { flex: 1 1 auto; min-width: 0; }
 .assistant-actions .button.primary { min-width: 6rem; margin-left: auto; }
+/* While a phone's keyboard covers part of the page (#487), app.js says how much still shows, and the
+   page is that tall, so the message box sits right above the keyboard. The heading and the line
+   under it make room for the conversation until the keyboard closes. */
+.keyboard-open body:has(.assistant-page) { height: var(--visible-height); margin-top: var(--visible-top); padding-bottom: 0; }
+.keyboard-open .assistant-head, .keyboard-open .assistant-intro { display: none; }
+.keyboard-open .assistant-page { min-height: 0; }
+.keyboard-open .assistant-scroll { min-height: 3rem; }
+.keyboard-open .assistant-form textarea { max-height: calc(var(--visible-height) * 0.3); }
+/* On its side, a phone shows too little above its keyboard for the top bar as well. */
+@media (max-height: 30rem) {
+  .keyboard-open body:has(.assistant-page) > .topbar { display: none; }
+  .keyboard-open .assistant-scroll { min-height: 0; }
+}
 /* Clear without JavaScript (#446): what it deletes, then its buttons, with no gap under them. */
 .assistant-clear .button-row { margin-bottom: 0; }
 /* Notes as a sheet (#446): a modal <dialog> that rises from the bottom on a phone and sits in the

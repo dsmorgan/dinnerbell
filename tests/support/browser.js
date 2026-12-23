@@ -139,6 +139,10 @@ class Element extends Node {
   get children() {
     return this.childNodes.filter((child) => child instanceof Element);
   }
+  get previousElementSibling() {
+    const all = this.parent ? this.parent.children : [];
+    return all[all.indexOf(this) - 1] || null;
+  }
   get firstElementChild() {
     return this.children[0] || null;
   }
@@ -291,10 +295,20 @@ class HTMLInputElement extends Element {
   }
 }
 
+/** A text box, such as the Assistant page's message box: ``value`` is what's typed. */
+class HTMLTextAreaElement extends Element {
+  get value() {
+    return this.typed === undefined ? this.textContent : this.typed;
+  }
+  set value(text) {
+    this.typed = String(text);
+  }
+}
+
 /** Only so app.js can ask whether a field is one; cards' drop-downs aren't changed in these tests. */
 class HTMLSelectElement extends Element {}
 
-const KINDS = { form: HTMLFormElement, input: HTMLInputElement };
+const KINDS = { form: HTMLFormElement, input: HTMLInputElement, textarea: HTMLTextAreaElement };
 
 function create(tag, attributes) {
   return new (KINDS[tag] || Element)(tag, attributes);
@@ -452,6 +466,15 @@ function fakeHtmx() {
   const event = (target, type, detail) => target.dispatchEvent(new CustomEvent(type, { bubbles: true, detail }));
   return {
     processed: 0,
+    /** Puts ``html``, a page from browser.py, at the end of ``target`` or in its place. */
+    swap(target, html, { swapStyle }) {
+      build(JSON.parse(html)).children.forEach((one) => {
+        if (swapStyle === "outerHTML") target.parent.insertBefore(one, target);
+        else if (swapStyle === "afterbegin") target.insertBefore(one, target.childNodes[0]);
+        else target.appendChild(one);
+      });
+      if (swapStyle === "outerHTML") target.remove();
+    },
     process() {
       this.processed += 1;
     },
@@ -513,6 +536,29 @@ function fakeWorker() {
   return worker;
 }
 
+/** How tall the page is, in pixels, with no keyboard over it. */
+const SCREEN = 844;
+
+/** The part of the page that shows: a keyboard over it makes ``height`` smaller. */
+function fakeViewport() {
+  return Object.assign(new Target(), { height: SCREEN, offsetTop: 0, scale: 1 });
+}
+
+function fakeStyle() {
+  const set = {};
+  return { set, setProperty: (name, value) => (set[name] = value), removeProperty: (name) => delete set[name] };
+}
+
+/** A form's fields, as URLSearchParams reads them. */
+class FakeFormData {
+  constructor(form) {
+    this.pairs = form.querySelectorAll("input, textarea").map((field) => [field.getAttribute("name"), field.value]);
+  }
+  [Symbol.iterator]() {
+    return this.pairs[Symbol.iterator]();
+  }
+}
+
 function open({ page, script, path, device: start }) {
   document = build(page);
   const [pathname, query] = path.split("?");
@@ -561,6 +607,7 @@ function open({ page, script, path, device: start }) {
     HTMLFormElement,
     HTMLInputElement,
     HTMLSelectElement,
+    HTMLTextAreaElement,
     CustomEvent,
   });
   window.window = window;
@@ -569,6 +616,9 @@ function open({ page, script, path, device: start }) {
     Object.assign(window, device.globals);
   } else {
     Object.assign(window, { Date: FakeDate, htmx: fakeHtmx() });
+    Object.assign(window, { TextDecoder, Response, Uint8Array, FormData: FakeFormData, visualViewport: fakeViewport() });
+    document.documentElement.clientHeight = SCREEN;
+    document.documentElement.style = fakeStyle();
     window.navigator.serviceWorker = fakeWorker();
   }
   vm.runInNewContext(script, window, { filename: start ? "push.js" : "app.js" });
@@ -697,6 +747,23 @@ const commands = {
       json: async () => JSON.parse(body),
     });
   },
+  /** Send the message form, as HTMX would, which asks first (htmx:confirm). */
+  send() {
+    const form = document.getElementById("ask");
+    form.dispatchEvent(new CustomEvent("htmx:confirm", { bubbles: true, detail: { elt: form } }));
+  },
+  /** The answer to a request starts, and its body arrives later, by ``chunk`` and ``finish``. */
+  stream({ id }) {
+    const body = new ReadableStream({ start: (controller) => (requests[id].stream = controller) });
+    requests[id].resolve(new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
+  },
+  chunk: ({ id, text }) => requests[id].stream.enqueue(new TextEncoder().encode(text)),
+  finish: ({ id }) => requests[id].stream.close(),
+  /** A keyboard covers the page but for ``height`` pixels, or, with none, goes away. */
+  keyboard({ height, top, scale }) {
+    Object.assign(window.visualViewport, { height: height || SCREEN, offsetTop: top || 0, scale: scale || 1 });
+    window.visualViewport.dispatchEvent(new CustomEvent("resize"));
+  },
   drop: ({ id }) => requests[id].reject(new TypeError("Failed to fetch")),
 };
 
@@ -750,6 +817,15 @@ function pageState() {
     listening: Boolean(window.navigator.serviceWorker && window.navigator.serviceWorker.started),
     processed: window.htmx ? window.htmx.processed || 0 : 0,
     scrolled_to: window.scrolledTo || null,
+    box: (() => {
+      const box = document.querySelector("textarea");
+      return box ? box.value : null;
+    })(),
+    mine: document.querySelectorAll(".turn-mine").length,
+    keyboard: {
+      open: document.documentElement.classList.contains("keyboard-open"),
+      style: (document.documentElement.style || {}).set || {},
+    },
     values: Object.fromEntries(
       (main ? main.querySelectorAll("input") : []).filter((input) => input.typed !== undefined).map((input) => [input.name, input.value])
     ),

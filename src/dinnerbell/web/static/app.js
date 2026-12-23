@@ -377,12 +377,13 @@
   // done (the reply and its cards, which replace the placeholder), and error. Lines starting
   // with ":" only keep the connection open. The placeholder is aria-hidden, so the log announces
   // the finished reply once. The thinking indicator shows until text does, and again after a
-  // discard. As with HTMX, a failure removes the exchange, keeps the text in the box, and shows
-  // the banner; the box empties only once the reply is done, if it still holds what was sent.
+  // discard. The box empties at start, as the message shows in the conversation (#488), if it still
+  // holds what was sent. As with HTMX, a failure removes the exchange, leaves the text in the box,
+  // and shows the banner; after start that means putting it back, before anything typed since.
   // Once start has arrived, though, the server has the message and answers it to the end, so a
-  // connection that drops then (an iPhone locked or switched away) keeps the message, empties
-  // the box as done would, and says the reply is on its way, so it isn't sent twice. At
-  // Conversation hours 0 nothing is kept to come back to, so the text stays, and the notice says so.
+  // connection that drops then (an iPhone locked or switched away) keeps the message and says the
+  // reply is on its way, so it isn't sent twice. At Conversation hours 0 nothing is kept to come
+  // back to, so the text goes back in the box, and the notice says so.
   var STREAM_TIMEOUT = "data-stream-timeout";
   var DROPPED = "The connection dropped, but the reply is still on its way. Reload the page to see it.";
   var DROPPED_UNKEPT =
@@ -438,6 +439,7 @@
     var replace = false;
     var reply = null;
     var began = false; // start arrived: the server has the message
+    var emptied = false; // the box gave up what was sent
     var settled = false;
 
     form.classList.add("streaming");
@@ -460,11 +462,28 @@
       }
     }
 
+    function empty() {
+      if (field && field.value === sent) {
+        field.value = "";
+        emptied = true;
+        field.focus();
+      }
+    }
+
+    // What was sent, back in the box to send again, before anything typed since.
+    function restore() {
+      if (emptied) {
+        emptied = false;
+        field.value = field.value.trim() ? sent + "\n" + field.value : sent;
+      }
+    }
+
     function fail(text) {
       if (settled) {
         return;
       }
       end();
+      restore();
       // The exchange it added: the member's message and the placeholder after it.
       if (reply) {
         var mine = reply.previousElementSibling;
@@ -487,9 +506,9 @@
         reply.remove(); // the placeholder; the member's message stays
         reply = null;
       }
-      // At Conversation hours 0 nothing is kept, so the text stays for sending again.
-      if (!replace && field && field.value === sent) {
-        field.value = "";
+      // At Conversation hours 0 nothing is kept, so the text goes back for sending again.
+      if (replace) {
+        restore();
       }
       unsaved[(log && log.id) || "page"] = true;
       setBanner(replace ? DROPPED_UNKEPT : DROPPED);
@@ -504,9 +523,8 @@
       if (Object.keys(unsaved).length === 0) {
         setBanner("");
       }
-      if (field && field.value === sent) {
-        field.value = "";
-        field.focus();
+      if (!began) {
+        empty();
       }
     }
 
@@ -528,6 +546,7 @@
       }
       var placeholders = log.querySelectorAll("[data-stream-reply]");
       reply = placeholders[placeholders.length - 1] || null;
+      empty();
     }
 
     // The reply's text so far: keep the first `keep` blocks shown and put `html`, the blocks
@@ -701,6 +720,39 @@
     },
     true
   );
+
+  // A phone's keyboard on the Assistant page (#487). The page is as tall as the screen, and iOS, as
+  // Chrome on Android does, lays the keyboard over it without making it shorter, so the message
+  // box at the bottom ended up underneath. While a keyboard covers part of the page, app.css makes
+  // the page as tall as what still shows (--visible-height), so the box sits right above the
+  // keyboard. The browser may also have moved what shows down the page to reach the box: this
+  // moves it back, and starts the page where what shows starts (--visible-top) if it can't.
+  // Less than KEYBOARD_MIN is a browser's own bar, not a keyboard, and a zoomed page is left alone.
+  var KEYBOARD_MIN = 150;
+  var visible = window.visualViewport;
+
+  function fitKeyboard() {
+    var root = document.documentElement;
+    var open = Math.abs(visible.scale - 1) < 0.01 && root.clientHeight - visible.height >= KEYBOARD_MIN;
+    if (open) {
+      if (!root.classList.contains("keyboard-open")) {
+        root.classList.add("keyboard-open");
+        window.scrollTo(0, 0);
+      }
+      root.style.setProperty("--visible-height", visible.height + "px");
+      root.style.setProperty("--visible-top", Math.max(0, visible.offsetTop) + "px");
+    } else if (root.classList.contains("keyboard-open")) {
+      root.classList.remove("keyboard-open");
+      root.style.removeProperty("--visible-height");
+      root.style.removeProperty("--visible-top");
+    }
+  }
+
+  if (visible && visible.addEventListener && document.querySelector(".assistant-page")) {
+    visible.addEventListener("resize", fitKeyboard);
+    visible.addEventListener("scroll", fitKeyboard);
+    fitKeyboard();
+  }
 
   // Notes on the Assistant page (#446): a link to the notes page, which works without script,
   // whose data-sheet names a <dialog> with the same notes. This opens that dialog as a modal
