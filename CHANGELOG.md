@@ -10,6 +10,11 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - CI only: CI pulls BuildKit by tag and digest from mirror.gcr.io, Google's cache of Docker Hub, instead of the floating `moby/buildkit:buildx-stable-1` from Docker Hub (#480). Dependabot bumps the pin in `.github/buildkit/Containerfile`. On 2026-12-16, Docker Hub refused that pull for an hour and failed every image build. BuildKit reads the Python base image from the mirror too, by the same digest, and falls back to Docker Hub.
 
+### Fixed
+
+- **A phone's keyboard no longer covers the Assistant's message box** (#487). While the keyboard is open, the page is as tall as what still shows, so the box and **Send** sit right above the keyboard and the conversation scrolls above them. The heading and the line under it make room until the keyboard closes; on its side, a phone hides the top bar too.
+- **The Assistant's message box empties when your message is sent** (#488), as the message shows in the conversation, instead of when the reply is done. If the send fails, the text comes back, before anything you typed since.
+
 ## [0.28.0] - 2026-12-17
 
 ### Added

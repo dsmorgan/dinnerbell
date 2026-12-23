@@ -258,6 +258,30 @@ class Browser:
             redirected=bool(response.history),
         )
 
+    def send(self) -> None:
+        """Send the Assistant page's message."""
+        self._do("send")
+
+    def stream(self, request: int) -> None:
+        """The answer to ``request`` starts; ``event`` sends the rest, a piece at a time."""
+        self.done.add(request)
+        self._do("stream", id=request)
+
+    def event(self, request: int, name: str, data: dict[str, Any]) -> None:
+        """One event of a streamed answer, as ``web/assistant_stream.py`` sends it."""
+        if "html" in data:
+            data = data | {"html": json.dumps(_tree(data["html"]))}
+        self._do("chunk", id=request, text=f"event: {name}\ndata: {json.dumps(data)}\n\n")
+
+    def finish(self, request: int) -> None:
+        """A streamed answer's connection ends."""
+        self._do("finish", id=request)
+
+    def keyboard(self, height: int | None, *, top: int = 0, scale: float = 1) -> None:
+        """A phone's keyboard leaves ``height`` pixels of the page showing, from ``top`` down.
+        With None, it closes."""
+        self._do("keyboard", height=height, top=top, scale=scale)
+
     def drop(self, request: int) -> None:
         """The connection fails. Whether the app acted on it first is up to the test."""
         self.done.add(request)
