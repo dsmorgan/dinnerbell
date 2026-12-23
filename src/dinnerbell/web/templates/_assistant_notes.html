@@ -1,5 +1,5 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
-{#- Expects: memory (the member's own notes, #367), note (the note Edit's form shows, #380), note_notice (what Remove or Save just did), kind_labels, keep_for, experience_days, max_fact_chars, and notes_url: "/assistant" in the sheet (#446), where each answer opens the sheet again, or "/assistant/notes" on the notes page, whose forms send back=notes. One row per note: its text, a muted line about it, and Edit and Remove as icon buttons that name the note for a screen reader. -#}
+{#- Expects: memory (the member's own notes, #367), note (the note Edit's form shows, #380), note_notice (what Remove or Save just did), kind_labels, keep_for, experience_days, max_fact_chars, and notes_url: "/assistant" in the sheet (#446), where each answer opens the sheet again, or "/assistant/notes" on the notes page, whose forms send back=notes. One row per note: its text, a muted line about it, and Edit and Remove as icon buttons that name the note for a screen reader. Each control has an ID, so focus stays on it when a reply brings the notes afresh (#496). -#}
 {%- set tz = principal.household.timezone %}
 {%- set on_page = notes_url == "/assistant/notes" %}
 {%- macro edit_icon() -%}
@@ -22,7 +22,7 @@
       {% if note.error %}<p class="alert error" role="alert" id="fact-{{ f.id }}-error">{{ note.error }}</p>{% endif %}
       <label class="field">
         <span>Note</span>
-        <input type="text" name="text" maxlength="{{ max_fact_chars }}" required autocomplete="off" autofocus value="{{ f.text if note.text is none else note.text }}" aria-describedby="fact-{{ f.id }}-help{% if note.error %} fact-{{ f.id }}-error{% endif %}">
+        <input type="text" name="text" id="fact-{{ f.id }}-field" maxlength="{{ max_fact_chars }}" required autocomplete="off" autofocus value="{{ f.text if note.text is none else note.text }}" aria-describedby="fact-{{ f.id }}-help{% if note.error %} fact-{{ f.id }}-error{% endif %}">
       </label>
       <label class="field">
         <span>Kind</span>
@@ -48,11 +48,11 @@
         <p id="fact-{{ f.id }}-text">{{ f.text }}</p>
         <p class="small muted">{{ kind_labels.get(f.kind, f.kind)|capitalize }} · {% if f.by_member %}edited {% endif %}{{ f.written_at|local_date(tz)|day }}{% if f.asked_to_keep and not f.by_member %} · kept at your request{% endif %}{% if f.expires_at %} · kept until {{ f.expires_at|local_date(tz)|day }}{% endif %}</p>
       </div>
-      <a class="button icon" href="{{ notes_url }}?edit={{ f.id }}#fact-{{ f.id }}" aria-label="Edit note" aria-describedby="fact-{{ f.id }}-text">{{ edit_icon() }}</a>
+      <a class="button icon" id="fact-{{ f.id }}-edit" href="{{ notes_url }}?edit={{ f.id }}#fact-{{ f.id }}" aria-label="Edit note" aria-describedby="fact-{{ f.id }}-text">{{ edit_icon() }}</a>
       <form method="post" action="/assistant/memory/{{ f.id }}/remove" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {% if on_page %}<input type="hidden" name="back" value="notes">{% endif %}
-        <button type="submit" class="button danger icon" aria-label="Remove note" aria-describedby="fact-{{ f.id }}-text">{{ remove_icon() }}</button>
+        <button type="submit" class="button danger icon" id="fact-{{ f.id }}-remove" aria-label="Remove note" aria-describedby="fact-{{ f.id }}-text">{{ remove_icon() }}</button>
       </form>
     </div>
     {% endif %}

@@ -281,7 +281,8 @@ async def send(
         cards: tuple[DraftView, ...] | list[DraftView] = reply.drafts
         if not before.keeps_history:  # the exchange replaces what's shown, so keep the waiting cards
             _, cards = await _cards(db, member, (), context.clock())
-        response = await render(request, "_assistant_exchange.html", {"turns": exchange, "drafts": cards})
+        notes = await _notes(db, assistant, principal, context.clock(), None, None)
+        response = await render(request, "_assistant_exchange.html", {"turns": exchange, "drafts": cards, **notes})
         if not before.keeps_history:
             response.headers["HX-Reswap"] = "innerHTML"
         return response
@@ -305,20 +306,20 @@ async def _streamed(
     await db.close()
     stream = assistant_stream.WebStream()
 
-    async def answer() -> tuple[Reply, Sequence[DraftView]] | None:
+    async def answer() -> tuple[Reply, Sequence[DraftView], dict[str, Any]] | None:
         async with context.sessionmaker() as own:
             reply = await converse(own, assistant, member, web_key(member.id), private=True, text=text, stream=stream)
-            if reply is None or before.keeps_history:
-                return None if reply is None else (reply, reply.drafts)
-            # The exchange replaces what's shown, so keep the waiting cards.
-            _, cards = await _cards(own, member, (), context.clock())
-            return reply, cards
+            if reply is None:
+                return None
+            cards: Sequence[DraftView] = reply.drafts
+            if not before.keeps_history:  # the exchange replaces what's shown, so keep the waiting cards
+                _, cards = await _cards(own, member, (), context.clock())
+            return reply, cards, await _notes(own, assistant, principal, context.clock(), None, None)
 
-    async def done(result: tuple[Reply, Sequence[DraftView]]) -> str:
-        reply, cards = result
-        shown = await render(
-            request, "_assistant_exchange.html", {"turns": (Shown(False, reply.text),), "drafts": cards}, fragment=True
-        )
+    async def done(result: tuple[Reply, Sequence[DraftView], dict[str, Any]]) -> str:
+        reply, cards, notes = result
+        exchange = {"turns": (Shown(False, reply.text),), "drafts": cards, **notes}
+        shown = await render(request, "_assistant_exchange.html", exchange, fragment=True)
         return bytes(shown.body).decode()
 
     answers: assistant_stream.Answers = request.app.state.web_answers

@@ -468,7 +468,22 @@ function fakeHtmx() {
     processed: 0,
     /** Puts ``html``, a page from browser.py, at the end of ``target`` or in its place. */
     swap(target, html, { swapStyle }) {
-      build(JSON.parse(html)).children.forEach((one) => {
+      const fragment = build(JSON.parse(html));
+      const focused = document.activeElement;
+      // Out of band, as the notes come with a reply: in place of the element with its id.
+      fragment.children.filter((one) => one.hasAttribute("hx-swap-oob")).forEach((one) => {
+        const old = document.getElementById(one.id);
+        one.removeAttribute("hx-swap-oob");
+        if (old) {
+          event(old, "htmx:oobBeforeSwap", { shouldSwap: true, target: old, fragment });
+          old.parent.insertBefore(one, old);
+          old.remove();
+        } else one.remove();
+      });
+      if (focused && focused.id && !focused.isConnected && document.getElementById(focused.id)) {
+        document.getElementById(focused.id).focus();
+      }
+      fragment.children.forEach((one) => {
         if (swapStyle === "outerHTML") target.parent.insertBefore(one, target);
         else if (swapStyle === "afterbegin") target.insertBefore(one, target.childNodes[0]);
         else target.appendChild(one);

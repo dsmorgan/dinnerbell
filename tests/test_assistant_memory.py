@@ -1258,7 +1258,11 @@ def test_notes_work_on_a_page_of_their_own_without_javascript(remembering: TestC
     other = _add_fact(migrated, migrated.admin_email, "loves ramen")
     shown = page(remembering.get("/assistant"))
     [notes] = re.findall(r'<a class="button assistant-notes-button"[^>]*>.*?</a>', shown, re.S)
-    assert 'href="/assistant/notes"' in notes and 'data-sheet="notes"' in notes and notes.endswith("Notes 2</a>")
+    assert (
+        'href="/assistant/notes"' in notes
+        and 'data-sheet="notes"' in notes
+        and notes.endswith('Notes<span id="notes-count"> 2</span></span></a>')
+    )
     own = page(remembering.get("/assistant/notes"))
     assert "<h1>Notes the assistant keeps</h1>" in own and '<a href="/assistant">Back to the conversation</a>' in own
     assert "<dialog" not in own and 'name="back" value="notes"' in own and "loves pho" in own
@@ -1323,7 +1327,7 @@ def test_a_refused_edit_in_the_sheet_opens_it_again(remembering: TestClient, mig
 def test_without_memory_or_notes_there_is_no_notes_button(remembering: TestClient, migrated: Settings) -> None:
     """Notes shows while the notes card did before #446: with Memory on, or with notes kept."""
     assert 'data-sheet="notes"' in page(remembering.get("/assistant"))
-    assert "Notes</a>" in page(remembering.get("/assistant"))  # no count with no notes
+    assert '<span id="notes-count"></span></span></a>' in page(remembering.get("/assistant"))  # no count with no notes
     data = {"enabled": "on", "cap_dollars": "5", "conversation_hours": "24", "rollup_model": ROLLUP_MODEL}
     assert remembering.post("/admin/assistant", data=data | {"csrf_token": csrf_from(remembering)}).status_code == 303
     shown = page(remembering.get("/assistant"))

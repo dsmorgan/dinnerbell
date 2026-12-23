@@ -792,6 +792,19 @@
     }
   });
 
+  // A reply brings the notes as they are now (#496), and HTMX swaps them in place of the sheet's.
+  // A note whose Edit form the page shows keeps that form, with anything typed in it.
+  document.addEventListener("htmx:oobBeforeSwap", function (event) {
+    var list = event.target;
+    var form = list instanceof Element && list.id === "notes-list" ? list.querySelector(".memory-edit") : null;
+    var row = form ? form.closest("li") : null;
+    var fresh = row ? event.detail.fragment.querySelector("#" + row.id) : null;
+    if (fresh) {
+      fresh.parentNode.insertBefore(row, fresh);
+      fresh.remove();
+    }
+  });
+
   // The sheet's card fills its dialog, so a tap on the dialog itself is a tap on the backdrop. A
   // press that started inside the card, such as selecting text, doesn't count.
   var pressedOn = null;

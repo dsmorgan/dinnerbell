@@ -10,7 +10,7 @@
   <div class="assistant-head">
     <h1>Assistant</h1>
     {% if show_notes %}
-    <a class="button assistant-notes-button" href="/assistant/notes" data-sheet="notes" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h12l4 4v12H4z"/><path d="M8 12h8M8 16h5"/></svg>Notes{% if memory.facts %} {{ memory.facts|length }}{% endif %}</a>
+    <a class="button assistant-notes-button" href="/assistant/notes" data-sheet="notes" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h12l4 4v12H4z"/><path d="M8 12h8M8 16h5"/></svg><span>Notes{% include "_assistant_notes_count.html" %}</span></a>
     {% endif %}
   </div>
   <div class="assistant-intro">
@@ -90,7 +90,7 @@
       <h2 id="notes-heading" tabindex="-1">Notes the assistant keeps</h2>
       <form method="dialog"><button type="submit" class="button icon" aria-label="Close notes"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
     </div>
-    {% with notes_url = "/assistant" %}{% include "_assistant_notes.html" %}{% endwith %}
+    {% include "_assistant_notes_list.html" %}
   </section>
 </dialog>
 {% endif %}
