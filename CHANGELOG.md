@@ -12,7 +12,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Fixed
 
-- **A phone's keyboard no longer covers the Assistant's message box** (#487). While the keyboard is open, the page is as tall as what still shows, so the box and **Send** sit right above the keyboard and the conversation scrolls above them. The heading and the line under it make room until the keyboard closes; on its side, a phone hides the top bar too.
+- **A phone's keyboard no longer covers the Assistant's message box** (#487). While the keyboard is open, the page is as tall as what still shows, so the box and **Send** sit right above the keyboard and the conversation scrolls above them. The heading and the line under it make room until the keyboard closes; on its side, a phone hides the top bar too and shows a one-line box beside its buttons.
 - **The Assistant's message box empties when your message is sent** (#488), as the message shows in the conversation, instead of when the reply is done. If the send fails, the text comes back, before anything you typed since.
 
 ## [0.28.0] - 2026-12-17

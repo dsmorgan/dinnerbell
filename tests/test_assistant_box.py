@@ -24,7 +24,7 @@ DONE = {"html": '<div class="turn turn-reply"><p>Try Noodle Bar.</p></div>'}
 
 @pytest.fixture
 def kim(client: TestClient, provider: FakeProvider) -> TestClient:  # noqa: F811
-    furnish(client, provider)
+    furnish(client, provider, memory="on")
     as_who(client, provider, "kim")
     return client
 
@@ -43,7 +43,7 @@ def test_the_box_empties_as_the_message_shows_and_keeps_a_follow_up(kim: TestCli
     with Browser(kim, "/assistant") as page:
         request = sending(page)
         page.event(request, "start", START)
-        assert (page.page["box"], page.page["mine"]) == ("", 1)
+        assert (page.page["box"], page.page["mine"], page.page["focused"]) == ("", 1, "textarea")
         page.type_in("textarea", SENT)  # the same words again are a follow-up too
         page.event(request, "done", DONE)
         assert page.page["box"] == SENT and "Try Noodle Bar." in page.page["text"] and page.banner == ""
@@ -85,8 +85,14 @@ def test_the_page_fits_above_a_phones_keyboard(kim: TestClient) -> None:
         page.keyboard(458, top=120)
         fitted = {"--visible-height": "458px", "--visible-top": "120px"}
         assert page.page["keyboard"] == {"open": True, "style": fitted} and page.page["scrolled_to"] == [0, 0]
+        page.keyboard(458, top=60, moved=True)
+        assert page.page["keyboard"]["style"]["--visible-top"] == "60px"
         page.keyboard(None)
         assert page.page["keyboard"] == closed
+        page.expand("dialog")  # the Notes sheet, whose field the browser brings into view itself
+        page.keyboard(458)
+        assert page.page["keyboard"] == closed
+        page.expand("dialog", open=False)
         page.keyboard(760)  # a browser's own bar, not a keyboard
         assert page.page["keyboard"] == closed
         page.keyboard(422, scale=2)  # zoomed in
@@ -99,3 +105,5 @@ def test_the_page_fits_above_a_phones_keyboard(kim: TestClient) -> None:
 def test_the_styles_follow_the_keyboard(kim: TestClient) -> None:
     css = kim.get("/static/app.css").text
     assert "height: var(--visible-height); margin-top: var(--visible-top)" in css
+    for part in (".assistant-intro", ".assistant-head", ".assistant-page", ".assistant-actions"):
+        assert f".keyboard-open {part} {{" in css, part

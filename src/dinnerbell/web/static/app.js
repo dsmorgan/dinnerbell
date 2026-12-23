@@ -466,7 +466,10 @@
       if (field && field.value === sent) {
         field.value = "";
         emptied = true;
-        field.focus();
+        // Not on a touchscreen, where focus could bring back a keyboard that Send had closed.
+        if (!(touchscreen && touchscreen.matches)) {
+          field.focus();
+        }
       }
     }
 
@@ -727,13 +730,17 @@
   // the page as tall as what still shows (--visible-height), so the box sits right above the
   // keyboard. The browser may also have moved what shows down the page to reach the box: this
   // moves it back, and starts the page where what shows starts (--visible-top) if it can't.
-  // Less than KEYBOARD_MIN is a browser's own bar, not a keyboard, and a zoomed page is left alone.
+  // Less than KEYBOARD_MIN is a browser's own bar, not a keyboard, and a zoomed page is left alone. So is the page under the
+  // open Notes sheet, whose own field the browser brings into view.
   var KEYBOARD_MIN = 150;
   var visible = window.visualViewport;
 
   function fitKeyboard() {
     var root = document.documentElement;
-    var open = Math.abs(visible.scale - 1) < 0.01 && root.clientHeight - visible.height >= KEYBOARD_MIN;
+    var open =
+      Math.abs(visible.scale - 1) < 0.01 &&
+      root.clientHeight - visible.height >= KEYBOARD_MIN &&
+      !document.querySelector("dialog[open]");
     if (open) {
       if (!root.classList.contains("keyboard-open")) {
         root.classList.add("keyboard-open");

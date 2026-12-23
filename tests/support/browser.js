@@ -568,6 +568,7 @@ function open({ page, script, path, device: start }) {
     location: {
       pathname,
       search: query ? `?${query}` : "",
+      hash: "",
       assign: (to) => (window.wentTo = to),
       reload: () => (window.wentTo = "reload"),
     },
@@ -760,9 +761,9 @@ const commands = {
   chunk: ({ id, text }) => requests[id].stream.enqueue(new TextEncoder().encode(text)),
   finish: ({ id }) => requests[id].stream.close(),
   /** A keyboard covers the page but for ``height`` pixels, or, with none, goes away. */
-  keyboard({ height, top, scale }) {
+  keyboard({ height, top, scale, moved }) {
     Object.assign(window.visualViewport, { height: height || SCREEN, offsetTop: top || 0, scale: scale || 1 });
-    window.visualViewport.dispatchEvent(new CustomEvent("resize"));
+    window.visualViewport.dispatchEvent(new CustomEvent(moved ? "scroll" : "resize"));
   },
   drop: ({ id }) => requests[id].reject(new TypeError("Failed to fetch")),
 };
