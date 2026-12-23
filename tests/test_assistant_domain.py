@@ -114,26 +114,38 @@ def test_availability_matrix(configured: bool, switch_on: bool, member: Member, 
 # Prices and cost -------------------------------------------------------------------------------
 
 
-def test_the_table_prices_three_models_and_their_fallbacks() -> None:
-    assert set(MODELS) == {"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"}
+def test_the_table_prices_the_models_and_their_fallbacks() -> None:
+    assert list(MODELS) == [
+        "claude-sonnet-5-6",
+        "claude-opus-5-6",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "claude-haiku-5-5",
+    ]
     assert set(PRICE_TABLE) == set(MODELS) | {"claude-sonnet-5", "claude-opus-5", "claude-opus-4-8"}
     for card in PRICE_TABLE.values():
         for prices in filter(None, (card.standard, card.long)):
             assert prices.cache_write * 4 == prices.input * 5
             assert prices.cache_read < prices.input
         assert set(card.falls_back_to) <= set(PRICE_TABLE)
-    sonnet = PRICE_TABLE["claude-sonnet-5-5"].standard
-    assert (sonnet.input, sonnet.output, sonnet.cache_read) == (2_000_000, 10_000_000, 200_000)
+    for sonnet in ("claude-sonnet-5-6", "claude-sonnet-5-5"):
+        assert PRICE_TABLE[sonnet].standard == Prices(2_000_000, 10_000_000, 100_000, 2_500_000)
+    for opus in ("claude-opus-5-6", "claude-opus-5-5"):
+        assert PRICE_TABLE[opus].standard == Prices(4_000_000, 20_000_000, 200_000, 5_000_000)
     assert PRICE_TABLE["claude-opus-5"].standard == Prices(5_000_000, 25_000_000, 500_000, 6_250_000)
 
 
 def test_each_fallback_is_bounded_at_its_targets_highest_prices() -> None:
     assert fallback_prices(PRICE_TABLE["claude-sonnet-5-5"]) == PRICE_TABLE["claude-sonnet-5"].standard
     assert fallback_prices(PRICE_TABLE["claude-opus-5-5"]) == PRICE_TABLE["claude-opus-5"].standard
+    assert fallback_prices(PRICE_TABLE["claude-sonnet-5-6"]) == PRICE_TABLE["claude-sonnet-5"].standard
+    assert fallback_prices(PRICE_TABLE["claude-opus-5-6"]) == PRICE_TABLE["claude-opus-5"].standard
     assert fallback_prices(PRICE_TABLE["claude-haiku-5-5"]) is None
 
 
 def test_a_reservation_covers_the_model_and_one_hop_per_fallback_model() -> None:
+    assert attempts_covered("claude-sonnet-5-6") == 3
+    assert attempts_covered("claude-opus-5-6") == 4
     assert attempts_covered("claude-sonnet-5-5") == 2
     assert attempts_covered("claude-opus-5-5") == 3
     assert attempts_covered("claude-haiku-5-5") == 1
@@ -148,7 +160,8 @@ def test_the_ceiling_is_above_every_price_in_the_table() -> None:
 
 def test_an_attempt_without_a_model_is_priced_as_the_costlier() -> None:
     assert costlier("claude-opus-5-5", "claude-opus-5") == "claude-opus-5"
-    assert costlier("claude-sonnet-5-5", "claude-sonnet-5") == "claude-sonnet-5-5"  # equal: the first
+    assert costlier("claude-sonnet-5-5", "claude-sonnet-5") == "claude-sonnet-5"  # dearer cache reads
+    assert costlier("claude-sonnet-5-6", "claude-sonnet-5-5") == "claude-sonnet-5-6"  # equal: the first
     assert costlier("claude-haiku-5-5", "claude-mystery") == "claude-mystery"
 
 
@@ -160,8 +173,8 @@ def test_dollars_are_exact() -> None:
 
 def test_cost_counts_every_kind_of_token_and_rounds_up() -> None:
     usage = TokenUsage("claude-sonnet-5-5", 1_000, 500, cache_read_tokens=10_000, cache_write_tokens=2_000)
-    # 1,000 * $2 + 500 * $10 + 10,000 * $0.20 + 2,000 * $2.50, per million tokens
-    assert cost_micros(usage) == 2_000 + 5_000 + 2_000 + 5_000
+    # 1,000 * $2 + 500 * $10 + 10,000 * $0.10 + 2,000 * $2.50, per million tokens
+    assert cost_micros(usage) == 2_000 + 5_000 + 1_000 + 5_000
     assert cost_micros(TokenUsage("claude-sonnet-5-5", input_tokens=1)) == 2  # $0.000002
     assert cost_micros(TokenUsage("claude-haiku-5-5", input_tokens=1)) == 1  # $0.0000001, rounded up
 
@@ -211,6 +224,8 @@ def test_a_fallback_adds_an_attempt_at_its_targets_prices() -> None:
     # its input grown by 6,000 tokens of partial text per earlier attempt.
     assert bound("claude-sonnet-5-5") == (25_000 + 60_000) + (40_000 + 60_000)
     assert bound("claude-opus-5-5") == (50_000 + 120_000) + (100_000 + 150_000) + (137_500 + 150_000)
+    assert bound("claude-sonnet-5-6") == bound("claude-sonnet-5-5") + (55_000 + 60_000)
+    assert bound("claude-opus-5-6") == bound("claude-opus-5-5") + (175_000 + 150_000)
     assert bound("claude-haiku-5-5") == 1_250 + 3_000  # no server-side fallback
     assert bound("claude-mystery") == 125_000 + 300_000
     assert bound("claude-sonnet-5-5", extra=2_000) == (30_000 + 60_000) + (45_000 + 60_000)

@@ -23,8 +23,9 @@ HOURS_KEY = "assistant_conversation_hours"
 MEMORY_KEY = "assistant_memory"
 ROLLUP_MODEL_KEY = "assistant_rollup_model"
 MODEL_KEY = "assistant_model"
-DEFAULT_MODEL = "claude-sonnet-5-5"
-"""The assistant's model until an admin picks another (#389)."""
+DEFAULT_MODEL = "claude-sonnet-5-6"
+"""The assistant's model until an admin picks another (#389, #494). A household stores its model on
+its first start, so a new default reaches only new households."""
 DEFAULT_ROLLUP_MODEL = "claude-haiku-5-5"
 """The memory rollup's model until an admin picks another (#367): a twentieth of Sonnet's prices."""
 
@@ -197,11 +198,12 @@ def _card(input_: str, output: str, cache_read: str, cache_write: str, *falls_ba
 
 
 # Anthropic's first-party prices per million tokens: input, output, cache read, and 5-minute
-# cache write (1.25 times input), from the claude-api skill and Anthropic's pricing page
-# (checked 2026-11-10). The pricing page lists Sonnet 5.5's cache reads at $0.10; the table
-# keeps the skill's $0.20, the higher of the two, so the cap never undercounts.
+# cache write (1.25 times input), from Anthropic's pricing page, with the models each one's
+# refusal fallback may run on, from its fallback page (both checked 2026-12-23).
 MODELS: Mapping[str, PriceCard] = {
-    "claude-sonnet-5-5": _card("2", "10", "0.20", "2.50", "claude-sonnet-5"),
+    "claude-sonnet-5-6": _card("2", "10", "0.10", "2.50", "claude-sonnet-5-5", "claude-sonnet-5"),
+    "claude-opus-5-6": _card("4", "20", "0.20", "5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"),
+    "claude-sonnet-5-5": _card("2", "10", "0.10", "2.50", "claude-sonnet-5"),
     "claude-opus-5-5": _card("4", "20", "0.20", "5", "claude-opus-5", "claude-opus-4-8"),
     # Two rate cards by prompt length; cache reads are 0.1 times input, writes 1.25 times.
     "claude-haiku-5-5": PriceCard(

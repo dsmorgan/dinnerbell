@@ -347,7 +347,7 @@ async def test_a_dm_answers_with_the_households_model_from_the_next_message(
     await slack.dm("Sam", "What Thai places do we have?", ts=root)
     await switch_on(house, helper, model="claude-haiku-5-5")
     await slack.dm("Sam", "Does it do pickup?", thread_ts=root)
-    assert [r["model"] for r in model.requests] == ["claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert [r["model"] for r in model.requests] == ["claude-sonnet-5-6", "claude-haiku-5-5"]
     assert [p["text"] for p in posts(slack)] == ["Siam Garden is Thai.", "It does pickup."]
 
 
