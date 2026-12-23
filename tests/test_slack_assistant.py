@@ -67,7 +67,7 @@ from tests.support.fake_slack import (
     next_ts,
     send,
 )
-from tests.support.slack import BASE_URL, SLACK_IDS, Slack, link, wire
+from tests.support.slack import BASE_URL, SLACK_IDS, Slack, link, until, wire
 
 pytestmark = pytest.mark.anyio
 
@@ -233,7 +233,7 @@ async def test_a_dm_without_text_gets_the_text_only_line_and_sends_nothing(
     payload = message_event("U02SAM", "", channel=SAM_DM)
     payload["event"].update(event)
     await send(slack.conn.app, "events_api", payload)
-    await _until(lambda: len(posts(slack)) == 1)
+    await until(lambda: len(posts(slack)) == 1)
     await slack.conn.interactions.settle()
     (reply,) = posts(slack)
     assert reply["text"] == TEXT_ONLY and reply["thread_ts"] == payload["event"]["ts"]
@@ -878,7 +878,7 @@ def slow_model(slack: Slack) -> Slow:
 
 
 async def answering(slack: Slack) -> None:
-    await _until(lambda: bool(slack.conn.assistant and slack.conn.assistant.answering))
+    await until(lambda: bool(slack.conn.assistant and slack.conn.assistant.answering))
 
 
 async def test_a_member_has_one_answer_in_flight_across_conversations(
@@ -891,12 +891,12 @@ async def test_a_member_has_one_answer_in_flight_across_conversations(
     await answering(slack)
     second = next_ts()
     await send(app, "events_api", message_event("U02SAM", "Second", channel=SAM_DM, ts=second))  # a new thread
-    await _until(lambda: len(posts(slack)) == 1)
+    await until(lambda: len(posts(slack)) == 1)
     assert posts(slack)[0]["text"] == STILL_ON_IT and posts(slack)[0]["thread_ts"] == second
     for text in ("Third", "Fourth"):  # one notice per answer in flight
         await send(app, "events_api", message_event("U02SAM", text, channel=SAM_DM))
     await send(app, "events_api", message_event("U03KIM", "Mine", channel="D03KIM"))  # Kim isn't held up
-    await _until(lambda: slow.started == 2)
+    await until(lambda: slow.started == 2)
     slow.gate.set()
     await slack.conn.interactions.settle()
     texts = [p["text"] for p in posts(slack)]
@@ -919,7 +919,7 @@ async def test_in_the_channel_the_busy_notice_is_an_ephemeral_in_the_thread(
     mention = message_event("U02SAM", f"<@{BOT_USER}> hi", kind="app_mention", channel=CHANNEL, channel_type=None)
     mention["event"]["ts"] = root
     await send(app, "events_api", mention)
-    await _until(lambda: bool(slack.fake.of("chat.postEphemeral")))
+    await until(lambda: bool(slack.fake.of("chat.postEphemeral")))
     (notice,) = [c.args for c in slack.fake.of("chat.postEphemeral")]
     assert (notice["channel"], notice["user"], notice["thread_ts"], notice["text"]) == (
         CHANNEL,
@@ -941,7 +941,7 @@ async def test_a_refused_busy_notice_is_logged(house: House, helper: Assistant, 
     await answering(slack)
     mention = message_event("U02SAM", f"<@{BOT_USER}> hi", kind="app_mention", channel=CHANNEL, channel_type=None)
     await send(app, "events_api", mention)
-    await _until(lambda: "slack assistant reply failed" in caplog.text)
+    await until(lambda: "slack assistant reply failed" in caplog.text)
     slow.gate.set()
     await slack.conn.interactions.settle()
 
@@ -960,14 +960,6 @@ async def test_anything_that_breaks_outside_converse_is_logged(
     assert "Zq7x" not in caplog.text and posts(slack) == []
 
 
-async def _until(check: Any) -> None:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 10
-    while not check():
-        assert loop.time() < deadline, "timed out"
-        await asyncio.sleep(0)
-
-
 async def test_a_message_delivered_twice_is_answered_once(
     house: House, model: FakeModel, helper: Assistant, slack: Slack
 ) -> None:
@@ -975,7 +967,7 @@ async def test_a_message_delivered_twice_is_answered_once(
     payload = message_event("U02SAM", "What Thai places do we have?", channel=SAM_DM)
     await send(slack.conn.app, "events_api", payload)
     await send(slack.conn.app, "events_api", copy.deepcopy(payload))
-    await _until(lambda: len(posts(slack)) == 1)
+    await until(lambda: len(posts(slack)) == 1)
     await slack.conn.interactions.settle()
     assert len(model.requests) == 1 and len(posts(slack)) == 1
 
@@ -1286,7 +1278,7 @@ async def test_cancelling_an_answer_mid_converse_frees_the_member(
     await switch_on(house, helper)
     slow = slow_model(slack)
     await send(slack.conn.app, "events_api", message_event("U02SAM", "First", channel=SAM_DM))
-    await _until(lambda: slow.started == 1)
+    await until(lambda: slow.started == 1)
     assert slack.conn.assistant is not None and slack.conn.assistant.answering == {house["Sam"].id}
     for task in list(slack.conn.interactions.tasks):
         task.cancel()

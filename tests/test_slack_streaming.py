@@ -56,7 +56,7 @@ from tests.support.calls import House, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_model import FakeModel, answer, stopped
 from tests.support.fake_slack import BOT_USER, CHANNEL, Failure, message_event, next_ts, send
-from tests.support.slack import Slack, wire
+from tests.support.slack import Slack, until, wire
 from tests.test_assistant_security import (
     FRAGMENTS,
     assert_markdown_safe,
@@ -637,11 +637,7 @@ async def test_a_cancelled_answer_mid_stream_stops_cleanly(slack: Slack) -> None
     assert slack.conn.assistant is not None
     object.__setattr__(slack.conn.assistant.assistant, "client", Hangs())
     await send(slack.conn.app, "events_api", message_event("U02SAM", "Noodles?", channel=SAM_DM))
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 10
-    while not slack.fake.of("chat.appendStream"):
-        assert loop.time() < deadline
-        await asyncio.sleep(0)
+    await slack.until_called("chat.appendStream")
     for task in list(slack.conn.interactions.tasks):
         task.cancel()
     await slack.conn.interactions.settle()
@@ -661,15 +657,9 @@ async def test_a_busy_member_still_gets_the_notice_while_a_reply_streams(model: 
     assert slack.conn.assistant is not None
     object.__setattr__(slack.conn.assistant.assistant, "client", Slow())
     await send(slack.conn.app, "events_api", message_event("U02SAM", "First", channel=SAM_DM))
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 10
-    while not slack.fake.of("chat.startStream"):
-        assert loop.time() < deadline
-        await asyncio.sleep(0)
+    await slack.until_called("chat.startStream")
     await send(slack.conn.app, "events_api", message_event("U02SAM", "Second", channel=SAM_DM))
-    while not posts(slack):
-        assert loop.time() < deadline
-        await asyncio.sleep(0)
+    await until(lambda: posts(slack))
     assert posts(slack)[0]["text"] == STILL_ON_IT
     held.set()
     await slack.conn.interactions.settle()
@@ -900,11 +890,7 @@ async def test_a_cancelled_answer_cancels_the_streams_worker(slack: Slack, monke
     assert slack.conn.assistant is not None
     object.__setattr__(slack.conn.assistant.assistant, "client", Hangs())
     await send(slack.conn.app, "events_api", message_event("U02SAM", "Noodles?", channel=SAM_DM))
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 10
-    while not slack.fake.of("chat.appendStream"):
-        assert loop.time() < deadline
-        await asyncio.sleep(0)
+    await slack.until_called("chat.appendStream")
     for task in list(slack.conn.interactions.tasks):
         task.cancel()
     await slack.conn.interactions.settle()
