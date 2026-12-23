@@ -246,7 +246,7 @@ def test_the_event_page_takes_feedback_and_only_the_cook_sees_notes(
     form = page(client.get(f"/history/meals/{tacos}/feedback?from=event"))
     assert "Thanks, Sam!" in form and "only Sam sees it" in form and 'href="/events/' in form
     saved = give(client, tacos, rating="hated", cook_thanks="1", cook_note="Thanks for trying!", **{"from": "event"})
-    assert saved.headers["location"] == f"/events/{event_id}#feedback"
+    assert saved.headers["location"] == f"/events/{event_id}?notice=feedback#feedback"
     event = page(client.get(f"/events/{event_id}"))
     assert "Your feedback: Hated it. You said thanks: “Thanks for trying!”" in event
 
@@ -271,6 +271,47 @@ def test_the_event_page_takes_feedback_and_only_the_cook_sees_notes(
     # The catalog file never carries feedback.
     exported = client.get("/catalog/export.yaml").text
     assert "hated" not in exported and "Thanks for trying" not in exported and "feedback" not in exported
+
+
+THANKS = "Thanks for the feedback! Only you see it."
+NOTHING = "Got it: no feedback from you on that meal."
+
+
+def test_saving_says_thanks_on_the_page_it_returns_to(
+    client: TestClient, provider: FakeProvider, household: dict[str, int], migrated: Settings, clock: FakeClock
+) -> None:
+    """#489: the call's page, where the push leads, and Today say it, as History does, beside the
+    meal it's about. Neither says it on a plain visit, or anything the address makes up."""
+    event_id = done_tacos(client, provider, clock, migrated)
+    tacos = meal_id(migrated, household["tacos"])
+    sign_in_as(client, provider, KIM)
+
+    for answers, said in (({"rating": "liked"}, THANKS), ({"rating": ""}, NOTHING)):
+        saved = give(client, tacos, **answers, **{"from": "event"})
+        event = page(client.get(saved.headers["location"]))
+        start_at = event.index('id="feedback"')
+        section = event[start_at : event.index("</section>", start_at)]
+        assert f'<p class="alert ok" role="status">{said}</p>' in section and event.count(said) == 1
+
+        saved = give(client, tacos, **answers, **{"from": "today"})
+        assert saved.headers["location"].endswith(f"&call={event_id}#feedback-notice")
+        today = page(client.get(saved.headers["location"]))
+        notice = f'<p class="alert ok" id="feedback-notice" role="status">{said}</p>'
+        assert today.count(said) == 1 and today.index(notice) < today.index(f'id="event-{event_id}"')
+
+    for path in (
+        f"/events/{event_id}",
+        f"/events/{event_id}?notice=made-up",
+        "/",
+        "/?notice=feedback",
+        "/?notice=feedback&call=999",
+        "/?notice=feedback&call=x",
+        f"/?notice=made-up&call={event_id}",
+        f"/?notice=feedback&call={'9' * 30}",
+    ):
+        shown = client.get(path)
+        assert shown.status_code == 200, path
+        assert THANKS not in page(shown) and "made-up" not in page(shown), path
 
 
 def test_the_feedback_push_link_names_the_meal_and_item(

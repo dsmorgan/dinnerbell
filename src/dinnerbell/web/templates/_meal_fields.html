@@ -1,6 +1,6 @@
 {#- SPDX-License-Identifier: AGPL-3.0-or-later -#}
 {#- Expects: form, today, slots, restaurants, home_meals, people. On a call's meal, also meal and call_place, and the place is read-only (#224). -#}
-<div class="new-tags">
+<div class="day-and-meal">
   <label class="field compact">
     <span>Date</span>
     <input type="date" name="day" required max="{{ today.isoformat() }}" value="{{ form.day }}">

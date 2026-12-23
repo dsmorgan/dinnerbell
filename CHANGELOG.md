@@ -14,6 +14,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - **A phone's keyboard no longer covers the Assistant's message box** (#487). While the keyboard is open, the page is as tall as what still shows, so the box and **Send** sit right above the keyboard and the conversation scrolls above them. The heading and the line under it make room until the keyboard closes; on its side, a phone hides the top bar too and shows a one-line box beside its buttons.
 - **The Assistant's message box empties when your message is sent** (#488), as the message shows in the conversation, instead of when the reply is done. If the send fails, the text comes back, before anything you typed since.
+- **Feedback given from a call's page or Today says thanks** (#489). Saving **How was it?** showed "Thanks for the feedback! Only you see it." only on History. The call's page, where the notification leads, and Today now show it too, beside the meal it's about.
+- **Log a meal's Breakfast, Lunch, and Dinner fit on a phone** (#490). They had a third of the row, so their labels overlapped. They now sit under the date on a phone, and beside it where all three fit. **Edit meal** too.
 
 ## [0.28.0] - 2026-12-17
 

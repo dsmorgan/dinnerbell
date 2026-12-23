@@ -15,9 +15,18 @@ from dinnerbell.domain.fun import fit_step
 from dinnerbell.services import event_views, feedback, fun, offers, push
 from dinnerbell.services.event_views import EventView, TodayView
 from dinnerbell.web.auth import Context, Database, MaybePrincipal, Principal
+from dinnerbell.web.forms import parse_id
 from dinnerbell.web.render import render
 
 router = APIRouter()
+
+
+FEEDBACK_NOTICES = {
+    "feedback": "Thanks for the feedback! Only you see it.",
+    "no_feedback": "Got it: no feedback from you on that meal.",
+}
+"""What saving **How was it?** says on the page it returns to: History, the call's page, or Today
+(#489). The address carries only the key."""
 
 
 async def today_feedback(
@@ -51,8 +60,17 @@ async def today_page(db: Database, principal: Principal, view: TodayView, now: d
 
 
 @router.api_route("/", methods=["GET", "HEAD"])
-async def today(request: Request, principal: MaybePrincipal, context: Context, db: Database) -> Response:
-    """Today's calls with the roster, proposals, and actions (spec 11), or the sign-in page."""
+async def today(
+    request: Request,
+    principal: MaybePrincipal,
+    context: Context,
+    db: Database,
+    notice: str = "",
+    call: str = "",
+) -> Response:
+    """Today's calls with the roster, proposals, and actions (spec 11), or the sign-in page.
+    ``notice`` (a ``FEEDBACK_NOTICES`` key) shows above the card of ``call``, the call whose meal
+    it's about (#489)."""
     if principal is None:
         return await render(request, "signin.html")
     any_time = is_test_instance(context.settings.instance_label)  # #60: see routes/events.py
@@ -62,4 +80,8 @@ async def today(request: Request, principal: MaybePrincipal, context: Context, d
     if principal.member.is_guest:  # only the calls they're invited to (#38)
         return await render(request, "today.html", page | {"guest": True})
     form = await offers.offer_form(db, principal.member, now=now)
-    return await render(request, "today.html", page | {"offer_form": form})
+    said = FEEDBACK_NOTICES.get(notice)
+    about = parse_id(call) if said and len(call) <= 20 else None  # as History's: 20 digits is past any row ID
+    return await render(
+        request, "today.html", page | {"offer_form": form, "feedback_notice": said, "notice_call": about}
+    )
