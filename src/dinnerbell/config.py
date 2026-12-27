@@ -171,9 +171,11 @@ class Settings(BaseSettings):
     secret_key: SecretStr
     admin_email: str
     household_name: str = Field(default="Home", min_length=1, max_length=NAME_MAX_LENGTH)
-    oidc_issuer: str
-    oidc_client_id: str = Field(min_length=1)
-    oidc_client_secret: SecretStr
+    oidc_issuer: str | None = None
+    """The sign-in provider, with its client ID and secret: all three, or none (#503). Without one,
+    people sign in with codes only (``has_provider``)."""
+    oidc_client_id: str | None = Field(default=None, min_length=1)
+    oidc_client_secret: SecretStr | None = None
     oidc_scopes: str = "openid email profile"
     slack_team_id: str | None = None
     slack_bot_token: SecretStr | None = None
@@ -215,8 +217,9 @@ class Settings(BaseSettings):
 
     @field_validator("oidc_issuer")
     @classmethod
-    def _check_issuer(cls, value: str) -> str:
-        _require_web_url(value, "OIDC issuer")
+    def _check_issuer(cls, value: str | None) -> str | None:
+        if value is not None:
+            _require_web_url(value, "OIDC issuer")
         return value
 
     @field_validator("secret_key")
@@ -308,10 +311,23 @@ class Settings(BaseSettings):
         return value.strip()
 
     @model_validator(mode="after")
+    def _require_whole_provider(self) -> Settings:
+        # A half-configured provider is a mistake, never a wish to sign in with codes only (#503).
+        fields = ("oidc_issuer", "oidc_client_id", "oidc_client_secret")
+        missing = [f"{ENV_PREFIX}{name.upper()}" for name in fields if getattr(self, name) is None]
+        if missing and len(missing) < len(fields):
+            raise ValueError(
+                f"The sign-in provider is only partly set: {' and '.join(missing)} "
+                f"{'is' if len(missing) == 1 else 'are'} not set. Set the issuer, client ID, and client secret "
+                "together, or leave all three empty to sign in with codes only."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _require_team_for_slack(self) -> Settings:
         # Slack is one issuer for every workspace. Without a team check, an account in any
         # workspace whose verified email matches an unlinked invite could claim it.
-        if self.oidc_issuer.rstrip("/") == SLACK_ISSUER and not self.slack_team_id:
+        if self.slack_sign_in and not self.slack_team_id:
             raise ValueError(
                 f"{ENV_PREFIX}SLACK_TEAM_ID is required when {ENV_PREFIX}OIDC_ISSUER is {SLACK_ISSUER}. "
                 "Set it to your workspace's team ID (it starts with T); without it, an account in any "
@@ -341,10 +357,24 @@ class Settings(BaseSettings):
         return f"{__version__}+{self.build}" if self.build else __version__
 
     @property
+    def has_provider(self) -> bool:
+        """Whether people can sign in with an OpenID Connect provider. Without one, codes are the
+        only way in, so the web app stays on (#503)."""
+        return self.oidc_issuer is not None
+
+    @property
+    def uses_slack(self) -> bool:
+        """Whether the operator set up Slack for calls and messages: any of the bot token, the app
+        token, and the channel. Setting only some is a mistake that the log warns about, not a
+        household without Slack, so it changes nothing for members (#503). Apart from
+        ``slack_sign_in``, which is only about how people sign in."""
+        return bool(self.slack_bot_token or self.slack_app_token or self.slack_channel)
+
+    @property
     def slack_sign_in(self) -> bool:
         """Whether people sign in with Slack: the configured issuer is Slack's, so ID tokens
         carry a Slack user ID Dinnerbell may match on (#38)."""
-        return self.oidc_issuer.rstrip("/") == SLACK_ISSUER
+        return self.oidc_issuer is not None and self.oidc_issuer.rstrip("/") == SLACK_ISSUER
 
     @cached_property
     def cookie_secure(self) -> bool:
@@ -424,7 +454,7 @@ def _read_secret_files(directory: Path, warnings: list[str] | None = None) -> di
 
     A file that's missing or empty counts as absent, so without /run/secrets every secret comes from
     the environment. Compose can't skip a secret, so an install that keeps secrets in files but
-    doesn't use Slack keeps an empty file. A secret in the environment works, with a warning
+    doesn't use Slack, or a sign-in provider, keeps an empty file. A secret in the environment works, with a warning
     (podman-compose puts it on podman's command line); when a file gives it too, they must agree.
     ``warnings`` collects the setting names (not values) that the environment still gives, for the CLI
     to log through LEGACY_WARNINGS once logging is set up; without it they go to the log directly.

@@ -46,7 +46,7 @@
 </ul>
 <details class="card"{% if draft or members|length < 2 %} open{% endif %}>
   <summary><h2>Invite someone</h2></summary>
-  <p class="muted small">They sign in with this email. After their first sign-in, their account is linked and the email is locked.</p>
+  <p class="muted small">{% if has_provider %}They sign in with this email. After their first sign-in, their account is linked and the email is locked.{% else %}Dinnerbell sends nothing to this email. Once they're on the list, select <strong>Sign-in code</strong> on their row, and give them the code.{% endif %}</p>
   <form method="post" action="/admin/members" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% with values=draft, email_locked=false %}{% include "_member_fields.html" %}{% endwith %}
@@ -56,6 +56,7 @@
 
 <h2 id="guests">Guests</h2>
 <p class="muted small">Guests eat with the household when a member invites them to a call. They answer and offer to cook, pick up, or order, but they don't vote, suggest picks, or coordinate. Their dietary needs always apply.</p>
+{% if uses_slack %}
 <form method="post" action="/admin/joining" class="card inline-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="on" value="{{ '0' if joining else '1' }}">
@@ -63,6 +64,7 @@
   <button type="submit" class="button small admin block">{{ key_icon() }}{{ "Turn it off" if joining else "Turn it on" }}</button>
 </form>
 {% if slack_connected %}<p><a class="button small admin" href="/admin/channel">{{ key_icon() }}Add people from the channel</a></p>{% endif %}
+{% endif %}
 <ul class="members guests">
   {% for g in guests %}
   <li class="member{% if not g.active %} inactive{% endif %}" id="guest-{{ g.id }}">
@@ -72,9 +74,9 @@
         <span class="badge">Guest</span>
         {% if not g.active %}<span class="badge status-deactivated">{% if g.join_refused %}Removed{% else %}Deactivated{% endif %}</span>{% endif %}
       </div>
-      <div class="muted small">{% if g.slack_user_id %}Slack: linked as <code>{{ g.slack_user_id }}</code>{% if g.slack_guest_account %} (a Slack guest account){% endif %}{% if g.slack_email %}, Slack email {{ g.slack_email }}{% endif %}{% else %}No Slack: whoever invites them answers for them{% endif %}</div>
+      <div class="muted small">{% if not uses_slack %}Whoever invites them can answer for them{% elif g.slack_user_id %}Slack: linked as <code>{{ g.slack_user_id }}</code>{% if g.slack_guest_account %} (a Slack guest account){% endif %}{% if g.slack_email %}, Slack email {{ g.slack_email }}{% endif %}{% else %}No Slack: whoever invites them answers for them{% endif %}</div>
       <details class="details-form">
-        <summary class="small">Edit, link Slack, or make a member</summary>
+        <summary class="small">{% if uses_slack %}Edit, link Slack, or make a member{% else %}Edit, or make a member{% endif %}</summary>
         <form method="post" action="/admin/guests/{{ g.id }}" class="stack">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <label class="field"><span>Name</span><input type="text" name="display_name" maxlength="80" value="{{ g.display_name }}" required></label>
@@ -87,6 +89,7 @@
           {% endif %}
           <button type="submit" class="button small admin">{{ key_icon() }}Save</button>
         </form>
+        {% if uses_slack %}
         <form method="post" action="/admin/guests/{{ g.id }}/slack" class="inline-form">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <label class="field compact"><span>Slack member ID</span><input type="text" name="slack_user_id" maxlength="32" value="{{ g.slack_user_id or '' }}"></label>
@@ -99,6 +102,7 @@
           <button type="submit" class="button small admin">{{ key_icon() }}Link to member</button>
         </form>
         <p class="muted small">Admins aren't listed: an admin sets their own Slack member ID on their row.</p>
+        {% endif %}
         {% endif %}
         {% if g.active %}
         <form method="post" action="/admin/guests/{{ g.id }}/promote" class="inline-form">

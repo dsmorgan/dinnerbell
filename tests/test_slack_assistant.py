@@ -1195,8 +1195,8 @@ def test_a_failed_startup_closes_everything_it_opened(
 
     real_open = app_factory.open_database
 
-    def recording_open(url: str) -> Any:
-        database = real_open(url)
+    def recording_open(url: str, *, slack_off: bool = False) -> Any:
+        database = real_open(url, slack_off=slack_off)
         real_close = database.close
 
         async def close() -> None:
@@ -1234,8 +1234,8 @@ def test_a_close_that_fails_at_shutdown_still_closes_the_rest(
 
     real_open = app_factory.open_database
 
-    def recording_open(url: str) -> Any:
-        database = real_open(url)
+    def recording_open(url: str, *, slack_off: bool = False) -> Any:
+        database = real_open(url, slack_off=slack_off)
         real_close = database.close
 
         async def close() -> None:

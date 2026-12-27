@@ -8,6 +8,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dinnerbell.db.push import WEB_APP_SETTING
 from dinnerbell.db.repositories import AuditRepository, HouseholdRepository, MemberRepository
 from dinnerbell.domain.household import Household
 from dinnerbell.domain.members import Capabilities, MemberStatus, Role, default_display_name
@@ -17,9 +18,10 @@ log = logging.getLogger(__name__)
 
 
 async def bootstrap(
-    db: AsyncSession, *, household_name: str, timezone: str, admin_email: str, now: datetime
+    db: AsyncSession, *, household_name: str, timezone: str, admin_email: str, now: datetime, web_app: bool = False
 ) -> Household:
-    """Create the household and admin if missing. Safe to run on every start."""
+    """Create the household and admin if missing. Safe to run on every start. ``web_app`` starts a
+    new household with the web app on, because without Slack nothing else reaches people (#503)."""
     households = HouseholdRepository(db)
     members = MemberRepository(db)
     audit = AuditRepository(db)
@@ -28,7 +30,8 @@ async def bootstrap(
     if household is None:
         # The schedule and ranking defaults are stored, not implied, so the Schedule pages and the
         # database agree from the first start (FR-1).
-        household = await households.create(household_name, timezone, now, default_settings())
+        first = {WEB_APP_SETTING: True} if web_app else {}
+        household = await households.create(household_name, timezone, now, default_settings() | first)
         await audit.record(
             household_id=household.id,
             actor_member_id=None,

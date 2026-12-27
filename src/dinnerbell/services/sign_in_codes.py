@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Sign in with a code (FR-53, ADR 0010, spec 6.15).
 
-An admin makes a code for any active member, admins included, or active guest (#437), on Admin >
-Members; a signed-in member makes one for themselves on Preferences. Guests never make their
+``dinnerbell admin code EMAIL``, on the host, makes one for an admin (#503). An admin makes a
+code for any active member, admins included, or active guest (#437), on Admin > Members; a
+signed-in member makes one for themselves on Preferences. Guests never make their
 own. A new code replaces the member's old one, whoever made it. Deactivated members and removed
 guests never get one, and a change of role deletes it (``services.members``,
 ``services.guests``), so a code only ever signs in the role it was made for. The code is shown once and
@@ -38,14 +39,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.db.sign_in_codes import SignInCodeRepository
-from dinnerbell.domain.members import Member, MemberRuleViolation
+from dinnerbell.domain.members import Member, MemberRuleViolation, MemberStatus, normalize_email
 from dinnerbell.domain.sessions import device_label
 from dinnerbell.domain.sign_in_codes import ALPHABET, CODE_LENGTH, CODE_LIFETIME, display_code, normalize_code
 from dinnerbell.services import contributions
 from dinnerbell.services.auth import open_session
 from dinnerbell.services.common import audit, require_admin, require_member
 from dinnerbell.services.errors import NotFound
-from dinnerbell.services.web_app import SWITCHED_OFF, require_web_app
+from dinnerbell.services.household import current_household
+from dinnerbell.services.web_app import SWITCHED_OFF, require_web_app, web_app_enabled
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +116,33 @@ async def create_member_code(
     return await _issue(db, actor, member, key=key, now=now)
 
 
-async def _issue(db: AsyncSession, actor: Member, member: Member, *, key: bytes, now: datetime) -> IssuedCode:
+NO_SUCH_ADMIN = "No active admin has that email."
+WEB_APP_OFF = "The web app is off, so codes don't work. Sign in with your provider instead."
+
+
+async def create_admin_code(db: AsyncSession, email: str, *, key: bytes, now: datetime) -> IssuedCode:
+    """``dinnerbell admin code EMAIL`` (#503): a code for the active admin with ``email``, made on
+    the host, with nobody signed in. It's how the first admin signs in without a provider, and
+    the way back in for one who's locked out. Whoever runs it has a shell on the host, which
+    owns the database anyway (as ``services.admin_add``). Only for admins: they make everyone
+    else's. Audited with no actor."""
+    clean = normalize_email(email)
+    household = await current_household(db)
+    member = await MemberRepository(db).by_email(household.id, clean)
+    if member is None or not member.active or not member.is_admin:
+        raise NotFound(NO_SUCH_ADMIN)
+    if not await web_app_enabled(db, household.id):
+        raise MemberRuleViolation(WEB_APP_OFF)
+    return await _issue(db, None, member, key=key, now=now)
+
+
+async def nobody_signed_in(db: AsyncSession, household_id: int) -> bool:
+    """Whether no active admin has signed in yet, by any path."""
+    members = await MemberRepository(db).list(household_id)
+    return not any(m.is_admin and m.status is MemberStatus.ACTIVE for m in members)
+
+
+async def _issue(db: AsyncSession, actor: Member | None, member: Member, *, key: bytes, now: datetime) -> IssuedCode:
     code = new_code()
     expires_at = now + CODE_LIFETIME
     async with write_transaction(db):
@@ -129,7 +157,7 @@ async def _issue(db: AsyncSession, actor: Member, member: Member, *, key: bytes,
         payload = {"expires_at": expires_at.isoformat()}
         await audit(db, member.household_id, actor, "member.sign_in_code_created", f"member:{member.id}", payload, now)
         await db.commit()
-    log.info("sign-in code created", extra={"member_id": member.id, "actor_id": actor.id})
+    log.info("sign-in code created", extra={"member_id": member.id, "actor_id": actor.id if actor else None})
     return IssuedCode(member=member, code=display_code(code), expires_at=expires_at)
 
 

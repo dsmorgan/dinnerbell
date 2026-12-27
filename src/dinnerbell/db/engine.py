@@ -13,6 +13,8 @@ from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 BUSY_TIMEOUT_MS = 5000
+SLACK_OFF = "slack_off"
+"""The key in a session's ``info`` that ``create_sessionmaker`` sets."""
 
 
 def _apply_pragmas(dbapi_connection: Any, _record: Any) -> None:
@@ -86,5 +88,7 @@ async def write_transaction(session: AsyncSession) -> AsyncIterator[None]:
         await session.rollback()  # a no-op after a commit; otherwise it releases the lock
 
 
-def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(engine, expire_on_commit=False)
+def create_sessionmaker(engine: AsyncEngine, *, slack_off: bool = False) -> async_sessionmaker[AsyncSession]:
+    """``slack_off`` marks every session of an install without Slack, so the members read through
+    it say Slack can't reach them, whatever Slack user they're still linked to (#503)."""
+    return async_sessionmaker(engine, expire_on_commit=False, info={SLACK_OFF: slack_off})

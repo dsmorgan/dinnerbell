@@ -23,7 +23,11 @@
     <noscript>{{ save_button("Save", admin=editing, extra="block") }}</noscript>
   </form>
   {% else %}
+  {% if not uses_slack %}
+  <p class="small">Dinnerbell reaches {{ "them" if editing else "you" }} in the web app.</p>
+  {% else %}
   <p class="small">Web app. Without a linked Slack account, Dinnerbell can reach {{ "them" if editing else "you" }} only in the web app.</p>
+  {% endif %}
   {% endif %}
   {#- This device's notifications, on the member's own page only (an admin can't turn them on for
       someone else's device). -#}

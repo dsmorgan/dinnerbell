@@ -6,7 +6,7 @@ You need:
 
 - A Linux host with podman and podman-compose 1.0.6 or later, or Docker with the compose plugin. Run every command as the same user.
 - A public HTTPS hostname that a reverse proxy or tunnel, such as Pangolin, forwards to the host.
-- A Slack account. Its email address becomes the admin email.
+- A Slack account, whose email address becomes the admin email. Slack is optional: without it, skip step 4, answer `no` when `dinnerbell init` asks about Slack, and sign in as step 8 shows.
 
 ## Install
 
@@ -34,7 +34,7 @@ You need:
 
 4. Create the Slack app. In your household's Slack workspace, create a channel such as `#dinnerbell-channel`, named apart from the bot. At [api.slack.com/apps](https://api.slack.com/apps), select **Create New App** > **From a manifest**, paste `deploy/slack-app-manifest.yaml`, and replace `dinnerbell.example.com` with your hostname. Create an app-level token with the `connections:write` scope, install the app, and invite it to the channel with `/invite @Dinnerbell`. [Sections 1 to 7 of the setup guide](https://github.com/dsmorgan/dinnerbell/blob/main/docs/setup.md#1-create-the-slack-workspace-and-channel) show each screen.
 
-5. Write `.env` with `dinnerbell init`. It asks for your hostname, admin email, time zone, household name, and the Slack app's values, and hides secrets as you type. Type your own time zone: Enter keeps the suggested `America/New_York`, and you can't change it after the first start. It generates the secret key, writes `.env` with mode 600, and checks it. To skip a Slack value, press Enter and fill it in `.env` later.
+5. Write `.env` with `dinnerbell init`. It asks for your hostname, whether you use Slack, your admin email, time zone, household name, and the Slack app's values, and hides secrets as you type. Type your own time zone: Enter keeps the suggested `America/New_York`, and you can't change it after the first start. It generates the secret key, writes `.env` with mode 600, and checks it. To skip a Slack value, press Enter and fill it in `.env` later.
 
    ```sh
    podman run --rm -it --userns keep-id --user "$(id -u):$(id -g)" -v "$PWD:/out:z" \
@@ -54,6 +54,12 @@ You need:
    With Docker: `docker compose up -d`
 
 8. Open your URL, select **Sign in with Slack**, and add your household on **Admin** > **Members**. Once the bot connects, `https://<your hostname>/healthz` shows `"slack":"connected"`. Then [onboard your family](https://github.com/dsmorgan/dinnerbell/blob/main/docs/setup.md#11-onboard-family-members) and [load the catalog](https://github.com/dsmorgan/dinnerbell/blob/main/docs/setup.md#12-load-the-catalog).
+
+   Without Slack, get a sign-in code for your admin email, then open your URL and select **Sign in with a code** within 15 minutes. With Docker, use `docker compose`. [Set up without Slack](https://github.com/dsmorgan/dinnerbell/blob/main/docs/setup.md#set-up-without-slack) shows the rest.
+
+   ```sh
+   podman-compose exec dinnerbell dinnerbell admin code <email>
+   ```
 
 ## Upgrade
 

@@ -602,7 +602,7 @@
     <form method="post" autocomplete="off" action="{{ base }}/guests" hx-post="{{ base }}/guests" {{ swap|safe }} class="stack">
       {{ hidden() }}
       <input type="hidden" name="run" value="{{ e.run }}">
-      <p class="small muted">Guests eat with you and can pitch in, but don't vote, suggest, or coordinate. If they have no Slack, you answer for them here.</p>
+      <p class="small muted">Guests eat with you and can pitch in, but don't vote, suggest, or coordinate. {% if uses_slack %}If they have no Slack, you{% else %}You{% endif %} answer for them here.</p>
       {% if v.invitable %}
       <label class="field"><span>A saved guest</span>
         <select name="guest_id"><option value="">{{ labels.NO_SAVED_GUEST }}</option>{% for g in v.invitable %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>

@@ -87,6 +87,9 @@ class Member:
     active: bool
     oidc_subject: str | None = None
     slack_user_id: str | None = None
+    slack_off: bool = False
+    """The install doesn't use Slack (#503), so ``slack_user_id``, if any, is only kept for later.
+    Read ``on_slack`` to know whether Slack reaches them. Not stored: ``db.repositories`` sets it."""
     slack_link_locked: bool = False
     """The admin set or cleared ``slack_user_id`` by hand; nothing automatic changes it."""
     mute_dm_reminders: bool = False
@@ -130,6 +133,11 @@ class Member:
         return self.away is not None and self.away.covers(day)
 
     @property
+    def on_slack(self) -> bool:
+        """Whether Slack reaches them: they're linked to a Slack user, and the install uses Slack."""
+        return self.slack_user_id is not None and not self.slack_off
+
+    @property
     def delivery(self) -> NotifyVia:
         """Where they get notifications while the web app is on (spec 6.15). A member with a
         Slack user gets their choice, Both until they make one, so Slack keeps reaching them and
@@ -138,10 +146,11 @@ class Member:
         unless they chose otherwise while linked before. A guest has no choice (#437): one with
         Slack is on Both, so Slack still reaches them and a device they turn notifications on for
         gets pushes, and one without is on the web app. ``domain.push`` limits a guest's pushes
-        to the calls they're invited to."""
+        to the calls they're invited to. On an install without Slack, everyone gets the web app,
+        and a choice they made before is kept for when Slack is back (#503)."""
         if self.is_guest:
-            return NotifyVia.WEB if self.slack_user_id is None else NotifyVia.BOTH
-        if self.slack_user_id is None:
+            return NotifyVia.BOTH if self.on_slack else NotifyVia.WEB
+        if not self.on_slack:
             return NotifyVia.WEB
         return self.notify_via or NotifyVia.BOTH
 
@@ -161,7 +170,7 @@ class Member:
     @property
     def is_registered_guest(self) -> bool:
         """A guest with a Slack user, who taps their own buttons and gets their own messages."""
-        return self.is_guest and self.slack_user_id is not None
+        return self.is_guest and self.on_slack
 
     @property
     def earns_badges(self) -> bool:
@@ -273,7 +282,7 @@ def notify_choices(member: Member) -> tuple[NotifyVia, ...]:
     with a Slack user, only the web app without one, and nothing for a guest."""
     if member.is_guest:
         return ()
-    if member.slack_user_id is None:
+    if not member.on_slack:
         return (NotifyVia.WEB,)
     return (NotifyVia.SLACK, NotifyVia.WEB, NotifyVia.BOTH)
 

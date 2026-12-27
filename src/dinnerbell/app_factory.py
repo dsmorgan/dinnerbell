@@ -25,7 +25,7 @@ from dinnerbell.channels.webpush.vapid import VapidKeys
 from dinnerbell.config import Settings, retired_assistant_model
 from dinnerbell.scheduler.runner import CANCEL_UNWIND_SECONDS, JobContext, build_scheduler, stop_scheduler
 from dinnerbell.services import catalog as catalog_service
-from dinnerbell.services import contributions
+from dinnerbell.services import contributions, sign_in_codes, web_app
 from dinnerbell.services import push as push_service
 from dinnerbell.services.assistant import admin as assistant_admin
 from dinnerbell.services.assistant.anthropic_client import AnthropicModelClient
@@ -75,7 +75,7 @@ def create_app(
         # shutdown, closes everything opened so far, newest first, and one close failing
         # doesn't stop the rest.
         async with AsyncExitStack() as stack:
-            database = open_database(settings.async_database_url)
+            database = open_database(settings.async_database_url, slack_off=not settings.uses_slack)
             stack.push_async_callback(database.close)
             async with database.sessionmaker() as db:
                 household = await bootstrap(
@@ -84,7 +84,13 @@ def create_app(
                     timezone=settings.timezone,
                     admin_email=settings.admin_email,
                     now=clock(),
+                    web_app=not settings.uses_slack,
                 )
+                if not settings.has_provider:
+                    await web_app.keep_on(db, household.id, now=clock())
+                    if await sign_in_codes.nobody_signed_in(db, household.id):
+                        # The address isn't logged (SEC-5): it's DINNERBELL_ADMIN_EMAIL.
+                        log.info("nobody has signed in yet: to get the first code, run dinnerbell admin code EMAIL")
                 await catalog_service.seed_from_file(db, household, settings.seed_file, now=clock())
                 # The retired DINNERBELL_ASSISTANT_MODEL, read only to keep a household's model (#389).
                 await assistant_admin.seed_model(db, household.id, retired_assistant_model(), now=clock())
@@ -235,7 +241,10 @@ def oidc_http_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx
     return httpx.AsyncClient(transport=transport, timeout=OIDC_TIMEOUT_SECONDS, follow_redirects=False, trust_env=False)
 
 
-def _oidc_client(settings: Settings, http: httpx.AsyncClient, clock: Clock) -> OIDCClient:
+def _oidc_client(settings: Settings, http: httpx.AsyncClient, clock: Clock) -> OIDCClient | None:
+    """The sign-in provider's client, or None when people sign in with codes only (#503)."""
+    if settings.oidc_issuer is None or settings.oidc_client_id is None or settings.oidc_client_secret is None:
+        return None
     # Slack's `team` parameter skips the workspace picker. Other providers ignore unknown parameters.
     extra = {"team": settings.slack_team_id} if settings.slack_team_id else {}
     return OIDCClient(

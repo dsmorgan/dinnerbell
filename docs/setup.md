@@ -1,6 +1,6 @@
 # Set up Dinnerbell
 
-This guide installs Dinnerbell from a git clone: you create a Slack app, run the container behind HTTPS, and sign your household in. To install from a release bundle without git, follow [install.md](install.md) instead. Afterward, see [Back up and upgrade](backup-and-upgrade.md) and [hardening.md](hardening.md).
+This guide installs Dinnerbell from a git clone: you create a Slack app, run the container behind HTTPS, and sign your household in. Slack is optional: to use only the web app, follow [Set up without Slack](#set-up-without-slack). To install from a release bundle without git, follow [install.md](install.md) instead. Afterward, see [Back up and upgrade](backup-and-upgrade.md) and [hardening.md](hardening.md).
 
 The commands use podman. With Docker, replace `podman-compose` with `docker compose` and `podman` with `docker`. The [configuration reference](configuration.md) lists every setting.
 
@@ -10,7 +10,39 @@ The commands use podman. With Docker, replace `podman-compose` with `docker comp
 
 - A Linux host with podman and podman-compose 1.0.6 or later, or Docker with the compose plugin. The host pulls the image from `ghcr.io`.
 - A public HTTPS hostname that a reverse proxy or tunnel, such as Pangolin, forwards to the host's port 8013.
-- A Slack account. Its email address becomes the admin email.
+- A Slack account, unless you [set up without Slack](#set-up-without-slack). Its email address becomes the admin email.
+
+## Set up without Slack
+
+Without Slack, calls, votes, and reminders reach people as push notifications from the [web app](members.md#the-web-app), and everyone signs in with a one-time code. You skip sections 1 to 7 and 11.
+
+1. [Clone the repository](#0-clone-the-repository), and [expose Dinnerbell through your reverse proxy](#8-expose-dinnerbell-through-your-reverse-proxy).
+2. Write `.env` and start the service, as steps 1 and 2 of [section 9](#9-run-dinnerbell) show. When `dinnerbell init` asks whether to use Slack, answer `no`. The admin email can be any address of yours: Dinnerbell sends nothing to it.
+3. Get your first sign-in code. Use the admin email from step 2.
+
+   ```sh
+   podman-compose exec dinnerbell dinnerbell admin code <email>
+   ```
+
+4. Within 15 minutes, open your URL, select **Sign in with a code**, and type the code. If it expires, run the command again.
+5. [Add each household member](members.md#add-a-member-without-slack) on **Admin** > **Members**, and give each one a code. Each member adds Dinnerbell to their phone's Home Screen, signs in there, and turns on notifications. Without notifications, a member hears about a call only when they open Dinnerbell.
+6. Do the same on your own phone. Get its code on **Preferences** > **Devices**.
+7. [Load the catalog](#12-load-the-catalog).
+
+`/healthz` shows `"slack":"not_configured"` with `"status":"ok"`, which is what you want.
+
+### Add Slack later
+
+Do sections 1 to 7, put the values in `.env`, and recreate the service. The web app stays on. Give each member's row on **Admin** > **Members** the email on their Slack account, so that Dinnerbell [links them](members.md#link-slack-accounts). A linked member gets both Slack messages and pushes until they choose otherwise.
+
+### Stop using Slack
+
+1. While you can still sign in, turn on **Admin** > **Web app**, and ask everyone to [sign in on their phone and turn on notifications](members.md#the-web-app).
+2. In `.env`, empty `DINNERBELL_SLACK_BOT_TOKEN`, `DINNERBELL_SLACK_APP_TOKEN`, and `DINNERBELL_SLACK_CHANNEL`. If you keep secrets in files, empty those files.
+3. If people sign in with Slack, choose what replaces it. To keep **Sign in with Slack**, leave the `DINNERBELL_OIDC_` settings and `DINNERBELL_SLACK_TEAM_ID`. To use codes only, empty them.
+4. Recreate the service. Everyone stays signed in.
+
+Dinnerbell keeps each member's Slack link and **Notifications** choice, and uses them again if Slack comes back.
 
 ## 0. Clone the repository
 
@@ -80,7 +112,7 @@ By default, `compose.yaml` publishes port 8013 on `127.0.0.1`. If the proxy runs
 
 ## 9. Run Dinnerbell
 
-1. Write `.env` with `dinnerbell init`. It asks for your hostname, admin email, time zone, household name, and the Slack values from sections 3 to 6, and hides secrets as you type. Type your own time zone: Enter keeps the suggested `America/New_York`. It generates the secret key, writes `.env` with mode 600, and checks it.
+1. Write `.env` with `dinnerbell init`. It asks for your hostname, whether you use Slack, your admin email, time zone, household name, and the Slack values from sections 3 to 6, and hides secrets as you type. Type your own time zone: Enter keeps the suggested `America/New_York`. It generates the secret key, writes `.env` with mode 600, and checks it.
 
    ```sh
    VERSION="$(git describe --tags --exact-match | sed 's/^v//')"
@@ -186,7 +218,7 @@ By default, the four secrets (`DINNERBELL_SECRET_KEY`, `DINNERBELL_OIDC_CLIENT_S
      done )
    ```
 
-   The `sed` removes one pair of enclosing quotes and nothing else. If a value has a trailing `# comment` or an escape inside double quotes, write its file by hand with `printf '%s' '<value>' >secrets/<name>`, after `unset HISTFILE`, so the value stays out of your shell history. Every file must exist; an empty one is fine for a Slack token you don't use.
+   The `sed` removes one pair of enclosing quotes and nothing else. If a value has a trailing `# comment` or an escape inside double quotes, write its file by hand with `printf '%s' '<value>' >secrets/<name>`, after `unset HISTFILE`, so the value stays out of your shell history. Every file must exist; an empty one is fine for a Slack token or a client secret you don't use.
 
 2. Compare the files with `.env`. The check prints `match` or `differs` for each secret, never a value, and reports a missing file, a wrong mode, or a placeholder key. Every line must say `match`.
 
@@ -283,7 +315,7 @@ At boot, the unit runs `podman-compose up -d`, found in `~/.local/bin`, `/usr/lo
 
 ### Use a different sign-in provider
 
-Dinnerbell signs people in with any OpenID Connect provider that publishes a discovery document. Slack still carries the calls, so you still do sections 1 to 4, the channel ID in section 6, and section 7. To use Google:
+Dinnerbell signs people in with any OpenID Connect provider that publishes a discovery document. If Slack carries the calls, you still do sections 1 to 4, the channel ID in section 6, and section 7. Without Slack, skip them. To use Google:
 
 1. In the Google Cloud console, open **Google Auth Platform** and configure the OAuth consent screen.
 2. Under **Audience**, add your household members as test users, or publish the app.

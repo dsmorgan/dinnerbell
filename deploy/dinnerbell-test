@@ -332,7 +332,7 @@ if [ "$starts" = yes ] && [ "$secret_files" = yes ]; then
     for name in $SECRETS; do
         [ ! -d "$TEST_SECRETS/$name" ] || fail "$TEST_SECRETS/$name is a directory. Remove it and create the file."
         [ -e "$TEST_SECRETS/$name" ] ||
-            fail "$TEST_SECRETS/$name not found. $TEST_SECRETS/ holds some of test's secret files, so it needs all four: create it (an empty file is fine for a Slack token you don't use), or remove them all to keep the secrets in $DINNERBELL_ENV_FILE. See \"Secrets in files for test\" in docs/test-instance.md."
+            fail "$TEST_SECRETS/$name not found. $TEST_SECRETS/ holds some of test's secret files, so it needs all four: create it (an empty file is fine for a Slack token or client secret you don't use), or remove them all to keep the secrets in $DINNERBELL_ENV_FILE. See \"Secrets in files for test\" in docs/test-instance.md."
     done
 fi
 

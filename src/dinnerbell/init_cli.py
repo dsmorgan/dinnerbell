@@ -54,7 +54,8 @@ def add_parser(commands: Any) -> None:
     init = commands.add_parser(
         "init",
         help="write a new env file, asking for each setting",
-        description="Ask for the hostname, admin email, time zone, household name, and the Slack app's values, "
+        description="Ask for the hostname, whether you use Slack, the admin email, time zone, household name, "
+        "and, with Slack, the Slack app's values, "
         "generate DINNERBELL_SECRET_KEY, write the env file, and check it as `config check` does. Questions go "
         "to standard error; the file goes to standard output or FILE. Secrets are never shown. Press Enter "
         "to skip a Slack value and fill it in later.",
@@ -199,6 +200,13 @@ SLACK_QUESTIONS = (
 )
 
 
+YES, NO = frozenset({"y", "yes"}), frozenset({"n", "no"})
+
+
+def _check_yes_no(value: str) -> str | None:
+    return None if value.lower() in YES | NO else "Answer yes or no."
+
+
 def _check_hostname(value: str) -> str | None:
     if len(value) > 253 or not HOSTNAME.fullmatch(value):
         return "Enter a hostname, such as dinner.example.com, with no https:// and no path."
@@ -330,6 +338,19 @@ def interview(terminal: Terminal, *, test: bool, production: Mapping[str, str]) 
             _check_hostname,
         )
     )
+    slack = (
+        asking.ask(
+            Question(
+                "",
+                "Use Slack",
+                "Slack is optional. With it, Dinnerbell posts calls in a channel and people sign in with Slack. "
+                "Without it, people use the web app and sign in with codes. You can add it later.",
+                _check_yes_no,
+            ),
+            default="yes",
+        ).lower()
+        in YES
+    )
     secret_key = generate_secret_key()
     while asking.shared("DINNERBELL_SECRET_KEY", secret_key):  # pragma: no cover - a 1-in-2**384 chance
         secret_key = generate_secret_key()
@@ -339,7 +360,9 @@ def interview(terminal: Terminal, *, test: bool, production: Mapping[str, str]) 
             Question(
                 "DINNERBELL_ADMIN_EMAIL",
                 "Admin email",
-                "The first admin: the email address of your Slack account.",
+                "The first admin: the email address of your Slack account."
+                if slack
+                else "The first admin: any email address of yours. Dinnerbell sends nothing to it.",
                 _check_email,
             )
         )
@@ -363,17 +386,19 @@ def interview(terminal: Terminal, *, test: bool, production: Mapping[str, str]) 
         ),
         default="Test" if test else "Home",
     )
-    terminal.say("")
-    terminal.say(
-        "Now the Slack app's values. Secrets don't show as you type or paste. Press Enter to skip one and "
-        "fill it in later."
-    )
-    values["DINNERBELL_OIDC_ISSUER"] = SLACK_ISSUER
-    for question in SLACK_QUESTIONS:
-        values[question.name] = asking.ask(question, optional=True)
+    if slack:
+        terminal.say("")
+        terminal.say(
+            "Now the Slack app's values. Secrets don't show as you type or paste. Press Enter to skip one and "
+            "fill it in later."
+        )
+        values["DINNERBELL_OIDC_ISSUER"] = SLACK_ISSUER
+        for question in SLACK_QUESTIONS:
+            values[question.name] = asking.ask(question, optional=True)
     if test:
         values["DINNERBELL_INSTANCE_LABEL"] = "TEST"
-        values["DINNERBELL_SLACK_COMMAND"] = "/dinnerbell-test"
+        if slack:
+            values["DINNERBELL_SLACK_COMMAND"] = "/dinnerbell-test"
     return values
 
 
@@ -512,6 +537,13 @@ def run(args: argparse.Namespace, terminal: Terminal = TERMINAL) -> int:
         terminal.say("Point the test hostname at port 8014, then start it with: deploy/dinnerbell-test up -d")
     else:
         terminal.say("Point your hostname at port 8013, then start it with: podman-compose up -d")
+    if "DINNERBELL_OIDC_ISSUER" not in values:
+        command = "deploy/dinnerbell-test" if args.test else "podman-compose"
+        terminal.say(
+            "Once it's running, get the code that signs you in, with the admin email you gave: "
+            f"{command} exec dinnerbell dinnerbell admin code EMAIL"
+        )
+    if not args.test:
         terminal.say(
             "Optional, with podman: to start it at boot, see "
             "https://github.com/dsmorgan/dinnerbell/blob/main/docs/setup.md#start-at-boot"

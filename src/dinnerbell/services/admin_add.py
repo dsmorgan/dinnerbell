@@ -82,7 +82,7 @@ class AdminAdded:
     def changed(self) -> bool:
         return self.invited or self.promoted or self.reactivated or self.unlinked or bool(self.guests_unlinked)
 
-    def lines(self) -> list[str]:
+    def lines(self, *, codes_only: bool = False) -> list[str]:
         """What it did, by member ID: never a name or an email."""
         who = f"member {self.member_id}"
         lines = []
@@ -100,7 +100,11 @@ class AdminAdded:
             lines.append(
                 f"{who.capitalize()} is already an active admin that the next sign-in claims. Nothing changed."
             )
-        lines.append("Sign in with this email to finish.")
+        lines.append(
+            "To sign in, get a code with this email: dinnerbell admin code EMAIL"
+            if codes_only
+            else "Sign in with this email to finish."
+        )
         return lines
 
     def payload(self) -> dict[str, object]:

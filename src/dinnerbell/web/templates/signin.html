@@ -9,7 +9,9 @@
       app.css puts it first and makes it the primary button, since a Slack sign-in started
       there can finish in the browser instead. -#}
   {% set provider_link %}<a class="button primary block{% if web_app %} signin-provider{% endif %}" href="/auth/login">{% if provider_is_slack %}Sign in with Slack{% else %}Sign in{% endif %}</a>{% endset %}
-  {% if web_app %}
+  {% if not has_provider %}
+  <a class="button primary block" href="/auth/code">Sign in with a code</a>
+  {% elif web_app %}
   <div class="signin-options">
     {{ provider_link }}
     <a class="button block signin-code" href="/auth/code">Sign in with a code</a>

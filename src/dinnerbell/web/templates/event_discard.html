@@ -9,7 +9,7 @@
 <p><a href="/events/{{ p.event_id }}">← The call</a></p>
 <section class="card stack" aria-labelledby="discard-title">
   <h1 id="discard-title">Discard {{ p.slot.value }} for {{ p.day|day }}?</h1>
-  <p>This deletes the call and everything in it, for good. Its Slack messages change to “Discarded (test)”. Then anyone can start a fresh {{ p.slot.value }} call for that day.</p>
+  <p>This deletes the call and everything in it, for good.{% if uses_slack %} Its Slack messages change to “Discarded (test)”.{% endif %} Then anyone can start a fresh {{ p.slot.value }} call for that day.</p>
   <p class="small muted">State: {{ p.state.label }}. Run {{ p.run }}.</p>
   <ul class="small">
     {%- for label, count in rows %}

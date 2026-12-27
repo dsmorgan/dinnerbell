@@ -15,6 +15,7 @@
   {% endwith %}
   <button type="submit" class="button admin block">{{ key_icon() }}Save</button>
 </form>
+{% if uses_slack %}
 <form method="post" action="/admin/members/{{ member.id }}/slack" class="card stack" id="slack">
   <h2>Slack</h2>
   {% if slack_error %}<p class="alert error" role="alert">{{ slack_error }}</p>{% endif %}
@@ -40,5 +41,6 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <button type="submit" class="button admin block">{{ key_icon() }}Back to automatic</button>
 </form>
+{% endif %}
 {% endif %}
 {% endblock %}

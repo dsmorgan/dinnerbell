@@ -49,7 +49,8 @@ class AppContext:
     """The key sign-in codes are hashed with (spec 6.15), apart from every other key."""
     login_state: SignedPayload
     sessionmaker: async_sessionmaker[AsyncSession]
-    oidc: OIDCClient
+    oidc: OIDCClient | None
+    """The sign-in provider, or None when people sign in with codes only (#503)."""
     scheduler_state: SchedulerState
     slack_state: SlackState = field(default_factory=SlackState)
     slack_people: SlackPeople | None = None

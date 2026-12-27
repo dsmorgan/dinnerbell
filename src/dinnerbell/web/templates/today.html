@@ -44,7 +44,7 @@
 {% else %}
 <section class="card">
   <h2>No calls yet today</h2>
-  <p>The dinner call arrives here and in Slack at its usual time, or start one now.</p>
+  <p>The dinner call arrives here{% if uses_slack %} and in Slack{% endif %} at its usual time, or start one now.</p>
 </section>
 {% endfor %}
 {% if today.upcoming %}

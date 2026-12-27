@@ -29,6 +29,7 @@ from dinnerbell.db.outbox import OutboxRepository
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain.contributions import Kind
 from dinnerbell.domain.household import Household
+from dinnerbell.domain.members import Member
 from dinnerbell.domain.notifications import MonthlyRecap, PersonInfo, ThanksGroup
 from dinnerbell.domain.recap import (
     MAX_CUISINES,
@@ -39,8 +40,10 @@ from dinnerbell.domain.recap import (
     due_month,
     month_key,
     next_month,
+    previous_month,
 )
 from dinnerbell.services.announcements import news_for
+from dinnerbell.services.common import require_member
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +92,18 @@ async def recap_household(db: AsyncSession, household: Household, *, now: dateti
         await db.commit()
     log.info("monthly recap queued" if recap else "monthly recap skipped: no meals", extra={"month": month_key(month)})
     return recap is not None
+
+
+async def last_month(db: AsyncSession, actor: Member, household: Household, *, now: datetime) -> MonthlyRecap | None:
+    """Last month's recap for Stats > Household, on an install without Slack, where nothing posts it
+    (#503). None when the household ate no meals that month, or its time zone isn't valid. Built from what's
+    stored now, so an edited meal shows as edited."""
+    require_member(actor)
+    try:
+        zone = ZoneInfo(household.timezone)
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        return None
+    return await build(db, household.id, previous_month(now.astimezone(zone).date()), zone)
 
 
 async def build(db: AsyncSession, household_id: int, month: date, zone: ZoneInfo) -> MonthlyRecap | None:

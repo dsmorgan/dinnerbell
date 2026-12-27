@@ -14,6 +14,7 @@ from starlette.responses import Response
 from dinnerbell.domain.identity import IdentityClaims, Refusal, Refuse
 from dinnerbell.services import auth as auth_service
 from dinnerbell.services import guests
+from dinnerbell.services.errors import NotFound
 from dinnerbell.web.auth import (
     Context,
     CSRFCheckedIfSignedIn,
@@ -24,12 +25,13 @@ from dinnerbell.web.auth import (
     session_cookie_header,
 )
 from dinnerbell.web.context import LOGIN_STATE_LIFETIME, AppContext
-from dinnerbell.web.oidc import OIDCError
+from dinnerbell.web.oidc import OIDCClient, OIDCError
 from dinnerbell.web.render import error_page, render
 
 router = APIRouter(prefix="/auth")
 log = logging.getLogger(__name__)
 
+NO_PROVIDER = "That page doesn't exist."
 TRY_AGAIN = "Go back to the start page and sign in again."
 
 REFUSAL_MESSAGES = {
@@ -60,6 +62,8 @@ REFUSAL_MESSAGES = {
 async def login(request: Request, context: Context, principal: MaybePrincipal) -> Response:
     if principal is not None:
         return RedirectResponse("/", status_code=303)
+    if context.oidc is None:  # codes only (#503)
+        return RedirectResponse("/auth/code", status_code=303)
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     try:
         auth_request = await context.oidc.authorization_request(state=state, nonce=nonce)
@@ -84,8 +88,10 @@ async def callback(
     state: str | None = None,
     error: str | None = None,
 ) -> Response:
+    if context.oidc is None:
+        raise NotFound(NO_PROVIDER)
     login_state = context.login_state.loads(request.cookies.get(context.cookies.login))
-    response = await _complete(request, context, db, login_state, code, state, error)
+    response = await _complete(request, context, context.oidc, db, login_state, code, state, error)
     response.headers.append("Set-Cookie", clear_cookie_header(context.cookies.login, context.settings))
     return response
 
@@ -93,6 +99,7 @@ async def callback(
 async def _complete(
     request: Request,
     context: AppContext,
+    oidc: OIDCClient,
     db: Database,
     login_state: dict[str, str | None] | None,
     code: str | None,
@@ -114,8 +121,8 @@ async def _complete(
     if not code:
         return await error_page(request, 400, "Sign-in didn't finish", TRY_AGAIN)
     try:
-        id_token = await context.oidc.exchange_code(code, login_state.get("verifier") if login_state else None)
-        claims = await context.oidc.verify_id_token(id_token, nonce=nonce)
+        id_token = await oidc.exchange_code(code, login_state.get("verifier") if login_state else None)
+        claims = await oidc.verify_id_token(id_token, nonce=nonce)
     except OIDCError as exc:
         log.warning("sign-in verification failed", extra={"reason": exc.reason})
         if exc.provider_unavailable:
