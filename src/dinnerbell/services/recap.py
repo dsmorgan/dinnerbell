@@ -95,9 +95,9 @@ async def recap_household(db: AsyncSession, household: Household, *, now: dateti
 
 
 async def last_month(db: AsyncSession, actor: Member, household: Household, *, now: datetime) -> MonthlyRecap | None:
-    """Last month's recap for Stats > Household, on an install without Slack, where nothing posts it
-    (#503). None when the household ate no meals that month, or its time zone isn't valid. Built from what's
-    stored now, so an edited meal shows as edited."""
+    """Last month's recap for Stats > Household, for members who don't read the Slack channel, or
+    have none (#503). None when the household ate no meals that month, or its time zone isn't
+    valid. Built from what's stored now, so an edited meal shows as edited."""
     require_member(actor)
     try:
         zone = ZoneInfo(household.timezone)

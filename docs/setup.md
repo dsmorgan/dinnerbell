@@ -33,7 +33,7 @@ Without Slack, calls, votes, and reminders reach people as push notifications fr
 
 ### Add Slack later
 
-Do sections 1 to 7, put the values in `.env`, and recreate the service. The web app stays on. Give each member's row on **Admin** > **Members** the email on their Slack account, so that Dinnerbell [links them](members.md#link-slack-accounts). A linked member gets both Slack messages and pushes until they choose otherwise.
+Do sections 1 to 7, and add these settings to `.env`: `DINNERBELL_SLACK_BOT_TOKEN`, `DINNERBELL_SLACK_APP_TOKEN`, and `DINNERBELL_SLACK_CHANNEL`. To let people sign in with Slack too, also add `DINNERBELL_OIDC_ISSUER=https://slack.com`, `DINNERBELL_OIDC_CLIENT_ID`, `DINNERBELL_OIDC_CLIENT_SECRET`, and `DINNERBELL_SLACK_TEAM_ID`. Then recreate the service. The web app stays on. Give each member's row on **Admin** > **Members** the email on their Slack account, so that Dinnerbell [links them](members.md#link-slack-accounts). A linked member gets both Slack messages and pushes until they choose otherwise.
 
 ### Stop using Slack
 

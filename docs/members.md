@@ -105,7 +105,7 @@ While the web app is on, a member can also sign out one device on their own **Pr
 
 **Admin** > **Web app** has one switch, **Turn on the web app**, off by default ([ADR 0010](adr/0010-optional-web-app.md), spec [6.15](spec.md#615-web-app-and-push)). While it's off, members see no change.
 
-On an install without Slack, a new household starts with it on ([ADR 0015](adr/0015-optional-slack.md)). With no sign-in provider either, it's always on, because a code is the only way to sign in. Where this page mentions Slack, an install without it differs: every member is on **Web app**, with nothing to choose, whoever invites a guest can always answer for them, and last month's recap shows on **Stats** > **Household** instead of in the channel.
+On an install without Slack, a new household starts with it on ([ADR 0015](adr/0015-optional-slack.md)). With no sign-in provider either, it's always on, because a code is the only way to sign in. Where this page mentions Slack, an install without it differs: every member is on **Web app**, with nothing to choose, and whoever invites a guest can always answer for them. Last month's recap shows on **Stats** > **Household** on every install.
 
 While it's on:
 

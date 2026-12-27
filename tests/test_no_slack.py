@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from dinnerbell import main as cli
 from dinnerbell.config import Settings
@@ -58,6 +58,15 @@ def host_code(settings: Settings, clock: FakeClock, email: str = ADMIN_EMAIL) ->
             await database.close()
 
     return asyncio.run(make())
+
+
+def execute(settings: Settings, sql: str) -> None:
+    engine = create_engine(settings.sync_database_url)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(sql))
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture
@@ -112,12 +121,17 @@ def test_with_a_provider_both_ways_in_show_and_the_switch_stays(client: TestClie
     sign_in(client, provider)
     shown = page(client.get("/admin/web-app"))
     assert "Turn on the web app" in shown and "Dinnerbell sends no notifications" in shown
+    assert "Nobody hears about meals" not in page(client.get("/"))
     assert submit(client, "/admin/web-app").status_code == 303
     assert client.get("/app").status_code == 404
+    assert "Nobody hears about meals" in page(client.get("/"))
+    assert "The web app is off, so Dinnerbell sends no reminders." in page(client.get("/preferences"))
 
 
-def test_an_install_with_slack_starts_with_the_web_app_off(client: TestClient) -> None:
+def test_an_install_with_slack_starts_with_the_web_app_off(client: TestClient, provider: FakeProvider) -> None:
     assert client.get("/app").status_code == 404
+    sign_in(client, provider)
+    assert "Nobody hears about meals" not in page(client.get("/"))
 
 
 # Pages -------------------------------------------------------------------------------------------
@@ -128,6 +142,7 @@ def test_no_page_mentions_slack(admin: TestClient, migrated: Settings) -> None:
     assert "Dinnerbell sends nothing to this email" in page(admin.get("/admin/members"))
     invite(admin, "sam@example.com", "Sam")
     sam_id = member(migrated, "sam@example.com").id
+    execute(migrated, "UPDATE member SET slack_user_id = 'U0' || id, notify_via = 'slack'")  # left from before
     started = submit(admin, "/events", {"slot": "lunch", "day": "2026-10-24", "post_now": "1"})
     assert started.status_code == 303
     sam = redeem(browser(admin), admin_code(admin, sam_id))
@@ -158,7 +173,7 @@ def recap_of(client: TestClient) -> str:
 
 @codes_only
 def test_stats_shows_last_months_recap(admin: TestClient, migrated: Settings, clock: FakeClock) -> None:
-    """Nothing posts it (FR-40), so it's on the Household tab, once a month has meals."""
+    """It's on the Household tab, once a month has meals (FR-40)."""
     add_item(admin, "Siam Garden")
     web_manual(admin, migrated)
     assert recap_of(admin) == ""  # September had none
@@ -168,14 +183,14 @@ def test_stats_shows_last_months_recap(admin: TestClient, migrated: Settings, cl
     assert "Cuisines Thai" in shown and "New in the catalog Siam Garden" in shown
 
 
-def test_with_slack_the_recap_is_only_in_the_channel(
+def test_with_slack_stats_shows_the_recap_too(
     client: TestClient, provider: FakeProvider, migrated: Settings, clock: FakeClock
 ) -> None:
     sign_in(client, provider)
     add_item(client, "Siam Garden")
     web_manual(client, migrated)
     clock.advance(timedelta(days=12))
-    assert client.get("/stats/household").status_code == 200 and recap_of(client) == ""
+    assert "October in review" in recap_of(client)
 
 
 # Who Slack reaches ---------------------------------------------------------------------------------

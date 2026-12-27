@@ -391,6 +391,10 @@ def format_validation_error(error: ValidationError, secrets_dir: Path | None = N
     for item in error.errors(include_input=False, include_url=False):
         message = str(item["msg"]).removeprefix("Value error, ")
         if not item["loc"]:
+            secret = f"{ENV_PREFIX}OIDC_CLIENT_SECRET"
+            if message.startswith("The sign-in provider is only partly set") and f"{secret} " in message.split(".")[0]:
+                path = (secrets_dir or SECRETS_DIR) / secret
+                message += f" If you keep secrets in files, the client secret goes in {path}."
             lines.append(f"  - {message}")
             continue
         name = f"{ENV_PREFIX}{str(item['loc'][0]).upper()}"

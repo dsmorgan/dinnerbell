@@ -83,6 +83,7 @@ def test_a_partly_set_provider_is_refused(monkeypatch: pytest.MonkeyPatch, missi
     message = error_for(monkeypatch, **{missing: ""})
     assert f"The sign-in provider is only partly set: {missing} is not set." in message
     assert "very-secret-client-secret" not in message
+    assert ("/DINNERBELL_OIDC_CLIENT_SECRET." in message) == (missing == "DINNERBELL_OIDC_CLIENT_SECRET")
 
 
 def test_a_client_secret_in_a_file_needs_the_rest_of_the_provider(

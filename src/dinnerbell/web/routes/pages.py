@@ -14,6 +14,7 @@ from dinnerbell.config import is_test_instance
 from dinnerbell.domain.fun import fit_step
 from dinnerbell.services import event_views, feedback, fun, offers, push
 from dinnerbell.services.event_views import EventView, TodayView
+from dinnerbell.services.web_app import web_app_enabled
 from dinnerbell.web.auth import Context, Database, MaybePrincipal, Principal
 from dinnerbell.web.forms import parse_id
 from dinnerbell.web.render import render
@@ -56,6 +57,7 @@ async def today_page(db: Database, principal: Principal, view: TodayView, now: d
         "den": den,
         "greeting_fit": fit_step(f"Hi, {principal.member.display_name}"),
         "unreachable": await push.unreachable(db, principal.member),
+        "web_app_off": not await web_app_enabled(db, principal.household.id),
     } | await today_feedback(db, principal, view.events, now)
 
 

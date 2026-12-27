@@ -126,7 +126,7 @@ NOT_YOURS = (
 )
 ONLY_THE_COORDINATOR_CHOOSES = (
     "Only the call's coordinator can choose that through you, and the member doesn't coordinate it. Say so, and that "
-    "an admin can choose on the call's page or in Slack."
+    "an admin can choose on the call's page."
 )
 ONLY_THE_COORDINATOR = (
     "Only a call's coordinator can look this up, and the member doesn't coordinate that call. Say so."
@@ -144,7 +144,7 @@ NO_ROLES_OUT = "Going out has no roles and no other way. Draft it again with way
 NO_PICKUP = "Only pickup has someone who picks it up. Send pickup as the way, or an empty string for pickup."
 NO_SUCH_PLACE = (
     "The catalog has no active place or home meal by that name. Look it up with look_up_catalog_items. A new name "
-    "goes through Adjust in Slack or Change the plan on the web."
+    "goes through Change the plan on the call's page."
 )
 TWO_PLACES = "A restaurant and a home meal share that name. Send the way too: cook for the home meal."
 OFFER_NOT_A_CALL = "That's an offer, not a call. Use draft_take_back_offer for the member's own offer."

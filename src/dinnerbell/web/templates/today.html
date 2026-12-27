@@ -18,13 +18,20 @@
 <h1>Hi, {{ principal.member.display_name }}</h1>
 {% endif %}
 {% if feedback_notice and not notice_call %}<p class="alert ok" id="feedback-notice" role="status">{{ feedback_notice }}</p>{% endif %}
+{% if web_app_off and not uses_slack %}
+{#- No Slack, and an admin turned the web app off or never turned it on (#503): nothing is sent. -#}
+<section class="card nudge" id="nothing-sent" aria-labelledby="nothing-sent-heading">
+  <h2 id="nothing-sent-heading">Nobody hears about meals</h2>
+  <p>The web app is off, so Dinnerbell sends no notifications. You'll see calls only on this page. {% if principal.member.is_admin %}Turn it on in <a href="/admin/web-app">Admin &gt; Web app</a>.{% else %}An admin can turn it on.{% endif %}</p>
+</section>
+{% endif %}
 {% if unreachable %}
 {#- On Web app with no device's notifications on (#463), nothing outside these pages reaches
     them. Not dismissible: it goes when a device turns notifications on, or they choose Both. -#}
 <section class="card nudge" id="unreachable" aria-labelledby="unreachable-heading">
   <h2 id="unreachable-heading">You won't hear about meals</h2>
   <p>None of your devices has notifications on, so Dinnerbell can't tell you when a call opens or what's decided. You'll see calls only on this page.</p>
-  <p>Turn on notifications in {% if principal.member.is_guest %}<a href="/me#notifications">Settings &gt; Notifications</a>{% else %}<a href="/preferences#notify-via">Preferences &gt; Notifications</a>{% endif %}. On an iPhone or iPad, <a href="/app">get the app</a> first, because notifications work only in the app.{% if principal.member.is_member and principal.member.slack_user_id %} Or choose <strong>Both</strong> in Preferences to get Slack messages too.{% endif %}</p>
+  <p>Turn on notifications in {% if principal.member.is_guest %}<a href="/me#notifications">Settings &gt; Notifications</a>{% else %}<a href="/preferences#notify-via">Preferences &gt; Notifications</a>{% endif %}. On an iPhone or iPad, <a href="/app">get the app</a> first, because notifications work only in the app.{% if principal.member.is_member and principal.member.on_slack %} Or choose <strong>Both</strong> in Preferences to get Slack messages too.{% endif %}</p>
 </section>
 {% endif %}
 {% if guest %}
