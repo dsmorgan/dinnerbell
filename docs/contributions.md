@@ -73,7 +73,7 @@ When a meal is done, Dinnerbell announces the badges it earned in the channel, w
 
 On the first day of each month, from 9 a.m. household time, Dinnerbell posts the month before: how many meals you ate, the cuisines (and any new ones), new catalog items, a thank-you, and the badges earned. The thank-you lists who cooked, picked up, ordered, and coordinated, in name order and without counts, and thanks everyone who answered a call or pulled up a chair. It mentions no one, and names only active members. Badges are in the same order as in badge posts, as icons when Slack has the art and as text otherwise.
 
-- **Stats** > **Recap** shows members the newest six months that had meals, the newest open. Dinnerbell builds them from the meals as they are now, so a month can differ from its post if someone edited a meal since.
+- **Stats** > **Recap** shows members the newest six months that had meals, the newest open. Each month lists every badge each member earned, with its art and tier. Dinnerbell builds them from the meals as they are now, so a month can differ from its post if someone edited a meal since.
 - While the web app is on, members on **Web app** or **Both** get a push with the post, on each device with notifications on. Guests don't.
 - The recap posts once a month. If Dinnerbell was down on the first, it posts once it's back, from 9 a.m. on any day up to the seventh; after that, the month is skipped.
 - A month with no meals posts nothing.

@@ -10,7 +10,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - **Slack is optional** (#503). A household can run on the web app alone, with no Slack workspace and no sign-in provider. `dinnerbell init` asks whether you use Slack. Without it, calls, votes, and reminders reach people as push notifications, everyone signs in with a one-time code, and pages don't mention Slack. See [Set up without Slack](docs/setup.md#set-up-without-slack) and [ADR 0015](docs/adr/0015-optional-slack.md).
 - **`dinnerbell admin code EMAIL` prints a sign-in code for an admin** (#503). Run it on the host. The first admin of a household without a sign-in provider signs in with it, and an admin who can't sign in gets back in with it. The web app must be on.
-- **Stats has a Recap tab** (#507) with the last six months in review, for members who don't read the Slack channel, or have none. Past months show right away. They're built from the meals as they are now, so a month can differ from its Slack post if someone edited a meal since.
+- **Stats has a Recap tab** (#507) with the last six months in review, including the badges each member earned, for members who don't read the Slack channel, or have none. Past months show right away. They're built from the meals as they are now, so a month can differ from its Slack post if someone edited a meal since.
 - **The monthly recap sends a push** (#507) on the first of the month to members on **Web app** or **Both**, on each device with notifications on. It opens the **Recap** tab, and so does the link in the Slack post.
 
 ### Changed

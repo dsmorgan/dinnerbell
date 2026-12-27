@@ -98,6 +98,7 @@ async def recap_page(request: Request, principal: GuestOrMember, context: Contex
         "tab": "recap",
         "recaps": await recap.recent(db, principal.member, principal.household, now=context.clock()),
         "thanked_as": THANKED_AS,
+        "badge_keys": {b.name: b.key.value for b in BADGES},  # a recap holds names; the art goes by key
     }
     return await render(request, "stats.html", page)
 

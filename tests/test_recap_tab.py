@@ -18,18 +18,21 @@ from dinnerbell.config import Settings
 from dinnerbell.db.meals import household_settings
 from dinnerbell.db.push import WEB_APP_SETTING
 from dinnerbell.db.repositories import HouseholdRepository
+from dinnerbell.domain.badges import BadgeKey, Tier
 from dinnerbell.domain.events import Slot
 from dinnerbell.domain.members import NotifyVia
 from dinnerbell.services import meals, recap
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import Forbidden
 from dinnerbell.services.meals import MealInput
-from tests.conftest import sign_in
+from tests.conftest import ADMIN_EMAIL, sign_in
 from tests.support.calls import House, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
 from tests.support.web import add_item
+from tests.test_auth_flow import member
 from tests.test_badge_news import CHICAGO, NOV_1_MORNING, october, recapped
+from tests.test_badges_web import award
 from tests.test_coordinator import add_guest
 from tests.test_history_edit import web_manual
 from tests.test_push import FakeSender, device, devices, drain, queued, switch
@@ -128,6 +131,26 @@ def test_the_page_opens_the_newest_month(
     assert "October in review Together you put 1 meal on the table. Cuisines Thai" in said
     assert "New in the catalog Siam Garden" in said
     assert "in review" not in client.get("/stats/household").text
+
+
+def test_the_page_shows_every_badge_each_member_earned_that_month(
+    client: TestClient, provider: FakeProvider, migrated: Settings, clock: FakeClock
+) -> None:
+    sign_in(client, provider)
+    add_item(client, "Siam Garden")
+    web_manual(client, migrated)  # October 22
+    alex = member(migrated, ADMIN_EMAIL).id
+    everything = list(BadgeKey)  # more than the six a post names before it says "more"
+    for key in everything:
+        award(migrated, alex, key.value, Tier.BRONZE, at=datetime(2026, 10, 20, 18, tzinfo=CHICAGO))
+    award(migrated, alex, "chef", Tier.GOLD, at=datetime(2026, 10, 21, 18, tzinfo=CHICAGO))
+    award(migrated, alex, "scout", Tier.DIAMOND, at=datetime(2026, 11, 1, 0, 30, tzinfo=CHICAGO))  # November's
+    clock.advance(timedelta(days=12))
+    page = shown(client)
+    chips = re.findall(r'<span class="badge-name">(.*?)</span>', page)
+    assert chips[0] == "Chef · Gold" and len(chips) == len(everything)  # the highest tier, first and once
+    assert "Scout · Bronze" in chips and page.count("badge-svg") >= len(chips)
+    assert "Badges earned" in page and "earned badges too" not in page
 
 
 # The push ----------------------------------------------------------------------------------------
