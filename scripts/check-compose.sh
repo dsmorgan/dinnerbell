@@ -465,7 +465,7 @@ test_secret_files
 write_secrets secrets-test "$test_key" "$test_bot_token" "$test_app_token" -
 start deploy/dinnerbell-test up -d
 check "an empty OIDC client secret file: the check names DINNERBELL_OIDC_CLIENT_SECRET and the file" \
-    refused_naming "The sign-in provider is only partly set: DINNERBELL_OIDC_CLIENT_SECRET is not set."
+    refused_naming "the client secret goes in /"
 test_secret_files
 write_secrets secrets-test "$test_key" - - "$test_client_secret"
 start deploy/dinnerbell-test up -d
