@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The Stats page (FR-38, FR-40), in two tabs (#153): Yours, a person's own counts and badges, and
-for members Household, the household's totals and newest badges. Also Admin > Badges, where an
-admin sets the five tier counts of each of the three ladders (FR-43, #130).
+"""The Stats page (FR-38, FR-40), in tabs (#153): Yours, a person's own counts and badges, and
+for members Household, the household's totals and newest badges, and Recap, the last few months
+(#507). Also Admin > Badges, where an admin sets the five tier counts of each of the three ladders
+(FR-43, #130).
 
 The page never ranks anyone. A person sees their own numbers; the household list is by recency,
 with no member's count beside another's. A guest sees only their own pitching-in badges."""

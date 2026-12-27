@@ -585,6 +585,8 @@ def test_months_wrap_the_year_and_leap_february() -> None:
         (datetime(2026, 11, 1, 9, 0, tzinfo=CHICAGO), "2026-10", None),
         (datetime(2026, 11, 1, 9, 0, tzinfo=CHICAGO), "2026-11", None),  # a marker from the future: leave it
         (datetime(2026, 11, 1, 9, 0, tzinfo=CHICAGO), "2026-09", date(2026, 10, 1)),
+        (datetime(2026, 11, 2, 3, 0, tzinfo=CHICAGO), None, None),  # back at night: no push until morning
+        (datetime(2026, 11, 2, 9, 0, tzinfo=CHICAGO), None, date(2026, 10, 1)),
         (datetime(2026, 11, 7, 23, 59, tzinfo=CHICAGO), None, date(2026, 10, 1)),
         (datetime(2026, 11, 8, 0, 0, tzinfo=CHICAGO), None, None),
         (datetime(2027, 1, 1, 9, 0, tzinfo=CHICAGO), "2026-11", date(2026, 12, 1)),

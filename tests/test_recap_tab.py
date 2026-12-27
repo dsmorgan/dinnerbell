@@ -15,6 +15,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from dinnerbell.config import Settings
+from dinnerbell.db.meals import household_settings
+from dinnerbell.db.push import WEB_APP_SETTING
+from dinnerbell.db.repositories import HouseholdRepository
 from dinnerbell.domain.events import Slot
 from dinnerbell.domain.members import NotifyVia
 from dinnerbell.services import meals, recap
@@ -29,7 +32,7 @@ from tests.support.web import add_item
 from tests.test_badge_news import CHICAGO, NOV_1_MORNING, october, recapped
 from tests.test_coordinator import add_guest
 from tests.test_history_edit import web_manual
-from tests.test_push import FakeSender, device, drain, queued, switch
+from tests.test_push import FakeSender, device, devices, drain, queued, switch
 
 
 @pytest.fixture
@@ -162,7 +165,9 @@ async def test_a_recap_push_a_day_late_isnt_sent(house: House) -> None:
     house.clock.advance(timedelta(hours=25))
     sender = FakeSender()
     await drain(house, sender)
-    assert sender.sent == []
+    ((_, _, error, sent, closed),) = await queued(house)
+    assert sender.sent == [] and closed and not sent
+    assert error is not None and error.startswith("expired")
 
 
 @pytest.mark.anyio
@@ -172,6 +177,10 @@ async def test_no_push_without_meals_or_with_the_web_app_off(house: House) -> No
     house.clock.now = datetime(2026, 11, 1, 9, 0, tzinfo=CHICAGO)
     assert await recapped(house) == 0 and await queued(house) == []
     await ate(house, date(2026, 11, 1))
-    await switch(house, False)
+    async with house.sessionmaker() as db:  # the switch alone: turning it off in Admin deletes devices too
+        settings = await household_settings(db, house.household.id)
+        await HouseholdRepository(db).update_settings(house.household.id, settings | {WEB_APP_SETTING: False})
+        await db.commit()
+    assert await devices(house)
     house.clock.now = datetime(2026, 12, 1, 9, 0, tzinfo=CHICAGO)
     assert await recapped(house) == 1 and await queued(house) == []
