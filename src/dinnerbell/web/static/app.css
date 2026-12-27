@@ -1009,6 +1009,10 @@ fieldset.card > .field + .small, fieldset.card > .alert + * { margin-top: 0.35re
 .recap { margin: 0; display: grid; gap: 0.5rem; }
 .recap dt { color: var(--muted); font-size: 0.875rem; }
 .recap dd { margin: 0; overflow-wrap: anywhere; }
+/* Each member's name on its own line, then their badges, wrapping as whole pieces. */
+.recap-badges { gap: 0.75rem; }
+.recap-badges li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
+.recap-badges strong { flex: 1 0 100%; overflow-wrap: anywhere; }
 /* Admin > Health (#339): its status values are words, so they wrap on a phone and keep to the right. */
 .counts.health dd { text-align: right; overflow-wrap: anywhere; }
 .log-list { list-style: none; padding: 0; margin: 0 0 0.5rem; }

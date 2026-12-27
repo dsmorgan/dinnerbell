@@ -48,8 +48,14 @@
     {% if recap.first_cuisines %}<div><dt>New to you</dt><dd>{{ recap.first_cuisines|join(", ") }}</dd></div>{% endif %}
     {% if recap.new_items %}<div><dt>New in the catalog</dt><dd>{{ recap.new_item_names|join(", ") }}{% if recap.new_items > recap.new_item_names|length %}, and {{ recap.new_items - recap.new_item_names|length }} more{% endif %}</dd></div>{% endif %}
     {% for group in recap.thanks %}<div><dt>{{ thanked_as[group.kind] }}</dt><dd>{{ group.people|map(attribute="name")|join(", ") }}{% if group.more %}, and {{ group.more }} more{% endif %}</dd></div>{% endfor %}
-    {% if recap.badges %}<div><dt>Badges earned by</dt><dd>{% for n in recap.badges %}{{ n.person.name }}{% if not loop.last %}, {% endif %}{% endfor %}{% if recap.more_badges %}, and {{ recap.more_badges }} more{% endif %}</dd></div>{% endif %}
   </dl>
+  {% if recap.badges %}
+  <h3>Badges earned</h3>
+  <ul class="badge-list recap-badges">
+    {% for news in recap.badges %}<li><strong>{{ news.person.name }}</strong> {% for badge in news.badges + news.rest %}{{ badge_chip(badge_keys[badge.name], badge.tier|lower) }} {% endfor %}</li>{% endfor %}
+  </ul>
+  {% if recap.more_badges %}<p class="small muted">{{ recap.more_badges }} more {{ "member" if recap.more_badges == 1 else "members" }} earned badges too.</p>{% endif %}
+  {% endif %}
 </details>
 {% else %}
 <section class="card"><p>No recap yet. On the first of each month, the month before shows here, once it has a meal.</p></section>
