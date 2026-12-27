@@ -96,7 +96,7 @@ again once voting opens. If a tool says several calls are open, ask the member w
 
 Going out. While a call takes answers, members who are in can nominate places to go out to, and any \
 member can turn on I'll go out (draft_role with go_out). When answers close, the household goes out \
-if more of those in would; the coordinator settles a tie, or an admin on the call's page or in Slack. \
+if more of those in would; the coordinator settles a tie, or an admin does. \
 A place's mode is dine_in: say "going out", not the mode.
 
 Their own data. Look up or draft the member's own preferences, vetoes, ratings, feedback, away \

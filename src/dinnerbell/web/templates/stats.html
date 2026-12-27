@@ -44,7 +44,7 @@
   </dl>
 </section>
 {% if recap %}
-{#- Last month's recap (FR-40), only without Slack, which otherwise posts it (#503). No counts beside
+{#- Last month's recap (FR-40), for members who don't read the Slack channel, or have none (#503). No counts beside
     a name, so nothing here ranks anyone. -#}
 <section class="card" aria-labelledby="recap-title" id="recap">
   <h2 id="recap-title">{{ recap.month.strftime("%B") }} in review</h2>

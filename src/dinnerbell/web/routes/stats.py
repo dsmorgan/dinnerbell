@@ -76,10 +76,8 @@ async def household_stats_page(request: Request, principal: GuestOrMember, conte
     follows a channel post's Stats link gets their own badges instead (#153)."""
     if principal.member.is_guest:
         return RedirectResponse("/stats", status_code=303)
-    # Slack posts the monthly recap in the channel. Without Slack, this page is its only place (#503).
-    last_month = None
-    if not context.settings.uses_slack:
-        last_month = await recap.last_month(db, principal.member, principal.household, now=context.clock())
+    # Slack also posts the recap in the channel, but a member on the web app may never look there (#503).
+    last_month = await recap.last_month(db, principal.member, principal.household, now=context.clock())
     page: dict[str, Any] = {
         "guest": False,
         "tab": "household",

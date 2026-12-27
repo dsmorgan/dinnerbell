@@ -10,7 +10,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - **Slack is optional** (#503). A household can run on the web app alone, with no Slack workspace and no sign-in provider. `dinnerbell init` asks whether you use Slack. Without it, calls, votes, and reminders reach people as push notifications, everyone signs in with a one-time code, and pages don't mention Slack. See [Set up without Slack](docs/setup.md#set-up-without-slack) and [ADR 0015](docs/adr/0015-optional-slack.md).
 - **`dinnerbell admin code EMAIL` prints a sign-in code for an admin** (#503). Run it on the host. The first admin of a household without a sign-in provider signs in with it, and an admin who can't sign in gets back in with it. The web app must be on.
-- **Stats > Household shows last month's recap on an install without Slack** (#503), where no channel gets it.
+- **Stats > Household shows last month's recap** (#503), so members who don't read the Slack channel, or have none, see it too. It's built from the meals as they are now, so it can differ from the post if someone edited one since.
 
 ### Changed
 
@@ -19,7 +19,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ### Upgrade notes
 
-- Back up first, as always. No migrations. If you use Slack, change nothing: Dinnerbell works as before (#503).
+- Back up first, as always. No migrations. If you use Slack, change nothing (#503).
 - To stop using Slack, follow [Stop using Slack](docs/setup.md#stop-using-slack), which has everyone turn on notifications first (#503).
 - If you script `dinnerbell init`, it asks one more question, right after the hostname: whether you use Slack (#503). Enter keeps `yes`.
 

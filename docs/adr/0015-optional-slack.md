@@ -25,7 +25,7 @@ One gap was real: codes come from an admin, and the first admin had no way in wi
 
 **Without Slack, everyone is on the web app.** A Slack link and a **Notifications** choice left from before stay stored but don't count, so a member who chose **Slack** gets pushes instead of silence. If Slack comes back, so do the link and the choice.
 
-**Pages don't mention Slack to a household that doesn't use it.** The monthly recap, which only Slack posts, shows on **Stats** > **Household** instead. Badge posts and schedule changes get no new place: Stats and Schedule already show them.
+**Pages don't mention Slack to a household that doesn't use it.** The monthly recap, which only Slack posted, also shows on **Stats** > **Household**, on every install: a member on the web app may not read the channel. Badge posts and schedule changes get no new place: Stats and Schedule already show them.
 
 ## Reasoning
 
@@ -36,8 +36,8 @@ One gap was real: codes come from an admin, and the first admin had no way in wi
 
 ## Consequences
 
-- An install with Slack behaves as before. No migration.
-- Without Slack, a member who hasn't turned on notifications hears nothing. **Today** already tells them so, and there's no channel to fall back on.
+- An install with Slack behaves as before, apart from the recap on Stats. No migration.
+- Without Slack, a member who hasn't turned on notifications hears nothing. **Today** tells them so, and there's no channel to fall back on. It also says when the web app is off and nothing is sent.
 - Without a provider, an admin gives each member their first code, and another when a phone loses its sign-in. A signed-in member can make their own for a second device.
 - If the only admin is signed out, getting back in takes a shell on the host.
 - Web push on an iPhone still needs the Home Screen install, which is the reason ADR 0001 gave for Slack. Slack stays supported for households that prefer it.

@@ -122,7 +122,7 @@ def state(ctx: CallContext, actor: Member, *, label: Labeler) -> dict[str, Any] 
         return {
             "result": f"The answers tied. The household waits for a choice: {GO_OUT} or {STAY_IN}.",
             "coordinator": label(chooser) if chooser is not None else "nobody",
-            "who_chooses": "the coordinator, or any admin on the call's page or in Slack",
+            "who_chooses": "the coordinator, or any admin on the call's page",
             "you_can_choose_here": is_coordinator(event, actor),
             "choose_by": clock(due.astimezone(ctx.zone).time()) if due is not None else None,
             "if_nobody_chooses": "the household goes out",

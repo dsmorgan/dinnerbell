@@ -292,7 +292,9 @@ async def _deliver(
         await db.commit()
         result.skipped += 1
         # A member nobody has linked to Slack may not know they get nothing outside the web pages.
-        level = logging.WARNING if on_web_app.slack_user_id is None else logging.INFO
+        # Without Slack, that's everyone, as expected (#503).
+        unlinked = on_web_app.slack_user_id is None and not on_web_app.slack_off
+        level = logging.WARNING if unlinked else logging.INFO
         log.log(level, "notification closed", extra=_about(entry, note=SKIPPED_WEB_APP, recipient_id=on_web_app.id))
         return True
     if clock() - entry.updated_at > MAX_AGE:
