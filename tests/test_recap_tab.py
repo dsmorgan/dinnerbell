@@ -25,7 +25,7 @@ from dinnerbell.services import meals, recap
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import Forbidden
 from dinnerbell.services.meals import MealInput
-from tests.conftest import ADMIN_EMAIL, sign_in
+from tests.conftest import ADMIN_EMAIL, invite, sign_in
 from tests.support.calls import House, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
@@ -145,11 +145,15 @@ def test_the_page_shows_every_badge_each_member_earned_that_month(
         award(migrated, alex, key.value, Tier.BRONZE, at=datetime(2026, 10, 20, 18, tzinfo=CHICAGO))
     award(migrated, alex, "chef", Tier.GOLD, at=datetime(2026, 10, 21, 18, tzinfo=CHICAGO))
     award(migrated, alex, "scout", Tier.DIAMOND, at=datetime(2026, 11, 1, 0, 30, tzinfo=CHICAGO))  # November's
+    assert invite(client, "kim@example.com", "Kim").status_code == 303
+    kim = member(migrated, "kim@example.com").id
+    award(migrated, kim, "gambler", Tier.FIRST, at=datetime(2026, 10, 20, 18, tzinfo=CHICAGO))
     clock.advance(timedelta(days=12))
     page = shown(client)
     chips = re.findall(r'<span class="badge-name">(.*?)</span>', page)
-    assert chips[0] == "Chef · Gold" and len(chips) == len(everything)  # the highest tier, first and once
-    assert "Scout · Bronze" in chips and page.count("badge-svg") >= len(chips)
+    assert chips[0] == "Chef · Gold" and len(chips) == len(everything) + 1  # the highest tier, first and once
+    assert "Scout · Bronze" in chips and page.count('<svg class="badge-svg ') == len(chips)
+    assert re.findall(r"<li><strong>Kim</strong>.*?</li>", page, re.S)[0].count("badge-name") == 1
     assert "Badges earned" in page and "earned badges too" not in page
 
 
