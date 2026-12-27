@@ -401,14 +401,13 @@ async def _checked(db: AsyncSession, queued: QueuedPush, now: datetime) -> Notif
         notification = current
     else:
         event_info = getattr(notification, "event", None)
-        if event_info is None:  # pragma: no cover - every channel post that pushes has an event
-            return notification
-        event = await EventRepository(db).get(event_info.household_id, event_info.id)
-        reason = push.channel_post_stale(
-            queued.kind, event_info, event.state if event else None, event.run if event else None
-        )
-        if reason is not None:
-            return reason
+        if event_info is not None:  # the monthly recap (#507) is about no call, so only its age counts
+            event = await EventRepository(db).get(event_info.household_id, event_info.id)
+            reason = push.channel_post_stale(
+                queued.kind, event_info, event.state if event else None, event.run if event else None
+            )
+            if reason is not None:
+                return reason
     return EXPIRED if now - queued.created_at > MAX_AGE else notification
 
 

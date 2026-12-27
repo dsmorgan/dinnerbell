@@ -73,7 +73,7 @@ def answer_check(browser: Browser) -> None:
 
 def test_today_a_call_history_and_stats_check_and_the_rest_dont(admin: TestClient) -> None:
     event_id = start(admin)
-    for path in ("/", f"/events/{event_id}", "/history", "/stats", "/stats/household"):
+    for path in ("/", f"/events/{event_id}", "/history", "/stats", "/stats/household", "/stats/recap"):
         assert MARK in admin.get(path).text, path
     for path in ("/preferences", "/catalog", "/schedule", "/admin/members", "/admin/web-app"):
         assert MARK not in admin.get(path).text, path

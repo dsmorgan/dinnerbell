@@ -298,7 +298,7 @@ def test_stats_has_a_yours_tab_and_a_household_tab(house: Settings, client: Test
     mine = page(client.get("/stats"))
     tabs = mine[mine.index('<nav class="tabs" aria-label="Stats">') :].split("</nav>", 1)[0]
     assert '<a href="/stats" aria-current="page">Yours</a>' in tabs
-    assert '<a href="/stats/household">Household</a>' in tabs
+    assert '<a href="/stats/household">Household</a>' in tabs and '<a href="/stats/recap">Recap</a>' in tabs
     assert "Newly earned" in mine and "Your badges" in mine and "Your counts" in mine
     assert "house-title" not in mine and "lately-title" not in mine
     household = page(client.get("/stats/household"))

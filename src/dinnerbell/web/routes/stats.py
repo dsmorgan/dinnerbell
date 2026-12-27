@@ -71,21 +71,32 @@ async def stats_page(request: Request, principal: GuestOrMember, context: Contex
 
 
 @router.get("/stats/household")
-async def household_stats_page(request: Request, principal: GuestOrMember, context: Context, db: Database) -> Response:
+async def household_stats_page(request: Request, principal: GuestOrMember, db: Database) -> Response:
     """The Household tab, for members: the household's totals and its newest badges. A guest who
     follows a channel post's Stats link gets their own badges instead (#153)."""
     if principal.member.is_guest:
         return RedirectResponse("/stats", status_code=303)
-    # Slack also posts the recap in the channel, but a member on the web app may never look there (#503).
-    last_month = await recap.last_month(db, principal.member, principal.household, now=context.clock())
     page: dict[str, Any] = {
         "guest": False,
         "tab": "household",
-        "recap": last_month,
-        "thanked_as": THANKED_AS,
         "household": await stats.household_stats(db, principal.member),
         "kind_labels": HOUSEHOLD_LABELS,
         "tz": principal.household.timezone,
+    }
+    return await render(request, "stats.html", page)
+
+
+@router.get("/stats/recap")
+async def recap_page(request: Request, principal: GuestOrMember, context: Context, db: Database) -> Response:
+    """The Recap tab, for members (#507): the last months in review, newest first. The recap's
+    push and Slack post link here. A guest gets their own badges instead, as on Household."""
+    if principal.member.is_guest:
+        return RedirectResponse("/stats", status_code=303)
+    page: dict[str, Any] = {
+        "guest": False,
+        "tab": "recap",
+        "recaps": await recap.recent(db, principal.member, principal.household, now=context.clock()),
+        "thanked_as": THANKED_AS,
     }
     return await render(request, "stats.html", page)
 

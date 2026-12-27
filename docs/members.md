@@ -105,7 +105,7 @@ While the web app is on, a member can also sign out one device on their own **Pr
 
 **Admin** > **Web app** has one switch, **Turn on the web app**, off by default ([ADR 0010](adr/0010-optional-web-app.md), spec [6.15](spec.md#615-web-app-and-push)). While it's off, members see no change.
 
-On an install without Slack, a new household starts with it on ([ADR 0015](adr/0015-optional-slack.md)). With no sign-in provider either, it's always on, because a code is the only way to sign in. Where this page mentions Slack, an install without it differs: every member is on **Web app**, with nothing to choose, and whoever invites a guest can always answer for them. Last month's recap shows on **Stats** > **Household** on every install.
+On an install without Slack, a new household starts with it on ([ADR 0015](adr/0015-optional-slack.md)). With no sign-in provider either, it's always on, because a code is the only way to sign in. Where this page mentions Slack, an install without it differs: every member is on **Web app**, with nothing to choose, and whoever invites a guest can always answer for them. The [monthly recap](contributions.md#the-monthly-recap) shows on **Stats** > **Recap** on every install.
 
 While it's on:
 
@@ -197,7 +197,7 @@ Changing `DINNERBELL_SECRET_KEY` ends every unused code. If more than 200 wrong 
 
 ### Turn notifications on or off
 
-If you're on **Web app** or **Both**, you get a push on each device where you turned notifications on. Pushes cover each direct message Slack would send you, such as a reminder, "You're cooking", or a new meal time; a call opening, voting opening, a shuffle (unless you shuffled), the decision, a call off, and a call that ends with everyone on their own (if you were in or maybe); and an offer posted for a meal, unless you made it or are away that day. The monthly recap, badges, and schedule changes don't push. Turning off **Send me reminders** on **Preferences** stops reminder pushes too. A tap opens the call's page, or the offer's. Guests get fewer, and only about calls they're invited to; see [A guest's notifications](#a-guests-notifications).
+If you're on **Web app** or **Both**, you get a push on each device where you turned notifications on. Pushes cover each direct message Slack would send you, such as a reminder, "You're cooking", or a new meal time; a call opening, voting opening, a shuffle (unless you shuffled), the decision, a call off, and a call that ends with everyone on their own (if you were in or maybe); and an offer posted for a meal, unless you made it or are away that day. On the first of the month, the [monthly recap](contributions.md#the-monthly-recap) pushes too. Badges and schedule changes don't. Turning off **Send me reminders** on **Preferences** stops reminder pushes too. A tap opens the call's page, the offer's, or, for the recap, **Stats** > **Recap**. Guests get fewer, and only about calls they're invited to; see [A guest's notifications](#a-guests-notifications).
 
 On an iPhone or iPad (iOS 16.4 or later), notifications work only in the app on the Home Screen, not in Safari:
 

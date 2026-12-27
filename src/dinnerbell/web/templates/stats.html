@@ -2,13 +2,14 @@
 {% set page_check = true %}
 {% extends "base.html" %}
 {% from "_badge.html" import badge_chip, badge_row %}
-{% block title %}{% if tab == "household" %}Household stats{% else %}Stats{% endif %}{% endblock %}
+{% block title %}{% if tab == "household" %}Household stats{% elif tab == "recap" %}Recap{% else %}Stats{% endif %}{% endblock %}
 {% block content %}
 {% if not guest %}
-{#- Two tabs, like Admin's (#153): your own standing, and the household's news. -#}
+{#- Tabs, like Admin's (#153): your own standing, the household's news, and its months in review. -#}
 <nav class="tabs" aria-label="Stats">
   <a href="/stats"{% if tab == "mine" %} aria-current="page"{% endif %}>Yours</a>
   <a href="/stats/household"{% if tab == "household" %} aria-current="page"{% endif %}>Household</a>
+  <a href="/stats/recap"{% if tab == "recap" %} aria-current="page"{% endif %}>Recap</a>
 </nav>
 {% endif %}
 <h1>Stats</h1>
@@ -35,19 +36,12 @@
   </dl>
 </section>
 {% if not guest %}<p class="small muted">The household's totals and everyone's newest badges are on the <a href="/stats/household">Household</a> tab.</p>{% endif %}
-{% else %}
-<section class="card" aria-labelledby="house-title">
-  <h2 id="house-title">The household</h2>
-  <p>{{ household.meals }} {{ "meal" if household.meals == 1 else "meals" }} on record, and {{ household.badges_earned }} {{ "badge" if household.badges_earned == 1 else "badges" }} earned together.</p>
-  <dl class="counts">
-    {% for kind, label in kind_labels.items() %}{% if household.totals.get(kind) %}<div><dt>{{ label }}</dt><dd>{{ household.totals[kind] }}</dd></div>{% endif %}{% endfor %}
-  </dl>
-</section>
-{% if recap %}
-{#- Last month's recap (FR-40), for members who don't read the Slack channel, or have none (#503). No counts beside
-    a name, so nothing here ranks anyone. -#}
-<section class="card" aria-labelledby="recap-title" id="recap">
-  <h2 id="recap-title">{{ recap.month.strftime("%B") }} in review</h2>
+{% elif tab == "recap" %}
+{#- The months in review (FR-40, #507), as Slack posts them. No counts beside a name, so nothing here
+    ranks anyone. The newest month is open. -#}
+{% for recap in recaps %}
+<details class="card" id="recap-{{ recap.month.strftime("%Y-%m") }}"{% if loop.first %} open{% endif %}>
+  <summary><h2>{{ recap.month.strftime("%B" if recap.month.year == recaps[0].month.year else "%B %Y") }} in review</h2></summary>
   <p>Together you put {{ recap.meals }} {{ "meal" if recap.meals == 1 else "meals" }} on the table.</p>
   <dl class="recap">
     {% if recap.cuisines %}<div><dt>Cuisines</dt><dd>{{ recap.cuisines|join(", ") }}</dd></div>{% endif %}
@@ -56,9 +50,19 @@
     {% for group in recap.thanks %}<div><dt>{{ thanked_as[group.kind] }}</dt><dd>{{ group.people|map(attribute="name")|join(", ") }}{% if group.more %}, and {{ group.more }} more{% endif %}</dd></div>{% endfor %}
     {% if recap.badges %}<div><dt>Badges earned by</dt><dd>{% for n in recap.badges %}{{ n.person.name }}{% if not loop.last %}, {% endif %}{% endfor %}{% if recap.more_badges %}, and {{ recap.more_badges }} more{% endif %}</dd></div>{% endif %}
   </dl>
-  <p class="small muted">Thank you to everyone who pitched in, answered a call, or pulled up a chair.</p>
+</details>
+{% else %}
+<section class="card"><p>No recap yet. On the first of each month, the month before shows here, once it has a meal.</p></section>
+{% endfor %}
+{% if recaps %}<p class="small muted">Thank you to everyone who pitched in, answered a call, or pulled up a chair.</p>{% endif %}
+{% else %}
+<section class="card" aria-labelledby="house-title">
+  <h2 id="house-title">The household</h2>
+  <p>{{ household.meals }} {{ "meal" if household.meals == 1 else "meals" }} on record, and {{ household.badges_earned }} {{ "badge" if household.badges_earned == 1 else "badges" }} earned together.</p>
+  <dl class="counts">
+    {% for kind, label in kind_labels.items() %}{% if household.totals.get(kind) %}<div><dt>{{ label }}</dt><dd>{{ household.totals[kind] }}</dd></div>{% endif %}{% endfor %}
+  </dl>
 </section>
-{% endif %}
 <section class="card" aria-labelledby="lately-title">
   <h2 id="lately-title">Newly earned</h2>
   {% if household.recent %}

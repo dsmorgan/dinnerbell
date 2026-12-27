@@ -16,7 +16,8 @@ less. A month with no meals posts nothing (the marker still moves on), because "
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
+from collections.abc import Sequence
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -29,6 +30,7 @@ from dinnerbell.db.outbox import OutboxRepository
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain.contributions import Kind
 from dinnerbell.domain.household import Household
+from dinnerbell.domain.meals import MealLog
 from dinnerbell.domain.members import Member
 from dinnerbell.domain.notifications import MonthlyRecap, PersonInfo, ThanksGroup
 from dinnerbell.domain.recap import (
@@ -50,6 +52,8 @@ log = logging.getLogger(__name__)
 _BAD_ZONES: set[int] = set()
 """Households whose time zone is invalid and have been warned about, so a tick doesn't log it every 30 seconds."""
 
+SHOWN_MONTHS = 6
+"""How many months Stats > Recap shows."""
 THANKED = (Kind.COOKED, Kind.PICKED_UP, Kind.ORDERED, Kind.COORDINATED)
 
 
@@ -94,22 +98,32 @@ async def recap_household(db: AsyncSession, household: Household, *, now: dateti
     return recap is not None
 
 
-async def last_month(db: AsyncSession, actor: Member, household: Household, *, now: datetime) -> MonthlyRecap | None:
-    """Last month's recap for Stats > Household, for members who don't read the Slack channel, or
-    have none (#503). None when the household ate no meals that month, or its time zone isn't
-    valid. Built from what's stored now, so an edited meal shows as edited."""
+async def recent(
+    db: AsyncSession, actor: Member, household: Household, *, now: datetime, limit: int = SHOWN_MONTHS
+) -> list[MonthlyRecap]:
+    """The newest ``limit`` finished months that had meals, newest first, for Stats > Recap (#507).
+    Empty when there are none, or the household's time zone isn't valid. Built from what's stored
+    now, so an edited meal shows as edited, and can differ from what Slack posted."""
     require_member(actor)
     try:
         zone = ZoneInfo(household.timezone)
     except (ZoneInfoNotFoundError, ValueError, KeyError):
-        return None
-    return await build(db, household.id, previous_month(now.astimezone(zone).date()), zone)
+        return []
+    last = previous_month(now.astimezone(zone).date())
+    meals = await MealLogRepository(db).between(household.id, None, next_month(last) - timedelta(days=1))
+    months = sorted({m.day.replace(day=1) for m in meals}, reverse=True)[:limit]
+    found = [await build(db, household.id, month, zone, meals) for month in months]
+    return [recap for recap in found if recap is not None]
 
 
-async def build(db: AsyncSession, household_id: int, month: date, zone: ZoneInfo) -> MonthlyRecap | None:
-    """``month``'s recap, or None when the household ate no meals that month."""
+async def build(
+    db: AsyncSession, household_id: int, month: date, zone: ZoneInfo, meals: Sequence[MealLog] | None = None
+) -> MonthlyRecap | None:
+    """``month``'s recap, or None when the household ate no meals that month. ``meals`` is every
+    meal up to the month's end or later, when the caller has read them already."""
     first, after = month, next_month(month)
-    meals = await MealLogRepository(db).between(household_id, None, after)  # newest first
+    if meals is None:
+        meals = await MealLogRepository(db).between(household_id, None, after)
     this_month = [m for m in meals if first <= m.day < after]
     if not this_month:
         return None
@@ -139,4 +153,5 @@ async def build(db: AsyncSession, household_id: int, month: date, zone: ZoneInfo
         thanks=tuple(thanks),
         badges=tuple(news),
         more_badges=more_badges,
+        audience=tuple(PersonInfo(m, member.display_name) for m, member in by_name if member.is_member),
     )

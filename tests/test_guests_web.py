@@ -47,6 +47,7 @@ GUEST_ROUTES = {
     ("HEAD", "/"),
     ("GET", "/me"),
     ("GET", "/stats"),  # a guest's own badges (#15)
+    ("GET", "/stats/recap"),  # as below
     ("GET", "/stats/household"),  # sends a guest to /stats: channel posts link it (#153)
     ("POST", "/me"),
     ("POST", "/me/fun"),  # fun mode on or off for themselves (#153)
