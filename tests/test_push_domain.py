@@ -62,13 +62,13 @@ def test_every_kind_is_classified_on_purpose() -> None:
         "event_cancelled",
         "call_abandoned",  # a member without Slack hears there's no vote coming (#332)
         "offer_posted",  # and about an offer before it closes
+        "monthly_recap",  # and the month in review (#507)
     } == push.CHANNEL_PUSHES
     for kind in push.DIRECT_PUSHES:
         cls = note.NOTIFICATION_TYPES[kind]
         assert "recipient_id" in dir(cls) and kind not in push.CHANNEL_PUSHES, kind
     for kind in (
         "badges_earned",
-        "monthly_recap",
         "schedule_changed",
         "call_updated",
         "offer_full",
@@ -103,6 +103,17 @@ def test_channel_posts_push_to_the_members_they_concern() -> None:
     assert push.audience(on_own) == (KIM.id, LEE.id)  # everyone who was in or maybe
     offered = note.OfferPosted(EVENT, OFFER, audience=(KIM, SAM, LEE))
     assert push.audience(offered) == (SAM.id, LEE.id)  # never whoever offered it
+    month = note.MonthlyRecap(1, date(2026, 11, 1), 24, audience=(KIM, SAM))
+    assert push.audience(month) == (KIM.id, SAM.id)
+    assert push.audience(note.MonthlyRecap(1, date(2026, 11, 1), 24)) == ()  # a row from before audience
+
+
+def test_the_recaps_push_says_the_month_and_opens_its_tab() -> None:
+    said = push.message(note.MonthlyRecap(1, date(2026, 11, 1), 24, audience=(KIM,)), NOW)
+    assert said == push.PushMessage(
+        "November in review", "Together you put 24 meals on the table. See the recap.", "/stats/recap"
+    )
+    assert "1 meal on" in push.message(note.MonthlyRecap(1, date(2026, 11, 1), 1), NOW).body
 
 
 def test_only_active_members_on_the_web_app_or_both_want_pushes() -> None:
@@ -299,6 +310,7 @@ SAMPLES: dict[str, note.Notification] = {
         note.AssignmentCancelled(EVENT, KIM, (AssignmentRole.COOK,), DECISION, cancelled_by=SAM),
         note.CallAbandoned(ON_OWN, EndReason.TOO_FEW, 1, audience=(KIM,)),
         note.OfferPosted(OFFERED, SAMS_OFFER, audience=(KIM, SAM)),
+        note.MonthlyRecap(1, date(2026, 10, 1), 24, audience=(KIM,)),
         note.GoingOutNominated(EVENT, KIM, SAM, "Taco Place", 1),
         note.GoingOutToChoose(EVENT, KIM, NOW + timedelta(minutes=15), 2),
         note.GoingOutNoPlace(EVENT, KIM),

@@ -58,6 +58,7 @@ CHANNEL_PUSHES = frozenset(
         note.EventCancelled.kind,
         note.CallAbandoned.kind,
         note.OfferPosted.kind,
+        note.MonthlyRecap.kind,  # #507: a member on the web app may never read the channel
     }
 )
 """Channel posts that push to the web-app members they concern."""
@@ -70,9 +71,8 @@ NOT_PUSHED_KINDS = frozenset(
         note.DecisionUpdated.kind,
         note.OfferUpdated.kind,
         note.CallDiscarded.kind,
-        # Badge posts, the recap, and schedule changes: nobody acts on them from a phone.
+        # Badge posts and schedule changes: nobody acts on them from a phone.
         note.BadgesEarned.kind,
-        note.MonthlyRecap.kind,
         note.ScheduleChanged.kind,
         # Direct messages about offers, which aren't calls a phone acts on.
         note.OfferFull.kind,
@@ -115,7 +115,7 @@ def audience(notification: note.Notification) -> tuple[int, ...]:
     opening and the decision: everyone in. A shuffle: everyone in but whoever shuffled. A call
     off: everyone in or maybe, and the coordinator, but not whoever called it off. Everyone on
     their own: everyone who was in or maybe. An offer: every member it's offered to, never the
-    offerer."""
+    offerer. The monthly recap: every member."""
     if notification.kind not in PUSHED_KINDS:
         return ()
     if notification.kind in DIRECT_PUSHES:
@@ -144,7 +144,9 @@ def audience(notification: note.Notification) -> tuple[int, ...]:
         people = notification.audience
     elif isinstance(notification, note.OfferPosted):
         people = tuple(p for p in notification.audience if p.id != notification.offer.offerer.id)
-    else:  # pragma: no cover - CHANNEL_PUSHES names only the seven above
+    elif isinstance(notification, note.MonthlyRecap):
+        people = notification.audience
+    else:  # pragma: no cover - CHANNEL_PUSHES names only the eight above
         raise ValueError(f"no audience for {notification.kind}")
     return tuple(dict.fromkeys(p.id for p in people))
 
@@ -345,6 +347,8 @@ MAX_TTL = timedelta(hours=24)
 TOPIC_LENGTH = 24
 """Characters of base64url: 18 bytes of SHA-256, inside RFC 8030's 32."""
 
+RECAP_PATH = "/stats/recap"
+
 _ROLE_WORDS = {
     AssignmentRole.COOK: "cooking",
     AssignmentRole.PICKUP: "picking up",
@@ -421,7 +425,8 @@ def message(
     notification: note.Notification, now: datetime, *, coordinating: bool = False, to: int | None = None
 ) -> PushMessage:
     """What a push of ``notification`` says: the meal, the time, and what to do. A tap opens the
-    call's page. Every kind in ``PUSHED_KINDS`` has its own words; any other raises ValueError.
+    call's page, or, for the monthly recap, Stats > Recap. Every kind in
+    ``PUSHED_KINDS`` has its own words; any other raises ValueError.
 
     Most of the text is fixed, but a push can carry two things people typed: a catalog item's
     name (a decision, an offer, an assignment, a change of place or meal time, a feedback
@@ -438,8 +443,12 @@ def message(
         return PushMessage(
             "A guest joined", f"{notification.guest.name} joined. Keep or remove them.", "/admin/members"
         )
+    if isinstance(notification, note.MonthlyRecap):
+        together = "1 meal" if notification.meals == 1 else f"{notification.meals} meals"
+        body = f"Together you put {together} on the table. See the recap."
+        return PushMessage(f"{notification.month:%B} in review", body, RECAP_PATH)
     if notification.kind not in PUSHED_KINDS or isinstance(
-        notification, note.ScheduleChanged | note.BadgesEarned | note.MonthlyRecap | note.LinkNeeded
+        notification, note.ScheduleChanged | note.BadgesEarned | note.LinkNeeded
     ):
         raise ValueError(f"{notification.kind} doesn't push")
     event = notification.event
@@ -593,7 +602,7 @@ def topic_for(notification: note.Notification) -> str | None:
     if notification.kind not in CHANNEL_PUSHES:
         return None
     event = getattr(notification, "event", None)
-    if not isinstance(event, note.EventInfo):  # pragma: no cover - every channel post has an event
+    if not isinstance(event, note.EventInfo):  # the monthly recap, about no call
         return None
     return topic(event.household_id, event.id, event.run)
 

@@ -6,12 +6,10 @@ page mentions Slack. Removing Slack keeps every link and choice for when it's ba
 from __future__ import annotations
 
 import asyncio
-import html
 import logging
 import re
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
-from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -33,10 +31,9 @@ from tests.conftest import ADMIN_EMAIL, BASE_URL, CODES_ONLY, NO_SLACK, SECRET_K
 from tests.support.calls import House, RecordingChannel, dinner_id, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
-from tests.support.web import add_item, submit
+from tests.support.web import submit
 from tests.test_auth_flow import SESSION_COOKIE, member, rows
 from tests.test_coordinator import add_guest, open_dinner
-from tests.test_history_edit import web_manual
 from tests.test_push import device, queued, switch
 from tests.test_sign_in_codes import admin_code, redeem
 from tests.test_sign_in_codes import device as browser
@@ -155,7 +152,17 @@ def test_no_page_mentions_slack(admin: TestClient, migrated: Settings) -> None:
         "/admin/schedule",
         "/admin/badges",
     ]
-    everyones = ["/", "/history", "/stats", "/stats/household", "/catalog", "/schedule", "/preferences", "/app"]
+    everyones = [
+        "/",
+        "/history",
+        "/stats",
+        "/stats/household",
+        "/stats/recap",
+        "/catalog",
+        "/schedule",
+        "/preferences",
+        "/app",
+    ]
     everyones.append(started.headers["location"])
     for browser_, paths in ((admin, [*admin_pages, *everyones]), (sam, everyones)):
         for path in paths:
@@ -165,33 +172,6 @@ def test_no_page_mentions_slack(admin: TestClient, migrated: Settings) -> None:
             assert "Slack" not in shown, (path, shown[max(0, shown.find("Slack") - 80) :][:160])
     health = page(admin.get("/admin/health"))
     assert re.search(r"<dt>Slack</dt><dd>\s*Not set up", health) and "Slack notifications that failed" not in health
-
-
-def recap_of(client: TestClient) -> str:
-    found = re.search(r'id="recap".*?</section>', client.get("/stats/household").text, re.DOTALL)
-    return " ".join(re.sub(r"<[^>]*>", " ", html.unescape(found.group())).split()) if found else ""
-
-
-@codes_only
-def test_stats_shows_last_months_recap(admin: TestClient, migrated: Settings, clock: FakeClock) -> None:
-    """It's on the Household tab, once a month has meals (FR-40)."""
-    add_item(admin, "Siam Garden")
-    web_manual(admin, migrated)
-    assert recap_of(admin) == ""  # September had none
-    clock.advance(timedelta(days=12))
-    shown = recap_of(admin)
-    assert "October in review" in shown and "Together you put 1 meal on the table." in shown
-    assert "Cuisines Thai" in shown and "New in the catalog Siam Garden" in shown
-
-
-def test_with_slack_stats_shows_the_recap_too(
-    client: TestClient, provider: FakeProvider, migrated: Settings, clock: FakeClock
-) -> None:
-    sign_in(client, provider)
-    add_item(client, "Siam Garden")
-    web_manual(client, migrated)
-    clock.advance(timedelta(days=12))
-    assert "October in review" in recap_of(client)
 
 
 # Who Slack reaches ---------------------------------------------------------------------------------

@@ -1149,6 +1149,9 @@ class MonthlyRecap:
     thanks: tuple[ThanksGroup, ...] = ()
     badges: tuple[BadgeNews, ...] = ()
     more_badges: int = 0
+    audience: tuple[PersonInfo, ...] = ()
+    """Every active member when it was queued, for pushes (#507): the Slack post mentions nobody.
+    Empty on rows queued before it existed."""
 
     @property
     def idempotency_key(self) -> str:

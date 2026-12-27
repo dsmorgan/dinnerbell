@@ -2350,5 +2350,5 @@ def monthly_recap_message(notification: note.MonthlyRecap, ctx: RenderContext) -
     if notification.badges:
         blocks += _recap_badges(notification, ctx.art)
     following = MONTHS[notification.month.month % 12]
-    blocks.append(context(f"Here's to a tasty {following}!", link(ctx.url("/stats/household"), STATS_LINK)))
+    blocks.append(context(f"Here's to a tasty {following}!", link(ctx.url("/stats/recap"), STATS_LINK)))
     return _finish(f"{month} in review: {plural(notification.meals, 'meal')} together.", blocks)
