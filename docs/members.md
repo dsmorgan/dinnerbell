@@ -105,6 +105,8 @@ While the web app is on, a member can also sign out one device on their own **Pr
 
 **Admin** > **Web app** has one switch, **Turn on the web app**, off by default ([ADR 0010](adr/0010-optional-web-app.md), spec [6.15](spec.md#615-web-app-and-push)). While it's off, members see no change.
 
+On an install without Slack, a new household starts with it on ([ADR 0015](adr/0015-optional-slack.md)). With no sign-in provider either, it's always on, because a code is the only way to sign in. Where this page mentions Slack, an install without it differs: every member is on **Web app**, with nothing to choose, whoever invites a guest can always answer for them, and last month's recap shows on **Stats** > **Household** instead of in the channel.
+
 While it's on:
 
 - Members can add Dinnerbell to their phone's Home Screen. **Get the app**, linked from the sign-in page, from **Preferences**, and from **Admin** > **Web app**, shows the steps for iPhone and Android.
@@ -161,6 +163,7 @@ First, get a code:
 
 - **If you're signed in somewhere else**, such as with Slack on a laptop: open **Preferences**, and under **Devices**, select **Get a sign-in code**.
 - **If you aren't**, or you're a guest, ask an admin. On **Admin** > **Members**, they select **Sign-in code** on your row, then give you the code in person or by text.
+- **If you're the first admin, or an admin who can't sign in,** run `dinnerbell admin code` with your email on the host. See [Get an admin back in](troubleshooting.md#get-an-admin-back-in).
 
 A code is 10 characters, such as `K7M2Q-9XRTD`. It works once, for 15 minutes, and shows only once, on the page that made it. A new code replaces any code you haven't used. Deactivated members and removed guests can't get one, and a code stops working if its holder's role changes, such as a guest made a member.
 

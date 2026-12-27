@@ -17,7 +17,7 @@ from starlette.responses import Response
 
 from dinnerbell.domain.badges import BADGES, LADDERS, TIERS, InvalidThresholds, Ladder
 from dinnerbell.domain.contributions import Kind
-from dinnerbell.services import contributions, stats
+from dinnerbell.services import contributions, recap, stats
 from dinnerbell.web.auth import AdminCSRFChecked, AdminPrincipal, Context, Database, GuestOrMember
 from dinnerbell.web.forms import BadFormValue
 from dinnerbell.web.render import render
@@ -44,6 +44,15 @@ HOUSEHOLD_LABELS = KIND_LABELS | {
 """The same kinds for the household's totals, worded for nobody in particular."""
 
 
+THANKED_AS = {
+    Kind.COOKED.value: "Cooked",
+    Kind.PICKED_UP.value: "Picked up",
+    Kind.ORDERED.value: "Ordered",
+    Kind.COORDINATED.value: "Coordinated",
+}
+"""The monthly recap's thank-you groups (FR-40), as names under each."""
+
+
 @router.get("/stats")
 async def stats_page(request: Request, principal: GuestOrMember, context: Context, db: Database) -> Response:
     """The Yours tab: the person's own badges and counts. A guest sees only this."""
@@ -62,14 +71,20 @@ async def stats_page(request: Request, principal: GuestOrMember, context: Contex
 
 
 @router.get("/stats/household")
-async def household_stats_page(request: Request, principal: GuestOrMember, db: Database) -> Response:
+async def household_stats_page(request: Request, principal: GuestOrMember, context: Context, db: Database) -> Response:
     """The Household tab, for members: the household's totals and its newest badges. A guest who
     follows a channel post's Stats link gets their own badges instead (#153)."""
     if principal.member.is_guest:
         return RedirectResponse("/stats", status_code=303)
+    # Slack posts the monthly recap in the channel. Without Slack, this page is its only place (#503).
+    last_month = None
+    if not context.settings.uses_slack:
+        last_month = await recap.last_month(db, principal.member, principal.household, now=context.clock())
     page: dict[str, Any] = {
         "guest": False,
         "tab": "household",
+        "recap": last_month,
+        "thanked_as": THANKED_AS,
         "household": await stats.household_stats(db, principal.member),
         "kind_labels": HOUSEHOLD_LABELS,
         "tz": principal.household.timezone,

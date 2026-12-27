@@ -159,6 +159,15 @@ def _parser() -> argparse.ArgumentParser:
         "Prints what it did by member ID, and writes an audit row. Run it in the running container.",
     )
     add_admin.add_argument("email", metavar="EMAIL", help="the email they sign in with")
+    code = admin_commands.add_parser(
+        "code",
+        help="print a one-time code that signs in the admin with EMAIL",
+        description="Print a code that signs in the active admin with EMAIL, once, within 15 minutes. Type it at "
+        "/auth/code. It's how the first admin signs in without a sign-in provider, and the way back in for one "
+        "who is locked out. A new code replaces their last one. Writes an audit row, without the code. Run it in "
+        "the running container.",
+    )
+    code.add_argument("email", metavar="EMAIL", help="the admin's email, such as DINNERBELL_ADMIN_EMAIL")
     catalog_cli.add_parser(commands)
     slack = commands.add_parser("slack", help="Slack tools that need no workspace")
     slack_commands = slack.add_subparsers(dest="slack_command", required=True, metavar="COMMAND")
@@ -546,7 +555,7 @@ def _admin_add(settings: Settings, email: str) -> int:
         database = open_database(settings.async_database_url)
         try:
             async with database.sessionmaker() as db:
-                return (await add_admin(db, email, now=utc_now())).lines()
+                return (await add_admin(db, email, now=utc_now())).lines(codes_only=not settings.has_provider)
         finally:
             await database.close()
 
@@ -559,6 +568,46 @@ def _admin_add(settings: Settings, email: str) -> int:
         print("The database has no household yet. Start Dinnerbell once, then run this again.", file=sys.stderr)
         return 1
     print("\n".join(lines))
+    return 0
+
+
+def _admin_code(settings: Settings, email: str) -> int:
+    """``admin code``: print a one-time sign-in code for the admin with ``email`` (#503). The code goes
+    to standard output, and never to the log."""
+    from dinnerbell.domain.members import InvalidMemberInput, MemberRuleViolation
+    from dinnerbell.services.clock import utc_now
+    from dinnerbell.services.database import open_database
+    from dinnerbell.services.errors import NotFound
+    from dinnerbell.services.household import NoHousehold
+    from dinnerbell.services.sign_in_codes import IssuedCode, create_admin_code
+    from dinnerbell.web.signing import derive_key
+
+    key = derive_key(settings.secret_key.get_secret_value(), "sign-in-code")
+
+    async def run() -> IssuedCode:
+        database = open_database(settings.async_database_url)
+        try:
+            async with database.sessionmaker() as db:
+                return await create_admin_code(db, email, key=key, now=utc_now())
+        finally:
+            await database.close()
+
+    try:
+        issued = asyncio.run(run())
+    except InvalidMemberInput as exc:
+        print(f"{exc} Nothing changed.", file=sys.stderr)
+        return 2
+    except NoHousehold:
+        print("The database has no household yet. Start Dinnerbell once, then run this again.", file=sys.stderr)
+        return 1
+    except NotFound as exc:
+        print(f"{exc} To make them one, run: dinnerbell admin add EMAIL", file=sys.stderr)
+        return 1
+    except MemberRuleViolation as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"Sign-in code: {issued.code}")
+    print(f"Type it at {settings.base_url}/auth/code. It works once, for 15 minutes.")
     return 0
 
 
@@ -707,6 +756,8 @@ def _command(args: argparse.Namespace, settings: Settings) -> int:
     if args.command == "reset-history" and backup is not None:
         return _reset_history(settings, backup)
     if args.command == "admin":
+        if args.admin_command == "code":
+            return _admin_code(settings, args.email)
         return _admin_add(settings, args.email)
     if args.command == "set-timezone":
         return _set_household(settings, args.command, args.zone)

@@ -20,9 +20,10 @@ class Database:
         await self.engine.dispose()
 
 
-def open_database(async_url: str) -> Database:
+def open_database(async_url: str, *, slack_off: bool = False) -> Database:
+    """``slack_off`` is for an install without Slack (``db.engine.create_sessionmaker``)."""
     engine = create_app_engine(async_url)
-    return Database(engine=engine, sessionmaker=create_sessionmaker(engine))
+    return Database(engine=engine, sessionmaker=create_sessionmaker(engine, slack_off=slack_off))
 
 
 def open_readonly_database(path: Path) -> Database:

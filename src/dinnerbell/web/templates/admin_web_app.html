@@ -7,18 +7,23 @@
 {% include "_admin_tabs.html" %}
 <h1>Web app</h1>
 {% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
+{% if error %}<p class="alert error" role="alert">{{ error }}</p>{% endif %}
 {% if wrong_codes %}<p class="alert error" role="status" id="wrong-codes"><strong>Someone may be guessing sign-in codes.</strong> Over 200 wrong codes were typed in the last hour. Guessing one is very unlikely, and nobody is locked out.</p>{% endif %}
 {#- The push queue's warning about rejected pushes (spec 6.15, "The push queue"). -#}
 {% if push.rejected_at %}
 <p class="alert error" role="alert" id="push-rejected"><strong>Push services are refusing notifications.</strong> Since {{ push.rejected_at|local_date(principal.household.timezone)|day }} at {{ push.rejected_at|clock(principal.household.timezone) }}. Check the server's clock, and that <code>DINNERBELL_SECRET_KEY</code> hasn't changed.</p>
 {% endif %}
-<p class="small muted" id="web-app-pushes">Members can add Dinnerbell to their Home Screen, sign in with a code, and get push notifications. Each member picks Slack, Web app, or Both on <strong>Preferences</strong>.</p>
+<p class="small muted" id="web-app-pushes">Members can add Dinnerbell to their Home Screen, sign in with a code, and get push notifications.{% if uses_slack %} Each member picks Slack, Web app, or Both on <strong>Preferences</strong>.{% endif %}</p>
+{% if not has_provider %}
+<p class="card" id="web-app-always-on">The web app is always on, because a code is the only way to sign in.</p>
+{% else %}
 <form method="post" action="/admin/web-app" class="card stack" id="web-app-switch">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label class="check"><input type="checkbox" name="on" value="on" aria-describedby="web-app-about"{% if on %} checked{% endif %}> Turn on the web app</label>
-  <p class="small muted" id="web-app-about">While it's off, nothing changes for members.</p>
+  <p class="small muted" id="web-app-about">{% if uses_slack %}While it's off, nothing changes for members.{% else %}While it's off, Dinnerbell sends no notifications, because it isn't connected to Slack.{% endif %}</p>
   <button type="submit" class="button admin block">{{ key_icon() }}Save</button>
 </form>
+{% endif %}
 {% if on %}
 <p class="small muted" id="push-devices">{{ push.devices }} {{ "device gets" if push.devices == 1 else "devices get" }} notifications{% if push.waiting %}, and {{ push.waiting }} {{ "push is" if push.waiting == 1 else "pushes are" }} waiting to go{% endif %}. <a href="/app">Get the app</a></p>
 {% endif %}

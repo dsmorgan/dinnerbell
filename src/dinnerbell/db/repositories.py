@@ -13,7 +13,9 @@ from typing import Any
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import object_session
 
+from dinnerbell.db.engine import SLACK_OFF
 from dinnerbell.db.models import AuditRow, HouseholdRow, MemberRow, SessionRow, new_public_id
 from dinnerbell.domain.away import Away
 from dinnerbell.domain.household import Household
@@ -59,6 +61,7 @@ def _household(row: HouseholdRow) -> Household:
 
 
 def to_member(row: MemberRow) -> Member:
+    session = object_session(row)
     return Member(
         id=row.id,
         household_id=row.household_id,
@@ -69,6 +72,7 @@ def to_member(row: MemberRow) -> Member:
         active=row.active,
         oidc_subject=row.oidc_subject,
         slack_user_id=row.slack_user_id,
+        slack_off=session is not None and bool(session.info.get(SLACK_OFF)),
         slack_link_locked=row.slack_link_locked,
         mute_dm_reminders=row.mute_dm_reminders,
         feedback_reminder=row.feedback_reminder,

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from starlette.responses import Response
 
+from dinnerbell.domain.members import MemberRuleViolation
 from dinnerbell.domain.push import BAD_KEYS, NOT_A_PUSH_SERVICE, InvalidSubscription
 from dinnerbell.services import local_weather, push, web_app
 from dinnerbell.web.auth import AdminCSRFChecked, AdminPrincipal, Context, Database, GuestCSRFChecked, MaybePrincipal
@@ -173,6 +174,7 @@ async def _admin_page(
     db: Database,
     *,
     notice: str = "",
+    error: str | None = None,
     weather_values: dict[str, str] | None = None,
     weather_error: str | None = None,
     status_code: int = 200,
@@ -186,6 +188,7 @@ async def _admin_page(
     page = {
         "on": on,
         "notice": NOTICES.get(notice),
+        "error": error,
         "wrong_codes": guessing,
         "push": pushes,
         "weather": weather,
@@ -245,6 +248,7 @@ async def save_weather(
 
 @admin_router.post("/web-app")
 async def save_switch(
+    request: Request,
     principal: AdminCSRFChecked,
     context: Context,
     db: Database,
@@ -253,7 +257,11 @@ async def save_switch(
     """The switch is a checkbox: the browser sends ``on=on`` when it's checked and nothing when
     not. Only that value turns it on; anything else is off."""
     turned_on = on == "on"
-    await web_app.set_web_app(db, principal.member, turned_on, now=context.clock())
+    required = not context.settings.has_provider  # codes are the only way in (#503)
+    try:
+        await web_app.set_web_app(db, principal.member, turned_on, now=context.clock(), required=required)
+    except MemberRuleViolation as exc:
+        return await _admin_page(request, principal, context, db, error=str(exc), status_code=400)
     if turned_on:  # Apple refuses pushes without an https VAPID subject: say so now, not only at startup
         await push.check_base_url(db, principal.member.household_id, context.settings.base_url)
     return RedirectResponse(f"/admin/web-app?notice={'on' if turned_on else 'off'}", status_code=303)

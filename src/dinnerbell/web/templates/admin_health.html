@@ -65,7 +65,7 @@
     <div><dt>Notifications waiting</dt><dd>
       {%- if report.outbox is none %}Unknown
       {%- else %}{{ report.outbox.waiting }}{% if report.outbox.oldest %}, the oldest for {{ report.outbox.oldest|elapsed }}{% endif %}{% endif %}</dd></div>
-    <div><dt>Slack notifications that failed</dt><dd>{{ "Unknown" if report.outbox is none else report.outbox.failed }}</dd></div>
+    {% if uses_slack %}<div><dt>Slack notifications that failed</dt><dd>{{ "Unknown" if report.outbox is none else report.outbox.failed }}</dd></div>{% endif %}
     {% if report.push %}
     <div><dt>Pushes waiting</dt><dd>{{ report.push.waiting }}{% if report.push.oldest %}, the oldest for {{ report.push.oldest|elapsed }}{% endif %}</dd></div>
     {% endif %}

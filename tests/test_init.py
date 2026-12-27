@@ -22,8 +22,9 @@ BOT = "xoxb-1111-2222-botsecretvalue"
 APP = "xapp-1-A0001-3333-appsecretvalue"
 CLIENT_SECRET = "clientsecretvalue0123456789abcdef"
 SECRETS = [BOT, APP, CLIENT_SECRET]
-# Hostname, admin email, time zone, household name (default), team, channel, client ID.
-ANSWERS = ["dinner.example.com", "Admin@Example.com", "America/Chicago", "", "T0123ABCD", "C0123ABCD", "1234.5678"]
+# Hostname, whether they use Slack (default: yes), admin email, time zone, household name (default),
+# team, channel, client ID.
+ANSWERS = ["dinner.example.com", "", "Admin@Example.com", "America/Chicago", "", "T0123ABCD", "C0123ABCD", "1234.5678"]
 
 
 class FakeTerminal(io.StringIO):
@@ -110,6 +111,8 @@ def test_init_asks_again_after_a_bad_answer_without_echoing_it(
     lines = [
         "",  # the hostname is required
         "https://Dinner.Example.com/",  # a pasted URL becomes its hostname
+        "maybe",  # yes or no
+        "Y",
         "not an email",
         "admin@example.com",
         "Mars/Olympus_Mons",
@@ -142,16 +145,35 @@ def test_init_asks_again_after_a_bad_answer_without_echoing_it(
 def test_skipped_slack_values_leave_blanks_and_fail_the_check(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    answer(monkeypatch, [*ANSWERS[:4], "", "", ""], ["", "", ""])
+    answer(monkeypatch, [*ANSWERS[:5], "", "", ""], ["", "", ""])
     assert cli.main(["init"]) == 2  # written to standard output, but incomplete
     out, err = capsys.readouterr()
     values = dotenv_values(stream=io.StringIO(out))
     assert values["DINNERBELL_SLACK_BOT_TOKEN"] == ""
     assert values["DINNERBELL_OIDC_CLIENT_ID"] == ""
-    assert "DINNERBELL_OIDC_CLIENT_ID is required but not set" in err
-    assert "DINNERBELL_OIDC_CLIENT_SECRET is required but not set" in err
+    assert "DINNERBELL_OIDC_CLIENT_ID and DINNERBELL_OIDC_CLIENT_SECRET are not set" in err
     assert "chmod 600" in err  # standard output isn't a file it can make private itself
     assert_no_secret(err, values["DINNERBELL_SECRET_KEY"] or "missing key")
+
+
+@pytest.mark.parametrize("test", [False, True])
+def test_without_slack_init_asks_for_nothing_of_slacks(
+    test: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#503: a household without Slack or a sign-in provider gets a complete file, and the command
+    that prints its first code."""
+    secret_prompts = answer(monkeypatch, ["dinner.example.com", "no", "admin@example.com", "", ""], [])
+    output = tmp_path / ".env"
+    assert cli.main(["init", "-o", str(output), *(["--test"] if test else [])]) == 0
+    err = capsys.readouterr().err
+    assert secret_prompts == []
+    values = dotenv_values(output)
+    assert not [name for name in values if "SLACK" in name or "OIDC" in name]
+    assert values.get("DINNERBELL_INSTANCE_LABEL") == ("TEST" if test else None)
+    assert "Dinnerbell sends nothing to it." in err and "Configuration is valid." in err
+    command = "deploy/dinnerbell-test" if test else "podman-compose"
+    assert f"{command} exec dinnerbell dinnerbell admin code EMAIL" in err
+    assert cli.main(["config", "check", "--env-file", str(output)]) == 0
 
 
 def test_the_check_ignores_the_rest_of_the_environment(
@@ -212,7 +234,7 @@ def test_init_keeps_an_existing_file_unless_forced(
 def test_init_writes_nothing_when_the_answers_run_out(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    answer(monkeypatch, ANSWERS[:2], [])
+    answer(monkeypatch, ANSWERS[:3], [])
     output = tmp_path / ".env"
     assert cli.main(["init", "-o", str(output)]) == 1
     assert "Nothing written." in capsys.readouterr().err
@@ -235,7 +257,7 @@ def test_secrets_are_read_as_plain_answers_without_a_terminal(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(init_cli, "_warned_about_echo", False)
-    lines = [*ANSWERS[:6], BOT, APP, ANSWERS[6], CLIENT_SECRET]
+    lines = [*ANSWERS[:7], BOT, APP, ANSWERS[7], CLIENT_SECRET]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(f"{line}\n" for line in lines)))
     output = tmp_path / ".env"
     assert cli.main(["init", "-o", str(output)]) == 0
@@ -268,6 +290,7 @@ def test_init_test_refuses_production_values(
     lines = [
         "dinner.example.com",  # production's hostname: refused
         "dinnerbell-test.example.com",
+        "",  # uses Slack
         "admin@example.com",
         "",  # defaults to production's time zone
         "",  # defaults to Test

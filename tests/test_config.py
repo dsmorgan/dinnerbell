@@ -62,9 +62,57 @@ def test_missing_required_settings_are_listed(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(ConfigError) as caught:
         load_settings()
     message = str(caught.value)
-    for name in set(REQUIRED) - {"DINNERBELL_SLACK_TEAM_ID"}:
+    for name in ("DINNERBELL_BASE_URL", "DINNERBELL_SECRET_KEY", "DINNERBELL_ADMIN_EMAIL"):
         assert f"{name} is required" in message
     assert ".env.example" in message
+
+
+PROVIDER = ("DINNERBELL_OIDC_ISSUER", "DINNERBELL_OIDC_CLIENT_ID", "DINNERBELL_OIDC_CLIENT_SECRET")
+
+
+@pytest.mark.parametrize("team", ["", "T0123ABCD"])
+def test_without_a_provider_or_slack_the_settings_are_complete(monkeypatch: pytest.MonkeyPatch, team: str) -> None:
+    """#503: empty counts as unset, as in .env.example. A leftover team ID changes nothing."""
+    set_env(monkeypatch, DINNERBELL_SLACK_TEAM_ID=team, **dict.fromkeys(PROVIDER, ""))
+    settings = load_settings()
+    assert not settings.has_provider and not settings.slack_sign_in and not settings.uses_slack
+
+
+@pytest.mark.parametrize("missing", PROVIDER)
+def test_a_partly_set_provider_is_refused(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    message = error_for(monkeypatch, **{missing: ""})
+    assert f"The sign-in provider is only partly set: {missing} is not set." in message
+    assert "very-secret-client-secret" not in message
+
+
+def test_a_client_secret_in_a_file_needs_the_rest_of_the_provider(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    set_env(monkeypatch, **dict.fromkeys(PROVIDER, ""))
+    secret = tmp_path / "DINNERBELL_OIDC_CLIENT_SECRET"
+    secret.write_text("")  # compose.secrets.yaml needs the file, even without a provider
+    assert not load_settings(tmp_path).has_provider
+    secret.write_text("left-behind-secret")
+    with pytest.raises(ConfigError, match="DINNERBELL_OIDC_ISSUER and DINNERBELL_OIDC_CLIENT_ID are not set") as caught:
+        load_settings(tmp_path)
+    assert "left-behind-secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DINNERBELL_SLACK_BOT_TOKEN", "xoxb-1"),
+        ("DINNERBELL_SLACK_APP_TOKEN", "xapp-1"),
+        ("DINNERBELL_SLACK_CHANNEL", "C0123ABCD"),
+    ],
+)
+def test_any_slack_setting_counts_as_using_slack(monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
+    """Some but not all is a mistake the log warns about, never a household without Slack (#503).
+    Sign in with Slack alone isn't: nothing posts or messages through it."""
+    set_env(monkeypatch)
+    assert not load_settings().uses_slack
+    monkeypatch.setenv(name, value)
+    assert load_settings().uses_slack
 
 
 def test_empty_values_count_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:

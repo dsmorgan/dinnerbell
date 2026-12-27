@@ -14,6 +14,7 @@ dark isn't (``services.appearance``); an admin's choice for another member (#181
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any
 
@@ -23,15 +24,20 @@ from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.meals import household_settings
 from dinnerbell.db.push import WEB_APP_SETTING
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
-from dinnerbell.domain.members import Member, NotifyVia, check_notify_via
+from dinnerbell.domain.members import Member, MemberRuleViolation, NotifyVia, check_notify_via
 from dinnerbell.services.common import audit, require_admin, require_member
 from dinnerbell.services.errors import NotFound
 from dinnerbell.services.preferences import member_for_admin
+
+log = logging.getLogger(__name__)
 
 ADMINS_ONLY = "Only the household admin can turn the web app on or off."
 SWITCHED_OFF = "That page doesn't exist."
 """What a web app page or form answers while the switch is off: the same 404 as any page that
 doesn't exist, so nothing says the feature is there."""
+
+
+ALWAYS_ON = "The web app stays on: with no sign-in provider, a code is the only way to sign in."
 
 
 def web_app_on(settings: dict[str, Any]) -> bool:
@@ -64,10 +70,13 @@ async def require_web_app(db: AsyncSession, household_id: int | None) -> None:
         raise NotFound(SWITCHED_OFF)
 
 
-async def set_web_app(db: AsyncSession, actor: Member, on: bool, *, now: datetime) -> bool:
+async def set_web_app(db: AsyncSession, actor: Member, on: bool, *, now: datetime, required: bool = False) -> bool:
     """Admin's switch. Audited as ``household.web_app_updated`` with ``on``. Turning it off also
-    runs ``switched_off`` in the same transaction. Returns whether anything changed."""
+    runs ``switched_off`` in the same transaction, and is refused while it's ``required``: with no
+    sign-in provider, it would lock everyone out (#503). Returns whether anything changed."""
     require_admin(actor, ADMINS_ONLY)
+    if required and not on:
+        raise MemberRuleViolation(ALWAYS_ON)
     async with write_transaction(db):
         settings = await household_settings(db, actor.household_id)
         if web_app_on(settings) == on:
@@ -95,6 +104,21 @@ async def switched_off(db: AsyncSession, household_id: int, *, now: datetime) ->
     from dinnerbell.services import push  # push reads the switch from this module
 
     await push.switched_off(db, household_id)
+
+
+async def keep_on(db: AsyncSession, household_id: int, *, now: datetime) -> bool:
+    """At startup without a sign-in provider: turn the web app on if it's off, because codes are
+    the only way in (#503). It stays on if a provider is set up later. Audited with no actor, as
+    ``set_web_app`` is. Returns whether it changed."""
+    async with write_transaction(db):
+        settings = await household_settings(db, household_id)
+        if web_app_on(settings):
+            return False
+        await HouseholdRepository(db).update_settings(household_id, settings | {WEB_APP_SETTING: True})
+        await audit(db, household_id, None, "household.web_app_updated", f"household:{household_id}", {"on": True}, now)
+        await db.commit()
+    log.info("web app turned on: no sign-in provider is set", extra={"household_id": household_id})
+    return True
 
 
 # Each member's choice ----------------------------------------------------------------------------
@@ -130,7 +154,7 @@ async def _set(db: AsyncSession, actor: Member, member: Member, choice: NotifyVi
     check_notify_via(member, choice)
     # A choice is stored even when it matches the default, so a later change to the default never
     # moves someone who chose. Without Slack, Web app is the only choice, so there's nothing to keep.
-    if member.slack_user_id is None or member.notify_via is choice:
+    if not member.on_slack or member.notify_via is choice:
         return member
     updated = await MemberRepository(db).update(member.household_id, member.id, now, notify_via=choice)
     if actor.id != member.id:

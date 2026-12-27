@@ -24,7 +24,7 @@ After you fix a setting, recreate the service: `podman-compose down && podman-co
 | `migrate` or `serve` says `The database is locked` | Another process, such as `reset-history`, held the write lock. Nothing changed. | Wait for it to finish, and try again. |
 | After an upgrade or restart, Dinnerbell restarts in a loop, and the log says `NAME is required but not set` | You keep secrets in files, but ran compose without `compose.secrets.yaml`. | Recreate the service with `-f compose.yaml -f compose.secrets.yaml`, then `-f compose.override.yaml` if you have one ([Run compose with secret files](setup.md#run-compose-with-secret-files)). |
 | Production starts with an empty database | You ran compose from another directory, with another project name, or as another user, so it created a new volume. | Run `podman-compose down`, and start it again as before. Your data is still in the old volume. |
-| `/healthz` reports `"slack":"not_configured"` | `DINNERBELL_SLACK_BOT_TOKEN`, `DINNERBELL_SLACK_APP_TOKEN`, or `DINNERBELL_SLACK_CHANNEL` is missing. The log says which. | Set all three. |
+| `/healthz` reports `"slack":"not_configured"` | `DINNERBELL_SLACK_BOT_TOKEN`, `DINNERBELL_SLACK_APP_TOKEN`, or `DINNERBELL_SLACK_CHANNEL` is missing. | If you use Slack, set all three. If you don't, this is expected. |
 | `/healthz` reports `"slack":"disconnected"` for more than a minute | The host can't reach Slack. | Allow outbound HTTPS and WebSocket connections to `slack.com` and `wss-primary.slack.com`. |
 | Pushes never arrive, and the log says `push failed, will retry` with `ConnectError` or `ConnectTimeout` | The host can't reach the push services. | Allow outbound HTTPS to the hosts in [Web push](configuration.md#web-push). |
 | With local weather on, the den shows the season's weather, **Admin** > **Web app** says "Couldn't reach the weather service since", and the log says `local weather failed; the den shows the seasonal weather` | The host can't reach Open-Meteo, or got an answer it couldn't use. The line's `reason` says which, such as `timeout`, `network`, or `status`. | Allow outbound HTTPS to the hosts in [Local weather](configuration.md#local-weather). Dinnerbell tries again every 1 to 3 hours, and logs `local weather recovered` when it gets through. |
@@ -58,7 +58,13 @@ To check, open the Assistant page on your proxy's hostname and ask for something
 
 ## Get an admin back in
 
-If no admin can sign in, such as after a mistyped `DINNERBELL_ADMIN_EMAIL` or when the only admin lost their Slack account, make one from the host. Anyone with a shell on the host already owns the database, so this command adds no risk.
+While the web app is on, an admin who can't sign in can get a [code](members.md#sign-in-with-a-code) from the host. The command prints the code, which works once, for 15 minutes, and writes an audit row without it. A new code replaces their last one. It works only for an active admin.
+
+```sh
+podman-compose exec dinnerbell dinnerbell admin code <email>
+```
+
+If the command says no active admin has that email, or no admin can sign in such as after a mistyped `DINNERBELL_ADMIN_EMAIL` or when the only admin lost their Slack account, make one from the host. Anyone with a shell on the host already owns the database, so this command adds no risk.
 
 ```sh
 podman-compose exec dinnerbell dinnerbell admin add <email>
@@ -70,7 +76,7 @@ Use the email on the person's Slack account, or on their account with your provi
 - It clears the member's sign-in and Slack links, and signs them out everywhere, so their next sign-in with that email claims the admin, from a new account too.
 - A guest is never made the admin. If someone joined from the channel as a guest with that Slack email and signed in on the web, their next **Sign in with Slack** folds the guest into the admin. If that guest uses a Slack guest account or was removed, the command clears the guest's sign-in link instead. If the guest still holds their Slack account, the command says so: once you're in, clear its Slack link on its guest row, then set your Slack member ID on your row.
 
-Then sign in. If `DINNERBELL_ADMIN_EMAIL` was mistyped, fix it too, and deactivate the mistyped admin on **Admin** > **Members**: until you do, anyone with that email can sign in as an admin.
+Then sign in. With no sign-in provider, run `dinnerbell admin code` with that email first. If `DINNERBELL_ADMIN_EMAIL` was mistyped, fix it too, and deactivate the mistyped admin on **Admin** > **Members**: until you do, anyone with that email can sign in as an admin.
 
 ## Check /healthz
 

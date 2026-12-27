@@ -39,3 +39,4 @@ The app connects with Socket Mode, so Slack never calls an inbound URL and only 
 ## Amendments
 
 - 2026-10-22: David confirmed Slack as the household's channel. A Discord adapter is built only if someone asks for it.
+- 2026-12-27 (#503): Slack is optional. A household can use only the web app. See [ADR 0015](0015-optional-slack.md).

@@ -35,6 +35,12 @@ ADMIN_EMAIL = "admin@example.com"
 SECRET_KEY = "test-secret-key-that-is-long-enough-to-pass-validation"
 
 
+NO_SLACK: dict[str, Any] = {"slack_channel": None}
+"""Overrides for an install without Slack that still has a sign-in provider (#503)."""
+CODES_ONLY: dict[str, Any] = NO_SLACK | {"oidc_issuer": None, "oidc_client_id": None, "oidc_client_secret": None}
+"""Overrides for an install with neither Slack nor a sign-in provider (#503)."""
+
+
 def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     values: dict[str, Any] = {
         "database_url": f"sqlite:///{tmp_path}/data/dinnerbell.db",
@@ -45,6 +51,9 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "oidc_client_id": CLIENT_ID,
         "oidc_client_secret": CLIENT_SECRET,
         "timezone": "America/Chicago",
+        # An install that uses Slack, as most tests expect of its pages and members, though nothing
+        # connects: that needs both tokens too. NO_SLACK turns it off (#503).
+        "slack_channel": "C0TESTCHAN",
     }
     values.update(overrides)
     return Settings(**values)

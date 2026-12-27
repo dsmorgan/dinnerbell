@@ -139,7 +139,10 @@ async def render(
         "household_name": await _household_name(request),
         "version": settings.version_label,
         "htmx_file": HTMX_FILE,
-        "provider_is_slack": settings.oidc_issuer.rstrip("/") == "https://slack.com",
+        # No provider: people sign in with codes only. No Slack: pages don't mention it (#503).
+        "has_provider": settings.has_provider,
+        "provider_is_slack": settings.slack_sign_in,
+        "uses_slack": settings.uses_slack,
         "instance_label": settings.instance_label,
         "test_instance": is_test_instance(settings.instance_label),  # what only test may do (#60)
         "stuck_calls": [] if fragment else _stuck_calls(request),

@@ -28,15 +28,16 @@ class SignInCodeRepository:
         self._session = session
 
     async def replace(
-        self, *, member: Member, code_hash: str, created_by: Member, now: datetime, expires_at: datetime
+        self, *, member: Member, code_hash: str, created_by: Member | None, now: datetime, expires_at: datetime
     ) -> int:
-        """Give ``member`` this code in place of any they had, used or not. Returns its row ID."""
+        """Give ``member`` this code in place of any they had, used or not. ``created_by`` is
+        None for a code made on the host (#503). Returns its row ID."""
         await self._session.execute(delete(SignInCodeRow).where(SignInCodeRow.member_id == member.id))
         row = SignInCodeRow(
             household_id=member.household_id,
             member_id=member.id,
             code_hash=code_hash,
-            created_by=created_by.id,
+            created_by=created_by.id if created_by else None,
             created_at=now,
             expires_at=expires_at,
         )

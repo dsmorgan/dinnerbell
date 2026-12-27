@@ -7,11 +7,11 @@
 
 Dinnerbell answers three questions for your household at the same time each day: who's eating, what are we eating, and who's cooking, picking up, or ordering it.
 
-It asks in Slack, ranks meals that fit everyone eating, assigns the work, and celebrates who did it with badges. It runs as one container on your own hardware, with a mobile-friendly website for the catalog, preferences, history, and stats.
+It asks in Slack, in its own web app, or in both, ranks meals that fit everyone eating, assigns the work, and celebrates who did it with badges. It runs as one container on your own hardware, with a mobile-friendly website for the catalog, preferences, history, and stats.
 
-An admin can also turn on the web app: members install Dinnerbell on their phone, answer calls there, and get push notifications. A member who doesn't use Slack signs in with a code an admin gives them.
+With the web app, members install Dinnerbell on their phone from the browser, answer calls there, and get push notifications. Slack is optional: without it, everyone signs in with a code an admin gives them.
 
-You need a host that runs containers, a Slack workspace, and an HTTPS hostname your phones can reach.
+You need a host that runs containers and an HTTPS hostname your phones can reach.
 
 **Status:** before 1.0, so a minor release can still change settings or behavior; its **Upgrade notes** in the [changelog](CHANGELOG.md) say what to do. [What 1.0 promises](CONTRIBUTING.md#what-10-promises) lists what stays stable from 1.0.
 
@@ -111,7 +111,7 @@ Dinnerbell opens every outside connection: to Slack; to the push services while 
 | Piece | Why | Alternatives |
 |---|---|---|
 | A Linux host that runs containers, always on | Runs one container and its data volume | podman with podman-compose 1.0.6 or later, or Docker with the compose plugin |
-| A Slack workspace where you can create apps | Dinnerbell posts calls in a Slack channel, and signs people in with Slack | A new workspace for the household; the free plan is enough |
+| Optional: a Slack workspace where you can create apps | Dinnerbell posts calls in a Slack channel, and signs people in with Slack | A new workspace for the household, on the free plan, or [no Slack](docs/setup.md#set-up-without-slack) and the web app alone |
 | An HTTPS hostname that phones can reach | The website and web app, and the Sign in with Slack redirect, which must land on HTTPS | Any reverse proxy or tunnel with TLS: Pangolin, Cloudflare Tunnel, Tailscale Funnel, or Caddy or Traefik on a public IP |
 | A way for each adult to answer | Members answer calls and get reminders | Slack, or the [web app](docs/members.md#the-web-app) with push notifications, signing in with a code instead of Slack; Google or another OpenID Connect provider can replace Sign in with Slack |
 
