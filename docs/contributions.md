@@ -75,7 +75,7 @@ On the first day of each month, from 9 a.m. household time, Dinnerbell posts the
 
 - **Stats** > **Recap** shows members the newest six months that had meals, the newest open. Dinnerbell builds them from the meals as they are now, so a month can differ from its post if someone edited a meal since.
 - While the web app is on, members on **Web app** or **Both** get a push with the post, on each device with notifications on. Guests don't.
-- The recap posts once a month. If Dinnerbell was down on the first, it posts once it's back, up to the seventh; after that, the month is skipped.
+- The recap posts once a month. If Dinnerbell was down on the first, it posts once it's back, from 9 a.m. on any day up to the seventh; after that, the month is skipped.
 - A month with no meals posts nothing.
 - Like badge posts, a recap that waits more than 24 hours for Slack is lost.
 - If the household time zone isn't valid, the recap stays off, and Dinnerbell logs a warning.

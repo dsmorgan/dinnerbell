@@ -3,9 +3,9 @@
 
 The recap for a month posts on the first day of the next one, from ``POST_HOUR``. A household
 setting, ``recap_posted``, holds the last month recapped (``2026-10``), so it posts once: a
-restart or a second tick finds it set. If the app was down on the first, the recap posts on the
-next tick up to ``WINDOW_DAYS`` into the month, and after that the month is left out: news a week
-late isn't news. Only the previous month is ever recapped.
+restart or a second tick finds it set. If the app was down on the first, the recap posts once
+it's back, up to ``WINDOW_DAYS`` into the month and never before ``POST_HOUR``, because it also
+sends pushes. After that the month is left out: news a week late isn't news. Only the previous month is ever recapped.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ MARKER = re.compile(r"\d{4}-\d{2}")
 
 SETTINGS_KEY = "recap_posted"
 POST_HOUR = 9
-"""The local hour the recap goes out from: a morning post, not a midnight one."""
+"""The local hour the recap goes out from, on any day: a morning post, not a midnight one."""
 WINDOW_DAYS = 7
 """How many days into a month a missed recap for the month before still posts."""
 
@@ -42,11 +42,11 @@ def next_month(first: date) -> date:
 
 def due_month(local_now: datetime, posted: object) -> date | None:
     """The month to recap at ``local_now`` (a time in the household zone), or None when none is
-    due: it is too early on the first, past the window, or that month is already recapped.
+    due: it is too early in the day, past the window, or that month is already recapped.
     ``posted`` is the stored marker; anything but a ``YYYY-MM`` string, or one later than ``local_now``'s
     month, counts as none."""
     today = local_now.date()
-    if today.day > WINDOW_DAYS or (today.day == 1 and local_now.hour < POST_HOUR):
+    if today.day > WINDOW_DAYS or local_now.hour < POST_HOUR:
         return None
     month = previous_month(today)
     # A marker from the future can only be a mistake, and would silence the recap for good: ignore it.
