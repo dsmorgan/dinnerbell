@@ -33,7 +33,7 @@ Without Slack, calls, votes, and reminders reach people as push notifications fr
 
 ### Add Slack later
 
-Do sections 1 to 7, and add these settings to `.env`: `DINNERBELL_SLACK_BOT_TOKEN`, `DINNERBELL_SLACK_APP_TOKEN`, and `DINNERBELL_SLACK_CHANNEL`. To let people sign in with Slack too, also add `DINNERBELL_OIDC_ISSUER=https://slack.com`, `DINNERBELL_OIDC_CLIENT_ID`, `DINNERBELL_OIDC_CLIENT_SECRET`, and `DINNERBELL_SLACK_TEAM_ID`. Then recreate the service. The web app stays on. Give each member's row on **Admin** > **Members** the email on their Slack account, so that Dinnerbell [links them](members.md#link-slack-accounts). A linked member gets both Slack messages and pushes until they choose otherwise.
+Do sections 1 to 7, and add these settings to `.env`: `DINNERBELL_SLACK_BOT_TOKEN`, `DINNERBELL_SLACK_APP_TOKEN`, and `DINNERBELL_SLACK_CHANNEL`. To let people sign in with Slack too, also add `DINNERBELL_OIDC_ISSUER=https://slack.com`, `DINNERBELL_OIDC_CLIENT_ID`, `DINNERBELL_OIDC_CLIENT_SECRET`, and `DINNERBELL_SLACK_TEAM_ID`. If you keep secrets in files, put the two tokens and the client secret [in their files](#keep-secrets-in-files) instead. Then recreate the service. The web app stays on. Give each member's row on **Admin** > **Members** the email on their Slack account, so that Dinnerbell [links them](members.md#link-slack-accounts). A linked member gets both Slack messages and pushes until they choose otherwise.
 
 ### Stop using Slack
 
@@ -254,6 +254,7 @@ If Dinnerbell stops at start because of a secret file, the message names the fil
 | `Can't read the secret file /run/secrets/NAME (PermissionError)` | The file isn't owned by UID 10001 with mode 600. | Repeat step 3. With SELinux enforcing and podman-compose 1.6.0 or later, add `x-podman.relabel: z` to the secret in a `compose.override.yaml`, and add `-f compose.override.yaml` last (untested). |
 | `/run/secrets/NAME is a directory, not a file` | The file didn't exist when the engine mounted it, so the engine created a directory. | Remove the directory, create the file, and recreate the service. |
 | `NAME is required but not set` | The file is empty, or you started without `compose.secrets.yaml`. | Write the secret into the file, or add `-f compose.yaml -f compose.secrets.yaml`. |
+| `The sign-in provider is only partly set: DINNERBELL_OIDC_CLIENT_SECRET is not set` | The client secret's file is empty, but the issuer and client ID are set. | Write the client secret into its file. To use codes only, empty the other `DINNERBELL_OIDC_` settings. |
 | `NAME is set in the environment ... with different values` | A line in `.env` and the file disagree. | Delete the line from `.env`. |
 
 #### Run compose with secret files

@@ -25,12 +25,12 @@ from dinnerbell.db.models import AuditRow, SignInCodeRow
 from dinnerbell.db.push import WEB_APP_SETTING
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.members import InvalidMemberInput, Member, MemberRuleViolation, NotifyVia, notify_choices
-from dinnerbell.services import push, sign_in_codes, web_app
+from dinnerbell.services import outbox, push, sign_in_codes, web_app
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import NotFound
 from dinnerbell.web.signing import derive_key
 from tests.conftest import ADMIN_EMAIL, BASE_URL, CODES_ONLY, NO_SLACK, SECRET_KEY, invite, page, sign_in
-from tests.support.calls import House, dinner_id, furnish, make_house
+from tests.support.calls import House, RecordingChannel, dinner_id, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
 from tests.support.web import add_item, submit
@@ -40,6 +40,7 @@ from tests.test_history_edit import web_manual
 from tests.test_push import device, queued, switch
 from tests.test_sign_in_codes import admin_code, redeem
 from tests.test_sign_in_codes import device as browser
+from tests.test_web_app_delivery import a_call, remind
 
 CODE_KEY = derive_key(SECRET_KEY, "sign-in-code")
 codes_only = pytest.mark.parametrize("settings_overrides", [CODES_ONLY], ids=["codes only"])
@@ -255,6 +256,18 @@ async def test_a_member_who_chose_slack_gets_pushes_once_its_gone(house: House) 
     await open_dinner(house)
     assert await dinner_id(house)
     assert [row[0] for row in await queued(house)] == ["Kim"]
+
+
+@pytest.mark.anyio
+async def test_skipping_a_slack_message_is_routine_without_slack(
+    house: House, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With Slack, an unlinked member's skip is a warning (test_web_app_delivery). Here it's everyone's."""
+    await remind(house, await a_call(house), "Lee", "Kim")
+    caplog.set_level("INFO", logger="dinnerbell.services.outbox")
+    result = await outbox.drain(house.sessionmaker, RecordingChannel(), house.clock)
+    assert result.skipped == 2
+    assert [r.levelname for r in caplog.records if r.getMessage() == "notification closed"] == ["INFO", "INFO"]
 
 
 @pytest.mark.anyio
