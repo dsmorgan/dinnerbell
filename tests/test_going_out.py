@@ -5,6 +5,7 @@ re-running or calling off a call that had nominations."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
@@ -13,6 +14,8 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
+from dinnerbell.channels.slack.blocks import Directory
+from dinnerbell.channels.slack.messages import RenderContext, render
 from dinnerbell.config import Settings
 from dinnerbell.db.contributions import ContributionRepository
 from dinnerbell.db.events import ResponseRepository
@@ -41,7 +44,8 @@ from dinnerbell.domain.going_out import (
     WAIT_RAN_OUT,
 )
 from dinnerbell.domain.meals import Slot
-from dinnerbell.domain.notifications import GoingOutToChoose, from_payload
+from dinnerbell.domain.members import Capabilities, Role
+from dinnerbell.domain.notifications import CoordinatingGiven, GoingOutToChoose, from_payload
 from dinnerbell.domain.preferences import Stance, TargetType
 from dinnerbell.services import call_admin, calls, coordinator, event_views, going_out, guests, members, offers
 from dinnerbell.services.database import Database, open_database
@@ -398,6 +402,42 @@ async def test_a_new_coordinator_hears_the_tie_is_theirs_to_choose(house: House)
     channel = RecordingChannel()
     await house.drain(channel)
     assert [s.recipient for s in channel.sent if s.kind == "going_out_to_choose"] == [house["Lee"].id]
+
+
+async def test_a_new_coordinator_who_wasnt_in_hears_the_tie_is_theirs_too(house: House) -> None:
+    """Pat never answered, so being given the call joins them late: they hear that, without a word
+    about a vote nobody can cast yet, and that the choice is theirs (#515)."""
+    async with house.sessionmaker() as db:
+        house.people["Pat"] = await MemberRepository(db).add(
+            household_id=house.household.id,
+            email="pat@example.com",
+            display_name="Pat",
+            role=Role.MEMBER,
+            capabilities=Capabilities(),
+            now=OPENS,
+        )
+        await db.commit()
+    event_id = await tied(house)
+    await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house["Pat"].id)
+    pats = [
+        found
+        for e in await house.outbox()
+        if (found := from_payload(e.kind, e.payload)).recipient_id == house["Pat"].id
+    ]
+    given, ask = pats
+    assert isinstance(given, CoordinatingGiven) and isinstance(ask, GoingOutToChoose)
+    assert ask.each_way == 2
+    text = json.dumps(render(given, RenderContext("https://dinnerbell.example.com", Directory())).payload())
+    assert "Answers have closed, so you joined late." in text and "vote" not in text
+
+
+async def test_the_tie_question_never_arrives_once_its_settled(house: House) -> None:
+    event_id = await tied(house)
+    await act(house, going_out.choose, house["Alex"], event_id, out=False)
+    assert (await house.event(event_id)).state is EventState.VOTING
+    channel = RecordingChannel()
+    await house.drain(channel)
+    assert "going_out_to_choose" not in channel.kinds
 
 
 async def test_choosing_stay_in_drops_the_places(house: House) -> None:

@@ -637,8 +637,8 @@ async def set_coordinator(
     voting; once decided, they must be in already (``check_coordinator_in``). When ``by``, who
     handed it off or assigned it, put someone else in that way, they're told
     (``CoordinatingGiven``). Whoever ``by`` gave it to also hears what's waiting for the
-    coordinator's choice (#515, ``_yours_to_choose``). The caller checks who may, and audits. The same coordinator again
-    changes nothing and sends nothing. Every way to become coordinator comes through here, so
+    coordinator's choice (#515, ``_yours_to_choose``). The caller checks who may, and audits. The
+    same coordinator again changes nothing and sends nothing. Every way to become coordinator comes through here, so
     this is the last word on a guest (#227): they're refused."""
     if member_id == event.coordinator_id:
         return
@@ -676,7 +676,7 @@ async def set_coordinator(
     if new_assignment is not None and decision is not None:
         dm = cc.assignment_made(ctx, new_assignment.member_id, new_assignment.id, decision)
         await publish(db, ctx, dm, now=now)
-    if by is not None and joined is None:
+    if by is not None:
         await publish(db, ctx, *_yours_to_choose(ctx, decision), now=now)
 
 

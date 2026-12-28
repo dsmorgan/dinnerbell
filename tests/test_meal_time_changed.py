@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, replace
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -22,9 +22,9 @@ from dinnerbell.domain.events import AssignmentRole, RoleOffer, Status
 from dinnerbell.domain.members import NotifyVia
 from dinnerbell.domain.notifications import DeliveryResult, MealTimeChanged, MessageRef, Notification, from_payload
 from dinnerbell.services import call_context as cc
-from dinnerbell.services import calls, coordinator, guests, web_app
+from dinnerbell.services import calls, coordinator, guests, outbox, web_app
 from dinnerbell.services.coordinator import Adjustment
-from dinnerbell.services.outbox import AS_LAST_HEARD, TIME_MOVED_ON, TOLD_AGAIN
+from dinnerbell.services.outbox import AS_LAST_HEARD, TIME_MOVED_ON, TOLD_AGAIN, as_last_heard
 from tests.conftest import invite
 from tests.support.calls import RESPOND_BY, House, RecordingChannel
 from tests.support.clock import FakeClock
@@ -38,6 +38,7 @@ from tests.test_coordinator import house as house
 from tests.test_events_web import admin as admin
 from tests.test_events_web import proposal_ids, sign_in_as, start, tick
 from tests.test_push import FakeSender, device, drain, queued, switch
+from tests.test_push_domain import SAMPLES
 from tests.test_slack_adjust import adjust, as_is, decided, opened_now
 
 pytestmark = pytest.mark.anyio
@@ -306,6 +307,95 @@ async def test_a_time_put_back_before_any_message_went_is_told_once(house: House
     (alexs,) = [m for m in channel.went if m.recipient_id == house["Alex"].id]
     assert (local(alexs.decision.meal_time, alexs), local(alexs.was, alexs)) == (time(20, 30), time(19, 15))
     assert TOLD_AGAIN in await closed_notes(house)
+
+
+async def test_your_own_changes_count_even_when_an_earlier_message_never_went(house: House) -> None:
+    """Sam moves dinner to 8:30 PM, and Alex to 7:15 PM before hearing of it, then back to 8:30 PM.
+    Sam puts it back to 6:30 PM, the time Alex knew at first. Alex set 8:30 PM, so that's news
+    (#514), in Slack and on the phone."""
+    event_id = await decided(house)
+    await switch(house, True)
+    await link(house, "Alex", SLACK_IDS["Alex"])
+    async with house.sessionmaker() as db:
+        await web_app.set_my_notify_via(db, house["Alex"], NotifyVia.BOTH, now=house.clock())
+    await device(house, "Alex")
+    channel, sender = Keeping(), FakeSender()
+    steps = (("Sam", time(20, 30)), ("Alex", time(19, 15)), ("Alex", time(20, 30)), ("Sam", time(18, 30)))
+    for n, (who, at) in enumerate(steps):
+        house.clock.now += timedelta(minutes=1)
+        await move(house, who, event_id, at)
+        if n > 0:  # nothing went before Alex's first change
+            await house.drain(channel)
+            while (await drain(house, sender)).sent:
+                pass
+    (alexs,) = [m for m in channel.went if m.recipient_id == house["Alex"].id]
+    assert (local(alexs.decision.meal_time, alexs), local(alexs.was, alexs)) == (time(18, 30), time(20, 30))
+    titles = [json.loads(body)["notification"]["title"] for _, body, *_ in sender.sent]
+    assert [t for t in titles if "moved to" in t] == ["Dinner moved to 6:30 PM"]
+
+
+@dataclass
+class Row:
+    """A meal-time message as the outbox keeps it, in the model below."""
+
+    to: int
+    by: int
+    message: MealTimeChanged
+    state: str = "waiting"
+
+
+def model_drain(rows: list[Row], known: list[datetime], current: datetime) -> None:
+    """One drainer pass over ``rows``, by its rules, with ``as_last_heard`` itself. What each
+    message says it was must be what its reader knew, unless they changed it themselves since."""
+    for n, row in enumerate(rows):
+        if row.state != "waiting":
+            continue
+        row.state = "closed"
+        newer = any(r.to == row.to and r.state != "closed" for r in rows[n + 1 :])
+        if row.message.decision.meal_time != current or newer:
+            continue
+        earlier = [(r.message, r.by == row.to or r.state == "sent") for r in rows[:n] if row.to in (r.to, r.by)]
+        found = as_last_heard(row.message, earlier)  # type: ignore[arg-type]  # payloads, decoded already
+        if isinstance(found, MealTimeChanged):
+            if not any(r.by == row.to for r in rows[n + 1 :]):  # else it's from before a change of their own
+                assert found.was == known[row.to]
+            known[row.to] = current
+            row.state = "sent"
+
+
+@pytest.mark.parametrize(("people", "changes"), [(2, 5), (3, 4)])
+def test_everyone_ends_up_knowing_the_time_whatever_the_order(
+    monkeypatch: pytest.MonkeyPatch, people: int, changes: int
+) -> None:
+    """Every order of up to ``changes`` changes by ``people`` people among three times, with and
+    without a drainer pass after each: after a last pass, everyone knows the time it is (#514).
+    The first change is always person 0's to the second time, since names and times are alike."""
+    monkeypatch.setattr(outbox, "from_payload", lambda kind, payload: payload)
+    sample = SAMPLES["meal_time_changed"]
+    assert isinstance(sample, MealTimeChanged)
+    times = [sample.was + timedelta(hours=n) for n in range(3)]
+    ends = 0
+
+    def step(rows: list[Row], known: list[datetime], current: datetime, left: int) -> None:
+        nonlocal ends
+        for by in range(people):
+            for new in times:
+                if new == current or (not rows and (by, new) != (0, times[1])):
+                    continue
+                message = replace(sample, was=current, decision=replace(sample.decision, meal_time=new))
+                queued_now = [Row(to, by, message) for to in range(people) if to != by]
+                for drained in (True, False):
+                    after = [replace(r) for r in (*rows, *queued_now)]
+                    knows = [new if n == by else t for n, t in enumerate(known)]
+                    if drained:
+                        model_drain(after, knows, new)
+                        assert knows == [new] * people
+                        ends += 1
+                    if left > 1:
+                        step(after, knows, new, left - 1)
+
+    step([], [times[0]] * people, times[0], changes)
+    assert ends > 1000
 
 
 # Who hears, more ----------------------------------------------------------------------------------

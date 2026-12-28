@@ -1235,6 +1235,30 @@ async def test_a_guests_reminder_goes_only_while_they_are_invited(house: House, 
     assert house["Lee"].id in reminded  # a member's still goes
 
 
+async def test_a_removed_guest_hears_nothing_more_about_the_call(house: House) -> None:
+    """Pat, a guest with Slack, is in on a decided call. The time changes, and an admin removes Pat
+    before the message goes: it closes, as a push would (#437, #514). A member's still goes."""
+    event_id = await open_dinner(house)
+    for name in ("Alex", "Sam"):
+        await act(house, calls.respond, house[name], event_id, Status.IN)
+    await act(house, calls.offer_role, house["Alex"], event_id, RoleOffer.PICKUP, True)
+    await invite(house, "Kim", "Pat", event_id)
+    await act(house, calls.respond, house["Pat"], event_id, Status.IN)
+    house.clock.now = VOTE_BY
+    await house.tick()
+    await house.tick()
+    assert (await house.event(event_id)).state is EventState.DECIDED
+    await house.drain(RecordingChannel())
+    await act(house, calls.set_meal_time, house["Alex"], event_id, time(20, 0))
+    await removed(house, event_id)
+    channel = RecordingChannel()
+    await house.drain(channel)
+    assert [s.recipient for s in channel.sent if s.kind == "meal_time_changed"] == [house["Sam"].id]
+    async with house.sessionmaker() as db:
+        notes = await db.scalars(select(OutboxRow.last_error).where(OutboxRow.kind == "meal_time_changed"))
+        assert sorted(notes, key=str) == [None, INVITATION_GONE]
+
+
 @pytest.mark.parametrize("off", [taken_off, removed])
 @pytest.mark.parametrize("again", [calls.restart_call, call_admin.rerun])
 async def test_a_guest_taken_off_is_not_on_the_next_runs_roster(
