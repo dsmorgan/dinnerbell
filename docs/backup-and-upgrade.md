@@ -116,7 +116,7 @@ To roll back, run the previous release on the backup you took before the upgrade
    podman-compose down
    ```
 
-2. Check out the release you ran before, replacing `vX.Y.Z`. If you installed from the bundle, download that release's bundle and extract it over this one instead, as in steps 1 to 3 of the [quick install](install.md#install).
+2. Check out the release you ran before, replacing `vX.Y.Z`. If you installed from the bundle, go to the directory that holds `dinnerbell` instead, and download that release's bundle and extract it over this one, as in steps 1 to 3 of the [quick install](install.md#install).
 
    ```sh
    git checkout vX.Y.Z
