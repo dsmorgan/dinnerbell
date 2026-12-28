@@ -20,7 +20,7 @@ from dinnerbell.domain import notifications as note
 from dinnerbell.domain.events import EventState
 from dinnerbell.domain.meals import Slot
 from dinnerbell.services.database import Database, open_database
-from dinnerbell.services.event_views import TodayView
+from dinnerbell.services.event_views import EventView, Permissions, TodayView
 from tests.support.calls import OPENS, RESPOND_BY, House, dinner_id, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.fake_slack import CHANNEL
@@ -119,6 +119,38 @@ def test_homes_decided_card_says_when_and_your_role() -> None:
     text = _text(_rendered("home_decided_cook")["blocks"])
     assert "The plan: *Sam's Tacos* at 6:45 PM" in text and "You're cooking." in text
     assert "You're cooking." not in _text(_rendered("home_decided")["blocks"])  # not Alex's role
+
+
+def _home_text(view: EventView, member_id: int = preview.SAM.id) -> str:
+    today = TodayView(preview.DAY, [view], tuple(Slot))
+    return _text(home_view(today, HomeLinks(preview.BASE_URL), member_id=member_id)["blocks"])
+
+
+def test_homes_done_card_is_in_the_past_tense() -> None:
+    """Once the meal is done, the answer, the offers, and the plan are gone (#512)."""
+    done = preview.DONE_VIEW
+    text = _home_text(done)
+    assert "You had *Sam's Tacos* at 6:45 PM.\nYou cooked." in text
+    for stale in ("You're in", "You offered", "The plan"):
+        assert stale not in text
+    assert "You cooked" not in _home_text(done, preview.KIM.id)
+    assert "The household had *Sam's Tacos*" in _home_text(replace(done, mine=None), preview.KIM.id)
+    late = replace(preview.SAM_RESPONSE, late=True)
+    assert "joined late" not in _home_text(replace(done, mine=late))
+    out = replace(done, decision=preview.OUT_DECISION)
+    assert "You went out to *" in _home_text(out)
+
+
+def test_homes_called_off_card_says_what_the_plan_was() -> None:
+    text = _home_text(replace(preview.CALLED_OFF_VIEW, decision=preview.DECISION))
+    assert "The plan was *Sam's Tacos*." in text and "Called off by Alex." in text
+    assert "You're in" not in text and "You offered" not in text
+
+
+def test_homes_done_offer_is_in_the_past_tense() -> None:
+    offer = preview.OFFER_JOINED_VIEW
+    text = _home_text(replace(offer, event=replace(offer.event, state=EventState.DONE), can=Permissions()))
+    assert "Alex picked up *" in text and "is picking up" not in text and "You're in" not in text
 
 
 def test_permalinks_take_only_what_slack_sends() -> None:

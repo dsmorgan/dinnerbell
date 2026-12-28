@@ -1281,13 +1281,39 @@ def _plan_lines(v: EventView, member_id: int | None) -> list[str]:
     out = "going out to " if decision.proposal.mode is Mode.DINE_IN else ""  # #57
     lines = [f"The plan: {out}*{escape(decision.proposal.item.name)}* at {at}"]
     roles = [a.role for a in decision.assignments if a.member.id == member_id and a.role in DOING]
-    if roles and v.event.state is EventState.DECIDED:
+    if roles:
         lines.append(f"You're {' and '.join(DOING[r] for r in roles)}.")
     return lines
 
 
 DOING = {AssignmentRole.COOK: "cooking", AssignmentRole.PICKUP: "picking up", AssignmentRole.ORDER: "ordering"}
 """Roles the decided card names; coordinating has its own line."""
+DID = {
+    AssignmentRole.COOK: "cooked",
+    AssignmentRole.PICKUP: "picked up",
+    AssignmentRole.ORDER: "ordered",
+    AssignmentRole.COORDINATOR: "coordinated",
+}
+"""What the member did for a done meal (#512)."""
+
+
+def _ended_lines(v: EventView, member_id: int | None) -> list[str]:
+    """A call that's over (#512): what the household ate, in the past tense, and what the member
+    did for it, or what the plan was. Their answer and offers were for a plan, so they're gone."""
+    decision = v.decision
+    if decision is None:
+        return []
+    what = f"*{escape(decision.proposal.item.name)}*"
+    if v.event.state is not EventState.DONE:
+        return [f"The plan was {what}."]
+    who = "You" if v.mine is not None and v.mine.is_in else "The household"
+    ate = "went out to" if decision.proposal.mode is Mode.DINE_IN else "had"  # #57
+    lines = [f"{who} {ate} {what} at {local_clock(decision.meal_time, v.info.timezone)}."]
+    mine = {a.role for a in decision.assignments if a.member.id == member_id}
+    did = [word for role, word in DID.items() if role in mine]
+    if did:
+        lines.append(f"You {', '.join(did[:-1])}{' and ' if did[:-1] else ''}{did[-1]}.")
+    return lines
 
 
 def _tie_line(v: EventView) -> str:
@@ -1316,7 +1342,9 @@ def _event_card(
     going = going_out_card(v) if not guest else GoingOutCard()
     day = "" if v.event.day == today else f" · {day_label(v.event.day)}"  # posted early (#59)
     lines = [f"*{v.event.slot.value.capitalize()}*{day} · {state.label}"]
-    if v.mine is not None and v.mine.late:  # #76
+    if not state.is_open:
+        lines += _ended_lines(v, member_id)
+    elif v.mine is not None and v.mine.late:  # #76
         mine = "You joined late." if v.mine.is_in else "You joined late, and the coordinator has you out."
         if v.mine.offers and v.mine.is_in and not no_role_offers(v.info):  # going out has no roles (#57)
             mine += " You offered to " + " or ".join(OFFER_WORDS[o] for o in sorted(v.mine.offers)) + "."
@@ -1340,7 +1368,7 @@ def _event_card(
     lines += going.lines() if v.can.respond else []
     if v.info.going_out_note and state in OPEN_STATES:  # why the household is eating at home after all (#57)
         lines.append(f"_{escape(v.info.going_out_note)}_")
-    if v.decision is not None:
+    if v.decision is not None and state.is_open:
         lines += _plan_lines(v, member_id)
     elif state is EventState.VOTING and v.choosing_going_out:  # #57: no picks are posted yet
         lines.append(escape(_tie_line(v)))
@@ -1406,7 +1434,8 @@ def _offer_card(v: EventView, offer: note.OfferInfo, links: HomeLinks, today: da
     event = v.event
     day = "" if event.day == today else f" · {day_label(event.day)}"
     at = local_clock(offer.at, v.info.timezone)
-    what = f"{escape(offer.offerer.name)} {OFFER_VERBS[offer.mode]} *{escape(offer.item.name)}* at {at}"
+    verb = (labels.OFFER_DID if event.state is EventState.DONE else OFFER_VERBS)[offer.mode]
+    what = f"{escape(offer.offerer.name)} {verb} *{escape(offer.item.name)}* at {at}"
     lines = [f"*{event.slot.value.capitalize()} offer*{day} · {what}"]
     if event.state is EventState.COLLECTING:
         lines.append("It's full." if offer.full else f"{offer.spare} spare.")
@@ -1415,7 +1444,7 @@ def _offer_card(v: EventView, offer: note.OfferInfo, links: HomeLinks, today: da
     else:
         lines.append(event.state.label + ".")
     mine = v.mine
-    if mine is not None and mine.is_in:
+    if mine is not None and mine.is_in and event.state.is_open:
         guests = f" with {plural(mine.guests, 'guest')}" if mine.guests else ""
         lines.append(f"You're in{guests}.")
     value = ids.card_value(v.id, event.run)

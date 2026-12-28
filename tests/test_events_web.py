@@ -252,6 +252,7 @@ def test_vote_lock_and_mark_done(admin: TestClient, clock: FakeClock, migrated: 
     assert htmx(admin, f"/events/{event_id}/assignments", {"role": "pickup", "member_id": ""}).status_code == 200
     assert "done? This ends the meal and adds it to the history." in admin.get(f"/events/{event_id}").text
     done = htmx(admin, f"/events/{event_id}/done", {})
+    assert "Dinner was at" in page(done) and "Eating at" not in page(done)  # #512
     assert done.status_code == 200 and "Done" in done.text
     assert htmx(admin, f"/events/{event_id}/done", {}).status_code == 409  # already done: shown, not a 500
 

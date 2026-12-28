@@ -121,7 +121,7 @@
   {% if v.offer %}
   {% set o = v.offer %}
   <p class="event-when small">
-    {{ o.offerer.name }} {{ labels.OFFER_VERBS[o.mode] }}
+    {{ o.offerer.name }} {{ (labels.OFFER_DID if e.state.value == "done" else labels.OFFER_VERBS)[o.mode] }}
     <strong>{% if o.item.url %}<a href="{{ o.item.url }}" rel="noopener noreferrer" target="_blank">{{ o.item.name }}</a>{% else %}{{ o.item.name }}{% endif %}</strong>
     at <strong>{{ o.at|clock(tz) }}</strong>.
     {%- if e.state.value == "collecting" and o.full %} It's full.
@@ -160,7 +160,7 @@
     {%- elif e.state.value == "collecting" %}Answer by <strong>{{ e.respond_deadline|clock(tz) }}</strong>{% if v.info.early %} {{ e.day|day }}{% endif %}.
     {%- elif v.choosing_going_out %}{% if yours %}You're coordinating, so you choose{% elif v.info.coordinator %}{{ v.info.coordinator.name }} (coordinator) chooses{% else %}An admin chooses{% endif %} by <strong>{{ e.going_out_settles_at|clock(tz) }}</strong>. Decision time: {{ e.vote_deadline|clock(tz) }}{% if v.info.early %} {{ e.day|day }}{% endif %}.
     {%- elif e.state.value == "voting" %}Vote by <strong>{{ e.vote_deadline|clock(tz) }}</strong>{% if v.info.early %} {{ e.day|day }}{% endif %}.
-    {%- elif e.state.value in ("decided", "done") and e.meal_time %}Eating at <strong>{{ e.meal_time|clock(tz) }}</strong>.
+    {%- elif e.state.value in ("decided", "done") and e.meal_time %}{{ e.slot.value|capitalize ~ " was" if e.state.value == "done" else "Eating" }} at <strong>{{ e.meal_time|clock(tz) }}</strong>.
     {%- elif e.state.value == "abandoned" and e.end_reason and e.end_reason.value == "missed" %}Missed: it got too late to decide this one.
     {%- elif e.state.value == "abandoned" %}Everyone's on their own{% if e.end_reason and e.end_reason.value == "no_coverage" %}: nothing worked for everyone who could make it{% endif %}.
     {%- elif e.state.value == "cancelled" and v.info.ended_by %}Called off by {{ v.info.ended_by.name }}.{% if v.info.end_note %} <q class="end-note">{{ v.info.end_note }}</q>{% endif %}

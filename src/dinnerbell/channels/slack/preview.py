@@ -645,7 +645,7 @@ def _event_view(state: EventState, mine: Response | None, can: Permissions) -> E
         my_suggestion_ids=(11,) if mine else (),
         my_suggestion_texts=("Pho",) if mine else (),
         proposals=tuple(ProposalView(p, voted=False) for p in PROPOSALS) if state is EventState.VOTING else (),
-        decision=DECISION if state is EventState.DECIDED else None,
+        decision=DECISION if state in (EventState.DECIDED, EventState.DONE) else None,
         can=can,
         members=(ALEX, KIM, LEE, SAM),
         coordinators=(ALEX, KIM, LEE, SAM),
@@ -670,6 +670,7 @@ SAM_RESPONSE = Response(
 COLLECTING_VIEW = _event_view(EventState.COLLECTING, SAM_RESPONSE, Permissions(respond=True, claim=False))
 VOTING_VIEW = _event_view(EventState.VOTING, SAM_RESPONSE, Permissions(vote=True, propose=True))
 DECIDED_VIEW = _event_view(EventState.DECIDED, SAM_RESPONSE, Permissions(mark_done=True))
+DONE_VIEW = _event_view(EventState.DONE, SAM_RESPONSE, Permissions())
 ROLES_CHOICE = RolesChoice(
     mode=Mode.COOK,
     modes=(Mode.COOK, Mode.PICKUP),
@@ -982,6 +983,7 @@ VIEWS: dict[str, Callable[[], dict[str, Any]]] = {
     "home_decided_cook": lambda: home_view(
         TodayView(DAY, [DECIDED_VIEW], tuple(Slot)), HomeLinks(BASE_URL), member_id=SAM.id
     ),
+    "home_done": lambda: home_view(TodayView(DAY, [DONE_VIEW], tuple(Slot)), HomeLinks(BASE_URL), member_id=SAM.id),
     "home_voting": lambda: home_view(
         TodayView(DAY, [VOTED_VIEW], tuple(Slot)), HomeLinks(BASE_URL), member_id=SAM.id, picks={7: PICKS_LINK}
     ),
