@@ -34,6 +34,13 @@
   <p>Turn on notifications in {% if principal.member.is_guest %}<a href="/me#notifications">Settings &gt; Notifications</a>{% else %}<a href="/preferences#notify-via">Preferences &gt; Notifications</a>{% endif %}. On an iPhone or iPad, <a href="/app">get the app</a> first, because notifications work only in the app.{% if principal.member.is_member and principal.member.on_slack %} Or choose <strong>Both</strong> in Preferences to get Slack messages too.{% endif %}</p>
 </section>
 {% endif %}
+{% if catalog_empty %}
+{#- Nothing active in the catalog (#517): every call would end with nothing to vote on. Members only. -#}
+<section class="card nudge" id="catalog-empty" aria-labelledby="catalog-empty-heading">
+  <h2 id="catalog-empty-heading">The catalog is empty</h2>
+  <p>Dinnerbell proposes meals from the catalog, so until it has some, a call has nothing to propose. <a href="/catalog">Add a restaurant or home meal</a>, or <a href="/catalog/import">import a catalog file</a>.</p>
+</section>
+{% endif %}
 {% if guest %}
 {#- A guest sees only the calls they're invited to (#38). -#}
 <p class="muted">You're a guest. When someone in the household invites you to a meal, it shows here, and you can say whether you're in and how you can help.</p>

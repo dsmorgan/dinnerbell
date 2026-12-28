@@ -1,0 +1,21 @@
+{
+  "blocks": [
+    {
+      "text": {
+        "text": "The catalog is empty, so there was nothing to propose for dinner on Thursday, Oct 22, and everyone's on their own this time. Adding a few dishes and places to it helps next time. Thanks for answering, and see you at the next one!",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "elements": [
+        {
+          "text": "<https://dinnerbell.example.com/events/7|View on web>",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    }
+  ],
+  "text": "The catalog is empty, so there was nothing to propose for dinner on Thursday, Oct 22, and everyone's on their own this time. Adding a few dishes and places to it helps next time."
+}

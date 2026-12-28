@@ -326,6 +326,14 @@ def test_a_call_off_queued_before_note_and_audience_still_decodes() -> None:
     assert n.from_payload("event_cancelled", old) == n.EventCancelled(EVENT, (ALEX,), SAM)
 
 
+def test_an_ending_queued_before_catalog_empty_still_decodes() -> None:
+    now = n.CallAbandoned(EVENT, EndReason.NO_COVERAGE, 2, catalog_empty=True)
+    old = n.to_payload(now)
+    assert n.from_payload("call_abandoned", old) == now
+    del old["catalog_empty"]
+    assert n.from_payload("call_abandoned", old) == n.CallAbandoned(EVENT, EndReason.NO_COVERAGE, 2)
+
+
 def test_payload_is_plain_domain_data() -> None:
     payload = n.to_payload(n.DecisionMade(EVENT, DECISION))
     assert payload["event"]["path"] == "/events/7"

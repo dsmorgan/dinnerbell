@@ -352,6 +352,11 @@ async def snapshot(db: AsyncSession, household_id: int) -> CatalogSnapshot:
     )
 
 
+async def has_active_items(db: AsyncSession, household_id: int) -> bool:
+    """Whether a call would have anything to propose from (#517)."""
+    return await CatalogRepository(db).has_active_items(household_id)
+
+
 def content_digest(source: str | bytes) -> str:
     data = source.encode() if isinstance(source, str) else source
     return hashlib.sha256(data).hexdigest()

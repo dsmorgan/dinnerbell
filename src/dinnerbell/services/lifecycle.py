@@ -562,7 +562,7 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
     elif not ranked and not attached:
         # Would anything have fit without the dietary needs? Then they're why nothing did.
         unmet = bool(snapshot.guest_needs) and bool(rank(replace(snapshot, guest_needs=frozenset())))
-        await abandon(db, event, EndReason.NO_COVERAGE, now, needs_unmet=unmet)
+        await abandon(db, event, EndReason.NO_COVERAGE, now, needs_unmet=unmet, catalog_empty=not snapshot.items)
         return
     proposals = ProposalRepository(db)
     for position, offered in enumerate(attached, start=len(ranked) + 1):
@@ -905,14 +905,22 @@ async def expire(db: AsyncSession, event: Event, now: datetime) -> None:
 
 
 async def abandon(
-    db: AsyncSession, event: Event, reason: EndReason, now: datetime, *, needs_unmet: bool = False
+    db: AsyncSession,
+    event: Event,
+    reason: EndReason,
+    now: datetime,
+    *,
+    needs_unmet: bool = False,
+    catalog_empty: bool = False,
 ) -> None:
     """Spec 5.4: the on-your-own message. Nothing is assigned or logged. ``needs_unmet`` says
-    the dietary needs of who was eating ruled out everything else that would have fit."""
+    the dietary needs of who was eating ruled out everything else that would have fit, and ``catalog_empty`` that the
+    catalog had nothing active to propose (#517)."""
     ended = replace(event, state=transition(event.state, EventState.ABANDONED), end_reason=reason)
     ended = await EventRepository(db).save(ended, now)
     ctx = await load(db, ended)
-    await publish(db, ctx, cc.call_abandoned(ctx, reason, needs_unmet=needs_unmet), now=now)
+    abandoned = cc.call_abandoned(ctx, reason, needs_unmet=needs_unmet, catalog_empty=catalog_empty)
+    await publish(db, ctx, abandoned, now=now)
     await publish(db, ctx, cc.call_updated(ctx), *([cc.proposals_updated(ctx)] if ctx.proposals else []), now=now)
     await audit(db, event.household_id, None, "event.abandoned", _target(event), {"reason": reason.value}, now)
 

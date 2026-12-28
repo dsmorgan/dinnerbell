@@ -13,6 +13,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **An almost full disk shows in health** (#516). With less than 100 MB free on the data volume, `/healthz` reports `degraded` and `"disk":"low"`, a new key, and **Admin** > **Health** shows how much is left.
 - **Startup errors about the data folder say what's wrong** (#516). When Dinnerbell can't open or write its database, it logs one message with the path, the free space, and the UID it runs as, instead of a traceback. When it can't read the database, it says to check for a full disk and the folder's owner before you restore a backup.
 - **The install bundle's `INSTALL.md` links to the docs of its own release** (#516), not to the newest ones.
+- **A call that finds nothing says why** (#517). The web app said that nothing worked for everyone, even when nobody had offered to cook, pick up, or order. It now says "nobody who was in could cook, pick up, or order anything that fit". When the catalog is empty, the Slack message and the push say so, and **Today** shows members a card with links to add to it.
 
 ### Upgrade notes
 
