@@ -11,7 +11,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - App Home describes a finished meal in the past tense, such as "You had Sam's Tacos at 6:45 PM. You cooked." (#512). It used to show your answer, what you offered, and "The plan" under **Done**. A call that was called off no longer shows your answer either, and in the web app, a finished call says "Dinner was at 6:45 PM", not "Eating at". Offers that have ended are in the past tense everywhere, such as "Alex picked up Siam Garden".
 - **A partial Slack setup shows as an error** (#516). With only some of the bot token, app token, and channel set, Dinnerbell posted nothing to Slack, but `/healthz` said `ok`. It now reports `"slack":"error"` and `degraded`, **Admin** > **Health** names the settings to set, and `dinnerbell config check` warns. Dinnerbell still starts, and running without Slack is still fine.
 - **An almost full disk shows in health** (#516). With less than 100 MB free on the data volume, `/healthz` reports `degraded` and `"disk":"low"`, a new key, and **Admin** > **Health** shows how much is left.
-- **Startup errors about the data folder say what's wrong** (#516). When Dinnerbell can't open or write its database, it logs one message with the path, the free space, and the UID it runs as, instead of a traceback. When it can't read the database, it says to check for a full disk and the folder's owner before you restore a backup.
+- **Startup errors about the data folder say what's wrong** (#516). When Dinnerbell can't open or migrate its database, it logs one message with the path, the free space, and the UID it runs as, instead of a traceback. When it can't read the database, it says to check for a full disk and the folder's owner before you restore a backup.
 - **The install bundle's `INSTALL.md` links to the docs of its own release** (#516), not to the newest ones.
 - **A call that finds nothing says why** (#517). The web app said that nothing worked for everyone, even when nobody had offered to cook, pick up, or order. It now says "nobody who was in could cook, pick up, or order anything that fit". When the catalog is empty, the Slack message and the push say so, and **Today** shows members a card with links to add to it.
 
@@ -19,7 +19,7 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - Back up first, as always. No migrations.
 - If only some of `DINNERBELL_SLACK_BOT_TOKEN`, `DINNERBELL_SLACK_APP_TOKEN`, and `DINNERBELL_SLACK_CHANNEL` are set, `/healthz` now reports `degraded`, and your monitor may alert you (#516). Set all three, or leave all three empty to run without Slack.
-- `/healthz` also reports `degraded` when the data volume has less than 100 MB free (#516).
+- `/healthz` also reports `degraded` when the data volume has less than 100 MB free, so give a small volume more than that (#516).
 
 ## [0.30.0] - 2026-12-27
 

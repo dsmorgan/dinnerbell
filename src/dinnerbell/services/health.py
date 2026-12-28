@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -315,7 +316,7 @@ async def check_health(
         backup_failing=scheduler.backup_failing,
         stuck_calls=stuck,
         slack_missing=slack.missing,
-        disk_free=free_space(data_dir),
+        disk_free=await asyncio.to_thread(free_space, data_dir),
     )
 
 
