@@ -660,6 +660,43 @@ async def test_a_lock_leaves_an_unclear_role_to_the_coordinator_too(house: House
     assert len(await sent(house, "roles_to_choose")) == 1
 
 
+@pytest.mark.parametrize("by_admin", [False, True])
+async def test_a_new_coordinator_hears_the_roles_are_theirs_to_choose(house: House, by_admin: bool) -> None:
+    """Handed the call, or assigned it by an admin, while the roles wait (#515): Lee hears both
+    that they're coordinating and what's theirs to choose, by the time that's already running."""
+    from dinnerbell.services import call_admin
+
+    event_id = await two_pickups_decided(house, coordinator_name="Sam")
+    change = call_admin.assign_coordinator if by_admin else calls.hand_off
+    await act(house, change, house["Alex" if by_admin else "Sam"], event_id, house["Lee"].id)
+    event = await house.event(event_id)
+    first, second = await sent(house, "roles_to_choose")
+    assert (first.recipient_id, second.recipient_id) == (house["Sam"].id, house["Lee"].id)
+    assert second.due_at == event.roles_due_at is not None
+    assert [m.recipient_id for m in await sent(house, "assignment_made")] == [house["Lee"].id]
+    # Sam's hadn't gone yet, and isn't Sam's to answer now: only Lee's does.
+    channel = RecordingChannel()
+    await house.drain(channel)
+    assert [s.recipient for s in channel.sent if s.kind == "roles_to_choose"] == [house["Lee"].id]
+
+
+async def test_handing_the_call_back_asks_nobody_again(house: House) -> None:
+    event_id = await two_pickups_decided(house, coordinator_name="Sam")
+    await house.drain(RecordingChannel())
+    await act(house, calls.hand_off, house["Sam"], event_id, house["Lee"].id)
+    await act(house, calls.hand_off, house["Lee"], event_id, house["Sam"].id)
+    channel = RecordingChannel()
+    await house.drain(channel)
+    assert "roles_to_choose" not in channel.kinds  # Sam was asked already, and Lee's closes
+
+
+async def test_a_new_coordinator_isnt_asked_once_the_roles_are_chosen(house: House) -> None:
+    event_id = await two_pickups_decided(house, coordinator_name="Sam")
+    await act(house, coordinator.choose_roles, house["Sam"], event_id, member_id=house["Alex"].id, run=1)
+    await act(house, calls.hand_off, house["Sam"], event_id, house["Lee"].id)
+    assert [m.recipient_id for m in await sent(house, "roles_to_choose")] == [house["Sam"].id]
+
+
 async def test_a_clear_role_is_assigned_at_once_with_no_question(house: House) -> None:
     event_id = await to_voting(house, "Sam", pickups=("Alex",))
     await house.settle_ways(event_id)  # Siam Garden stays pickup (#178)

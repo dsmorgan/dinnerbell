@@ -630,15 +630,17 @@ async def _close_responses(db: AsyncSession, event: Event, now: datetime) -> Non
 
 
 def going_out_to_choose(ctx: CallContext, *, picked: bool) -> list[note.Notification]:
-    """The coordinator's message after a tie on going out (#57), which also says so if Dinnerbell
-    just ``picked`` them to coordinate. With nobody coordinating, none:
-    any admin can still choose on the call's page, and the wait runs out to going out."""
+    """The coordinator's message after a tie on going out (#57), or once they're given the call while
+    it waits (#515), which also says so if Dinnerbell just ``picked`` them to coordinate. With
+    nobody coordinating, none: any admin can still choose on the call's page, and the wait runs
+    out to going out."""
     event = ctx.event
     member = ctx.members.get(event.coordinator_id) if event.coordinator_id is not None else None
     due = event.going_out_settles_at
     if member is None or not member.active or due is None:
         return []
-    each_way = going_out_rules.count(ctx.responses, ctx.members).home
+    counted = going_out_rules.count(ctx.responses, ctx.members)
+    each_way = max(counted.home, counted.out)  # someone deactivated since the tie leaves one side short
     return [note.GoingOutToChoose(cc.event_info(ctx), ctx.person(member.id), due, each_way, picked=picked)]
 
 

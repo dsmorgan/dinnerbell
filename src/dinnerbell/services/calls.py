@@ -636,7 +636,8 @@ async def set_coordinator(
     is in (#154, ``with_coordinating``): someone who wasn't is in now, or joins late while
     voting; once decided, they must be in already (``check_coordinator_in``). When ``by``, who
     handed it off or assigned it, put someone else in that way, they're told
-    (``CoordinatingGiven``). The caller checks who may, and audits. The same coordinator again
+    (``CoordinatingGiven``). Whoever ``by`` gave it to also hears what's waiting for the
+    coordinator's choice (#515, ``_yours_to_choose``). The caller checks who may, and audits. The same coordinator again
     changes nothing and sends nothing. Every way to become coordinator comes through here, so
     this is the last word on a guest (#227): they're refused."""
     if member_id == event.coordinator_id:
@@ -675,6 +676,19 @@ async def set_coordinator(
     if new_assignment is not None and decision is not None:
         dm = cc.assignment_made(ctx, new_assignment.member_id, new_assignment.id, decision)
         await publish(db, ctx, dm, now=now)
+    if by is not None and joined is None:
+        await publish(db, ctx, *_yours_to_choose(ctx, decision), now=now)
+
+
+def _yours_to_choose(ctx: CallContext, decision: note.DecisionInfo | None) -> list[note.Notification]:
+    """What a new coordinator was given to choose (#515): the roles the decision left open, or stay
+    in or go out after a tie, each by its time. The keys name the member and the run, so someone
+    who coordinated before and was asked then isn't asked again."""
+    if ctx.event.choosing_going_out:
+        return lifecycle.going_out_to_choose(ctx, picked=False)
+    due = ctx.event.roles_due_at
+    ask = cc.roles_to_choose(ctx, decision, due) if decision is not None and due is not None else None
+    return [ask] if ask is not None else []
 
 
 # Proposals and votes (FR-13 to FR-15) ---------------------------------------------------------

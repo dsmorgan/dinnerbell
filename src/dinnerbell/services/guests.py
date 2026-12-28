@@ -241,15 +241,19 @@ async def drop_from_call(
 ) -> None:
     """Take someone out of a call they no longer belong to: a guest removed or uninvited, or a
     member an admin deactivated (#331). Their answer is out, any vote they cast while voting
-    is gone, and any role they had is nobody's. Updates the call's messages, and tells whoever
-    can reassign a role that's left. ``by`` is someone who took them off on the call itself
-    (``uninvite``), who knows and isn't told. Deactivating or removing someone happens away
-    from the call, so whoever did it may not know about the role, and is told like anyone."""
+    is gone, any role they had is nobody's, and their nominations are out of play. Updates the
+    call's messages, and tells whoever can reassign a role that's left. ``by`` is
+    someone who took them off on the call itself (``uninvite``), who knows and isn't told.
+    Deactivating or removing someone happens away from the call, so whoever did it may not know
+    about the role, and is told like anyone."""
     ctx = await load(db, event)
     current = ctx.response_of(member_id)
     if current is not None and current.status is not Status.OUT:
         out = replace(with_status(current, member_id, Status.OUT, now), guests=0, guest_needs=frozenset())
         await ResponseRepository(db).save(event.household_id, event.id, out, now)
+        if event.state is EventState.COLLECTING and any(n.member_id == member_id for n in ctx.nominations):
+            # As when they answer Out themselves (#57, #515): if no other place is live, nobody is going out.
+            await cc.stay_home_unless_nominated(db, event, None, now, why="answer")
     voted = [p for p, voters in ctx.votes.items() if member_id in voters] if event.state is EventState.VOTING else []
     for proposal_id in voted:
         await VoteRepository(db).remove(event.household_id, proposal_id, member_id)

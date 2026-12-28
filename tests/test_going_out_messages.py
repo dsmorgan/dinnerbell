@@ -136,7 +136,7 @@ async def test_a_tie_with_one_member_out(house: House, claimed: bool) -> None:
     assert len(sent) == 4
 
 
-async def test_the_tie_message_goes_unsent_once_the_picked_coordinator_hands_off(house: House) -> None:
+async def test_the_tie_message_goes_to_the_new_coordinator_once_the_picked_one_hands_off(house: House) -> None:
     event_id = await all_in(house, claimed=False, out="Jo")
     await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
     await nominate(house, "Lee", event_id, item_id=house.items["Taco Place"].id)
@@ -146,7 +146,8 @@ async def test_the_tie_message_goes_unsent_once_the_picked_coordinator_hands_off
     await act(house, calls.hand_off, house[lead], event_id, house[other].id)
     channel = RecordingChannel()
     await house.drain(channel)
-    assert "going_out_to_choose" not in channel.kinds
+    asked = [s.recipient for s in channel.sent if s.kind == "going_out_to_choose"]
+    assert asked == [house[other].id]  # the new coordinator's, never the old one's (#515)
 
 
 async def test_a_nomination_after_a_reset_messages_people_again(house: House) -> None:

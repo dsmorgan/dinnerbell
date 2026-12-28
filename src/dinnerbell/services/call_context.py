@@ -885,7 +885,7 @@ async def stay_home_unless_nominated(
     """Once a call has no live nomination left (#57), everyone's **I'll go out** turns off,
     without touching when they answered, so the early close's quiet spell doesn't start over.
     The last nomination was taken back (``why`` "withdrawn"), its nominator answered Out or Maybe
-    ("answer"), or none was live when answers closed ("closed", with ``answers_open`` False).
+    or was deactivated ("answer"), or none was live when answers closed ("closed", with ``answers_open`` False).
     Each member who's in and had it on gets one message (``GoingOutAtHome``), but ``actor``, whose
     own tap did it; a maybe counted for neither. Audited as ``event.going_out_reset`` and logged as
     ``going_out_reset``. Returns the call as it is now. The caller holds the lock."""

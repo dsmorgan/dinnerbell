@@ -30,6 +30,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **You hear about a meal time that's changed back after your own change** (#514), in Slack and on your devices. A message about a time that's changed again since never arrives.
 - **A guest taken off a call no longer gets its invitation or reminder in Slack** (#514), and an invitation never arrives after answers close. When you start that call again or re-run it, it no longer lists or mentions them.
 - **"Pick someone else" for an open role never arrives after the call is called off or re-run** (#514).
+- **A new coordinator hears what's theirs to choose** (#515). If you hand off a call, or an admin assigns it, while the roles or a tie on going out wait for a choice, the new coordinator is asked to choose, and by when. A question that hasn't reached the old coordinator yet no longer goes to them.
+- **Deactivating the only person who nominated a place to go out to turns off "I'll go out" for everyone** (#515), and tells whoever had it on, as when that person answers Out.
 
 ### Upgrade notes
 
