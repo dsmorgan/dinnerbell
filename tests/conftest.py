@@ -12,6 +12,7 @@ import time
 import weakref
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -176,6 +177,12 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name)
 
 
+@pytest.fixture(autouse=True)
+def _plenty_of_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """10 GB free, whatever this machine has: /healthz reports a data volume that's almost full."""
+    monkeypatch.setattr("dinnerbell.services.disk.disk_usage", lambda _: SimpleNamespace(free=10 * 1024**3))
+
+
 @pytest.fixture(scope="session")
 def signing_key() -> RSAKey:
     return generate_key("key-1")
@@ -260,6 +267,9 @@ def client(
         weather_transport=httpx.MockTransport(open_meteo),
     )
     with TestClient(app, base_url=BASE_URL, headers={"Origin": BASE_URL}, follow_redirects=False) as test_client:
+        # make_settings sets only the channel, which is truly an error (#516, tested in
+        # test_slack_connection.py). These tests are about the rest, so it doesn't degrade them.
+        app.state.dinnerbell.slack_state.missing = ()
         yield test_client
 
 

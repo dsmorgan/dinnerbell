@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Literal
@@ -365,10 +365,24 @@ class Settings(BaseSettings):
     @property
     def uses_slack(self) -> bool:
         """Whether the operator set up Slack for calls and messages: any of the bot token, the app
-        token, and the channel. Setting only some is a mistake that the log warns about, not a
+        token, and the channel. Setting only some is a mistake (``slack_missing``), not a
         household without Slack, so it changes nothing for members (#503). Apart from
         ``slack_sign_in``, which is only about how people sign in."""
         return bool(self.slack_bot_token or self.slack_app_token or self.slack_channel)
+
+    @property
+    def slack_missing(self) -> tuple[str, ...]:
+        """The names of the Slack settings still to set when only some of the bot token, the app
+        token, and the channel are: nothing is posted, and /healthz reports a Slack error (#516).
+        Empty when all three are set, or none is."""
+        if not self.uses_slack:
+            return ()
+        needed = {
+            "SLACK_BOT_TOKEN": self.slack_bot_token is not None,
+            "SLACK_APP_TOKEN": self.slack_app_token is not None,
+            "SLACK_CHANNEL": bool(self.slack_channel),
+        }
+        return tuple(f"{ENV_PREFIX}{name}" for name, is_set in needed.items() if not is_set)
 
     @property
     def slack_sign_in(self) -> bool:
@@ -379,6 +393,15 @@ class Settings(BaseSettings):
     @cached_property
     def cookie_secure(self) -> bool:
         return urlsplit(self.base_url).scheme == "https"
+
+
+def slack_partly_set(missing: Sequence[str]) -> str:
+    """What `serve` logs and `config check` prints for ``Settings.slack_missing``: names, never values."""
+    return (
+        f"Slack is only partly set: {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set, so "
+        "Dinnerbell posts nothing to Slack, and those messages are lost. Set the bot token, app token, and channel "
+        "together, or leave all three empty to run without Slack."
+    )
 
 
 class ConfigError(Exception):

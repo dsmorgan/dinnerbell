@@ -28,7 +28,8 @@
 {% endif %}
 {% if "slack" in causes %}
 <p class="alert error" role="status" id="warn-slack">
-  {%- if report.slack == "error" %}Slack refused a check at startup, so Dinnerbell posts nothing. The logs say how to fix it.
+  {%- if report.slack_missing %}Slack is only partly set, so Dinnerbell posts nothing to Slack, and those messages are lost. Set {% for name in report.slack_missing %}{{ " and " if not loop.first }}<code>{{ name }}</code>{% endfor %}, then recreate the container. To run without Slack, leave the bot token, app token, and channel all empty.
+  {%- elif report.slack == "error" %}Slack refused a check at startup, so Dinnerbell posts nothing. The logs say how to fix it.
   {%- else %}Dinnerbell can't reach Slack and keeps trying. Notifications wait until it's back.{% endif %}</p>
 {% endif %}
 {% if "outbox" in causes %}
@@ -41,6 +42,9 @@
 <p class="alert error" role="status" id="warn-backup">The last backup failed. Look for <code>database backup failed</code> in the logs; a full disk is the usual cause.</p>
 {% elif backup_stale %}
 <p class="alert error" role="status" id="warn-backup">{% if report.last_backup %}The newest backup is more than {{ backup_stale_hours }} hours old.{% else %}There's no backup yet.{% endif %} Dinnerbell backs up every night at 3:30 AM. Check that the container was running then, and look for <code>database backup failed</code> in the logs.</p>
+{% endif %}
+{% if "disk" in causes %}
+<p class="alert error" role="status" id="warn-disk">The data volume is almost full: {{ disk_free }} left. When it's full, Dinnerbell can't save answers, votes, or backups. Free some space on the host.</p>
 {% endif %}
 {% if "stuck_calls" in causes %}
 <p class="alert error" role="status" id="warn-stuck-calls">
@@ -60,6 +64,7 @@
     <div><dt>Slack</dt><dd>
       {%- if report.slack == "connected" %}Connected
       {%- elif report.slack == "disconnected" %}Disconnected, and retrying
+      {%- elif report.slack_missing %}Only partly set
       {%- elif report.slack == "error" %}A startup check failed; the logs say how to fix it
       {%- else %}Not set up{% endif %}</dd></div>
     <div><dt>Notifications waiting</dt><dd>
@@ -72,6 +77,7 @@
     <div><dt>Last backup</dt><dd>
       {%- if report.last_backup %}{{ when(report.last_backup) }}{% if report.last_backup_file %}, <code>{{ report.last_backup_file }}</code>{% endif %}
       {%- else %}None yet{% endif %}</dd></div>
+    <div><dt>Free disk space</dt><dd>{{ disk_free or "Unknown" }}</dd></div>
     <div><dt>Stuck calls</dt><dd>{{ "Unknown: the check is out of date" if report.stuck_calls is none else report.stuck_calls }}</dd></div>
     {% if dms_dropped is not none %}
     <div><dt>Direct messages withheld</dt><dd>{{ dms_dropped }}</dd></div>

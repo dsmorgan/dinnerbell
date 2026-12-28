@@ -7,6 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
@@ -17,6 +18,7 @@ from dinnerbell.db.migrate import head_revision
 from dinnerbell.db.outbox import OutboxRepository
 from dinnerbell.db.push import PushRepository
 from dinnerbell.db.repositories import HouseholdRepository
+from dinnerbell.services.disk import LOW_SPACE, free_space
 from dinnerbell.services.web_app import web_app_enabled
 
 if TYPE_CHECKING:
@@ -90,6 +92,8 @@ class SlackState:
     ``problem`` is set when a startup check fails (bad token, wrong workspace, bot not in the
     channel). ``connected`` asks the live socket. The status is one of ``not_configured``,
     ``connected``, ``disconnected`` (reconnecting, or Slack unreachable), or ``error``.
+    ``missing`` names the settings still to set when only some of Slack's are, which is an
+    ``error`` too: nothing is posted (#516).
 
     ``dms_dropped`` counts direct messages a labeled instance dropped because the recipient
     isn't in the channel (ADR 0006). It is None while that guard is off.
@@ -97,6 +101,7 @@ class SlackState:
 
     configured: bool = False
     problem: str | None = None
+    missing: tuple[str, ...] = ()
     connected: Callable[[], Awaitable[bool]] | None = None
     dms_dropped: int | None = None
     dms_dropped_inactive: int = 0
@@ -104,6 +109,8 @@ class SlackState:
     every instance; not in /healthz."""
 
     async def status(self) -> str:
+        if self.missing:
+            return "error"
         if not self.configured:
             return "not_configured"
         if self.problem is not None:
@@ -212,14 +219,27 @@ class HealthReport:
     backup_failing: bool
     stuck_calls: int | None
     """How many calls are stuck, or None if the check failed or is out of date."""
+    slack_missing: tuple[str, ...] = ()
+    """``SlackState.missing``: why ``slack`` is ``error``, when only some of its settings are set."""
+    disk_free: int | None = None
+    """The data volume's free bytes, or None if the system won't say. Only for admins:
+    /healthz says ``disk``."""
+
+    @property
+    def disk(self) -> str:
+        """``ok``, ``low`` (under ``LOW_SPACE``), or ``unknown``."""
+        if self.disk_free is None:
+            return "unknown"
+        return "low" if self.disk_free < LOW_SPACE else "ok"
 
     @property
     def causes(self) -> frozenset[str]:
         """What makes the report "degraded": ``scheduler`` (not ticking on time), ``slack``
-        (disconnected, or a startup check failed), ``outbox`` (a notification waiting over
-        ``STALE_OUTBOX``), ``push`` (a push waiting over ``STALE_PUSH``), ``backup`` (the last
-        backup failed), and ``stuck_calls`` (a stuck call, or a check that failed or is out of
-        date). Admin > Health shows a warning for each."""
+        (disconnected, only partly set up, or a startup check failed), ``outbox`` (a notification
+        waiting over ``STALE_OUTBOX``), ``push`` (a push waiting over ``STALE_PUSH``), ``backup``
+        (the last backup failed), ``disk`` (the data volume is almost full), and ``stuck_calls``
+        (a stuck call, or a check that failed or is out of date). Admin > Health shows a warning
+        for each."""
         found = set()
         if self.scheduler != "ok":
             found.add("scheduler")
@@ -231,6 +251,8 @@ class HealthReport:
             found.add("push")
         if self.backup_failing:
             found.add("backup")
+        if self.disk == "low":
+            found.add("disk")
         if self.stuck_calls != 0:
             found.add("stuck_calls")
         return frozenset(found)
@@ -253,7 +275,11 @@ class HealthReport:
 
 
 async def check_health(
-    sessionmaker: async_sessionmaker[AsyncSession], scheduler: SchedulerState, slack: SlackState, now: datetime
+    sessionmaker: async_sessionmaker[AsyncSession],
+    scheduler: SchedulerState,
+    slack: SlackState,
+    data_dir: Path,
+    now: datetime,
 ) -> HealthReport:
     """Check everything /healthz reports; ``HealthReport.status`` and ``causes`` say what's wrong.
     ``error`` when the database is unreachable or the scheduler has stopped ticking, so the
@@ -264,6 +290,8 @@ async def check_health(
     refuse it. So does a stuck call (#142), one that has owed the scheduler a step for over an
     hour, or a check for them that failed or is out of date (the call tick hung): restarting
     can't fix a failing step, and the admin calls the call off from its page.
+    So does a data volume (``data_dir``) that's almost full (#516): writes fail on a full one,
+    while reads, and so the database check, still work.
     Slack problems alone report "degraded", not "error". Restarting the container can't invite
     the bot or fix a token, the outbox keeps every notification until Slack is back, and the
     web app must stay up so the admin can sign in and fix things."""
@@ -286,6 +314,8 @@ async def check_health(
         last_backup_file=scheduler.last_backup_file,
         backup_failing=scheduler.backup_failing,
         stuck_calls=stuck,
+        slack_missing=slack.missing,
+        disk_free=free_space(data_dir),
     )
 
 

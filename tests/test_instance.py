@@ -187,6 +187,7 @@ def test_healthz_names_the_instance_but_never_the_channel(client: TestClient) ->
         "backup",
         "outbox",
         "stuck_calls",
+        "disk",
         "instance",
     }
     assert "C0SECRETCH" not in client.get("/healthz").text

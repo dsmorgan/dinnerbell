@@ -124,6 +124,22 @@ def test_config_check_accepts_a_valid_configuration(
     assert not database.exists()  # a check never creates or migrates the database
 
 
+def test_config_check_warns_about_a_partial_slack_setup(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#516: Dinnerbell still starts, so the check passes, but says that nothing reaches Slack."""
+    for key, value in (REQUIRED | {"DINNERBELL_SLACK_BOT_TOKEN": "xoxb-not-a-real-token"}).items():
+        monkeypatch.setenv(key, value)
+    assert cli.main(["config", "check"]) == 0
+    out, err = capsys.readouterr()
+    assert out == "Configuration is valid.\n"
+    assert err == (
+        "Warning: Slack is only partly set: DINNERBELL_SLACK_APP_TOKEN and DINNERBELL_SLACK_CHANNEL are not set, "
+        "so Dinnerbell posts nothing to Slack, and those messages are lost. Set the bot token, app token, and "
+        "channel together, or leave all three empty to run without Slack.\n"
+    )
+
+
 def test_config_check_names_a_missing_setting(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
