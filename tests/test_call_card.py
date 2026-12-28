@@ -597,6 +597,14 @@ def test_a_go_out_decision_says_who_coordinates_once(call: Call) -> None:
         assert labels.EATING_OUT in text
 
 
+def test_a_done_go_out_call_is_in_the_past_tense(call: Call) -> None:
+    call.going_out_decided()
+    call.clock.advance(timedelta(hours=8))
+    text = words(call.do(KIM, "done"))
+    assert labels.ATE_OUT in text and "Dinner was at" in text
+    assert labels.EATING_OUT not in text
+
+
 # Coordinating isn't a toggle ---------------------------------------------------------------------
 
 

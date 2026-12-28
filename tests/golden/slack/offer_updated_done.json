@@ -10,7 +10,7 @@
     },
     {
       "text": {
-        "text": "Alex is picking up *<https://siam.example/menu|Siam Garden>* for lunch at *12:30 PM*.\nDone. Thanks, Alex!",
+        "text": "Alex picked up *<https://siam.example/menu|Siam Garden>* for lunch at *12:30 PM*.\nDone. Thanks, Alex!",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -71,5 +71,5 @@
       "type": "actions"
     }
   ],
-  "text": "Alex is picking up Siam Garden for lunch at 12:30 PM. Done. Thanks, Alex!"
+  "text": "Alex picked up Siam Garden for lunch at 12:30 PM. Done. Thanks, Alex!"
 }

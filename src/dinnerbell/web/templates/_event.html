@@ -121,7 +121,7 @@
   {% if v.offer %}
   {% set o = v.offer %}
   <p class="event-when small">
-    {{ o.offerer.name }} {{ (labels.OFFER_DID if e.state.value == "done" else labels.OFFER_VERBS)[o.mode] }}
+    {{ o.offerer.name }} {{ labels.offer_verb(o.mode, e.state) }}
     <strong>{% if o.item.url %}<a href="{{ o.item.url }}" rel="noopener noreferrer" target="_blank">{{ o.item.name }}</a>{% else %}{{ o.item.name }}{% endif %}</strong>
     at <strong>{{ o.at|clock(tz) }}</strong>.
     {%- if e.state.value == "collecting" and o.full %} It's full.
@@ -429,7 +429,7 @@
     <h3>{% if d.proposal.item.url %}<a href="{{ d.proposal.item.url }}" rel="noopener noreferrer" target="_blank">{{ d.proposal.item.name }}</a>{% else %}{{ d.proposal.item.name }}{% endif %} <span class="chip mode">{{ d.proposal.mode.label }}</span></h3>
     <p class="small">{{ d.head_count }} eating: {% for p in d.participants %}{{ p.member.name }}{% if p.late %} (late){% endif %}{% if p.guests %} +{{ p.guests }}{% endif %}{{ ", " if not loop.last }}{% endfor %}{% if d.dietary_notes %}. Dietary needs: {{ d.dietary_notes|join(", ") }}{% endif %}.</p>
     {% set out = d.proposal.mode.value == "dine_in" %}
-    {% if out %}<p class="small">{{ labels.EATING_OUT }}</p>{% endif %}
+    {% if out %}<p class="small">{{ labels.ATE_OUT if e.state.value == "done" else labels.EATING_OUT }}</p>{% endif %}
     {% for w in d.proposal.warnings %}<p class="small warning">{{ w }}</p>{% endfor %}
     {% if d.tie_note %}<p class="small tie-note">{{ d.tie_note }}.</p>{% endif %}
     {#- Going out's one role is coordinating, which the header says already (#57). -#}

@@ -1981,7 +1981,6 @@ def _add(at: time, minutes: int) -> time:
 
 # Offers (FR-4) -----------------------------------------------------------------------------------
 
-OFFER_VERBS = labels.OFFER_VERBS
 CANT_MAKE_IT = labels.CANT_MAKE_IT
 
 
@@ -1989,10 +1988,11 @@ def _offer_line(event: note.EventInfo, offer: note.OfferInfo, *, rich: bool) -> 
     """ "Sam is picking up Siam Garden for lunch at 12:30 PM." With ``rich``, mrkdwn with the
     item linked and the time in bold; otherwise plain words, unescaped."""
     at = local_clock(offer.at, event.timezone)
+    verb = labels.offer_verb(offer.mode, event.state)
     if not rich:
-        return f"{offer.offerer.name} {OFFER_VERBS[offer.mode]} {offer.item.name} for {_slot(event)} at {at}."
+        return f"{offer.offerer.name} {verb} {offer.item.name} for {_slot(event)} at {at}."
     who = escape(offer.offerer.name)
-    return f"{who} {OFFER_VERBS[offer.mode]} *{_item_name(offer.item)}* for {_slot(event)} at *{at}*."
+    return f"{who} {verb} *{_item_name(offer.item)}* for {_slot(event)} at *{at}*."
 
 
 def _offer_status(event: note.EventInfo, offer: note.OfferInfo) -> str:
