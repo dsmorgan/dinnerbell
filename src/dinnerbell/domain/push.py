@@ -491,6 +491,8 @@ def message(
         why = _ABANDONED.get(notification.reason, "The call has ended.")
         if notification.needs_unmet:
             why = "Nothing in the catalog fit everyone's dietary needs."
+        if notification.catalog_empty:
+            why = "The catalog is empty, so there was nothing to choose from."
         body = f"{why} There's no group {lower} {_day(event.day, zone, now)}. Make your own plans."
     elif isinstance(notification, note.OfferPosted):
         offer = notification.offer

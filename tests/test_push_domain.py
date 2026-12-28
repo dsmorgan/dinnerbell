@@ -404,6 +404,8 @@ def test_everyone_on_their_own_says_why_and_replaces_the_calls_earlier_pushes() 
     assert push.message(nothing_fit, NOW).body.startswith("Nobody was free to cook or fetch any of the picks.")
     needs = note.CallAbandoned(ON_OWN, EndReason.NO_COVERAGE, needs_unmet=True, audience=(KIM,))
     assert push.message(needs, NOW).body.startswith("Nothing in the catalog fit everyone's dietary needs.")
+    empty = note.CallAbandoned(ON_OWN, EndReason.NO_COVERAGE, catalog_empty=True, audience=(KIM,))
+    assert push.message(empty, NOW).body.startswith("The catalog is empty, so there was nothing to choose from. There")
     early = note.CallAbandoned(replace(ON_OWN, day=date(2026, 10, 23)), EndReason.TOO_FEW, audience=(KIM,))
     assert "no group dinner tomorrow." in push.message(early, NOW).body
     later = note.CallAbandoned(replace(ON_OWN, day=date(2026, 10, 24)), EndReason.TOO_FEW, audience=(KIM,))

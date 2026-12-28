@@ -442,6 +442,9 @@ NOTIFICATIONS: dict[str, Callable[[], note.Notification]] = {
     "call_abandoned_needs_unmet": lambda: note.CallAbandoned(
         event(EventState.ABANDONED), EndReason.NO_COVERAGE, 3, needs_unmet=True
     ),
+    "call_abandoned_catalog_empty": lambda: note.CallAbandoned(
+        event(EventState.ABANDONED), EndReason.NO_COVERAGE, 3, catalog_empty=True
+    ),
     "event_cancelled": lambda: note.EventCancelled(
         CANCELLED, (ALEX, SAM), cancelled_by=ALEX, note=REASON, audience=(ALEX, KIM, SAM)
     ),

@@ -12,7 +12,7 @@ from starlette.responses import Response
 
 from dinnerbell.config import is_test_instance
 from dinnerbell.domain.fun import fit_step
-from dinnerbell.services import event_views, feedback, fun, offers, push
+from dinnerbell.services import catalog, event_views, feedback, fun, offers, push
 from dinnerbell.services.event_views import EventView, TodayView
 from dinnerbell.services.web_app import web_app_enabled
 from dinnerbell.web.auth import Context, Database, MaybePrincipal, Principal
@@ -45,9 +45,9 @@ async def today_feedback(
 
 async def today_page(db: Database, principal: Principal, view: TodayView, now: datetime) -> dict[str, Any]:
     """What every render of Today needs: the calls, and with fun mode on, the den (#153), with
-    any badge it hasn't flipped for yet, how wide the greeting reads, and whether nothing
-    outside the web pages reaches the viewer (#463: on **Web app** with no device's notifications
-    on), which a card at the top says."""
+    any badge it hasn't flipped for yet, how wide the greeting reads, and what the cards at the
+    top say: whether nothing outside the web pages reaches the viewer (#463: on **Web app** with
+    no device's notifications on), and, for a member, whether the catalog is empty (#517)."""
     den = None
     if principal.member.fun_mode:
         den = await fun.den(db, principal.member, principal.household, now=now, with_badge=True)
@@ -57,6 +57,7 @@ async def today_page(db: Database, principal: Principal, view: TodayView, now: d
         "den": den,
         "greeting_fit": fit_step(f"Hi, {principal.member.display_name}"),
         "unreachable": await push.unreachable(db, principal.member),
+        "catalog_empty": principal.member.is_member and not await catalog.has_active_items(db, principal.household.id),
         "web_app_off": not await web_app_enabled(db, principal.household.id),
     } | await today_feedback(db, principal, view.events, now)
 

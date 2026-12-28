@@ -13,6 +13,7 @@ import httpx2
 import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
 
 from dinnerbell.config import Settings
 from dinnerbell.db.models import (
@@ -76,6 +77,40 @@ def proposal_ids(settings: Settings) -> list[int]:
 
 
 # Pages and actions ------------------------------------------------------------------------------
+
+
+def test_today_says_the_catalog_is_empty_until_something_is_active(admin: TestClient, migrated: Settings) -> None:
+    """#517: with nothing active, every call ends with nothing to vote on."""
+    engine = create_engine(migrated.sync_database_url)
+
+    def card(active: bool | None = None) -> str | None:
+        if active is not None:
+            with engine.begin() as connection:
+                connection.execute(text("UPDATE catalog_item SET active = :a"), {"a": active})
+        found = re.search(r'<section [^>]*id="catalog-empty".*?</section>', page(admin.get("/")), re.S)
+        return found[0] if found else None
+
+    try:
+        shown = card(active=False)
+        assert shown is not None and "The catalog is empty</h2>" in shown
+        assert 'href="/catalog"' in shown and 'href="/catalog/import"' in shown
+        assert card(active=True) is None
+    finally:
+        engine.dispose()
+
+
+def test_a_call_nothing_came_of_doesnt_blame_the_answers(
+    admin: TestClient, migrated: Settings, clock: FakeClock
+) -> None:
+    """Regression (#517): it said nothing worked for everyone, when nobody had offered."""
+    event_id = start(admin)
+    submit(admin, f"/events/{event_id}/respond", {"status": "in"})
+    submit(admin, f"/events/{event_id}/guests", {"name": "Jo", "run": "1"})
+    clock.advance(timedelta(minutes=90))
+    tick(admin, clock)
+    html = page(admin.get(f"/events/{event_id}"))
+    assert "Everyone's on their own: nobody who was in could cook, pick up, or order anything that fit." in html
+    assert "nothing worked for everyone" not in html
 
 
 def test_start_a_call_and_respond(admin: TestClient, migrated: Settings) -> None:

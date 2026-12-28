@@ -538,6 +538,9 @@ class CallAbandoned(_Notification):
     audience: tuple[PersonInfo, ...] = ()
     """The active members who were in or maybe, maybes the deadline turned out included: whom
     its push goes to (spec 6.15). Empty on rows queued before it existed."""
+    catalog_empty: bool = False
+    """The catalog had nothing active, so there was nothing to propose: say so (#517). False on
+    rows queued before it existed."""
 
 
 @dataclass(frozen=True, slots=True)

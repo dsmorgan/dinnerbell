@@ -140,6 +140,12 @@ class CatalogRepository:
         )
         return not items and not tags
 
+    async def has_active_items(self, household_id: int) -> bool:
+        active = select(CatalogItemRow.id).where(
+            CatalogItemRow.household_id == household_id, CatalogItemRow.active.is_(True)
+        )
+        return await self._session.scalar(active.limit(1)) is not None
+
     async def items(self, household_id: int) -> list[CatalogItem]:
         rows = list(
             await self._session.scalars(

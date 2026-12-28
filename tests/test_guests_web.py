@@ -137,6 +137,16 @@ def snapshot(settings: Settings) -> tuple[int, ...]:
     return (*counts, sum(e.version for e in rows(settings, EventRow)))
 
 
+@pytest.mark.usefixtures("migrated")
+def test_only_members_hear_that_the_catalog_is_empty(client: TestClient, provider: FakeProvider) -> None:
+    """#517: a guest can't open the catalog, so Today doesn't send them there."""
+    as_admin(client, provider)
+    assert 'id="catalog-empty"' in page(client.get("/"))
+    add_guest(client, "Pat", slack="U07PAT")
+    html = page(as_guest(client, provider).get("/"))
+    assert "a guest" in html and "catalog" not in html.lower()
+
+
 # The restricted view -------------------------------------------------------------------------------
 
 

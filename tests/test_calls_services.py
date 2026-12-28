@@ -127,6 +127,23 @@ async def test_nothing_covered_abandons(house: House) -> None:
     assert "proposals_ready" not in await house.kinds()
 
 
+@pytest.mark.parametrize("empty", [True, False], ids=["nothing active", "nobody offered"])
+async def test_a_call_with_an_empty_catalog_says_so(house: House, empty: bool) -> None:
+    """Regression (#517): a new household's first call blamed the answers."""
+    event_id = await open_dinner(house)
+    for name in ("Alex", "Kim"):
+        await act(house, calls.respond, house[name], event_id, Status.IN)
+    if empty:
+        async with house.sessionmaker() as db:  # what's left is inactive, so there's nothing to propose
+            await db.execute(text("UPDATE catalog_item SET active = 0"))
+            await db.commit()
+    house.clock.now = RESPOND_BY
+    await house.tick()
+    assert (await house.event(event_id)).end_reason is EndReason.NO_COVERAGE
+    (abandoned,) = [e for e in await house.outbox() if e.kind == "call_abandoned"]
+    assert (abandoned.payload["catalog_empty"], abandoned.payload["needs_unmet"]) == (empty, False)
+
+
 async def test_delivery_needs_a_participant_who_can_order(house: House) -> None:
     event_id = await open_dinner(house)
     await act(house, calls.respond, house["Alex"], event_id, Status.IN)

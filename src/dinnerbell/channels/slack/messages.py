@@ -1808,12 +1808,20 @@ NEEDS_UNMET = (
     "Nothing in the catalog fits everyone's dietary needs for {slot} on {day}, so everyone's on their own this "
     "time. Adding a dish or a place that fits them helps next time."
 )
+CATALOG_EMPTY = (
+    "The catalog is empty, so there was nothing to propose for {slot} on {day}, and everyone's on their own this "
+    "time. Adding a few dishes and places to it helps next time."
+)
 ABANDONED_OTHERWISE = "The {slot} call for {day} has ended, so everyone's on their own this time."
 
 
 def abandoned_message(notification: note.CallAbandoned, ctx: RenderContext) -> Message:
     event = notification.event
-    template = NEEDS_UNMET if notification.needs_unmet else ABANDONED.get(notification.reason, ABANDONED_OTHERWISE)
+    template = ABANDONED.get(notification.reason, ABANDONED_OTHERWISE)
+    if notification.needs_unmet:
+        template = NEEDS_UNMET
+    if notification.catalog_empty:
+        template = CATALOG_EMPTY
     text = template.format(slot=_slot(event), day=day_label(event.day))
     blocks = [
         section(text + " Thanks for answering, and see you at the next one!"),
