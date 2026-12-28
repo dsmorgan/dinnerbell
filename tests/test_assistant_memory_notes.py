@@ -127,6 +127,12 @@ def test_the_rollups_request_labels_a_note_the_member_asked_to_keep() -> None:
     assert '"asked to keep"' in am.ROLLUP_PROMPT and "replace it rather than add another" in am.ROLLUP_PROMPT
 
 
+def test_the_rollup_never_keeps_feedback_on_a_meal() -> None:
+    """Everyone's assistant reads the notes, and other members never see a rating or what went wrong (#518)."""
+    never = am.ROLLUP_PROMPT.partition("Never keep:\n")[2]
+    assert "- A rating they give a meal, or what they say went wrong with one" in never
+
+
 @pytest.mark.parametrize(
     ("kind", "text", "quote", "problem"),
     [

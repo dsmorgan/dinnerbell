@@ -23,8 +23,16 @@ from dinnerbell.services.assistant.client import ModelCallFailed, ModelEvents, M
 log = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 300.0
-"""Each read on the stream, and the connection. A stream sends events as the model writes, so a
-long answer never waits this long for one."""
+"""Each read on the stream. A stream sends events as the model writes, so a long answer never
+waits this long for one."""
+CONNECT_SECONDS = 15.0
+"""Opening the connection, which must give up before the message's deadline does: only then is it
+known that nothing was sent (``NEVER_SENT``), rather than cut off with the request maybe running."""
+NEVER_SENT = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
+"""Failures that prove the request was never sent: no connection opened, or none came free. The
+proof holds only because the SDK's retries are off (``max_retries=0``): with them, an earlier try
+may have been sent and billed before the last one couldn't connect. A connection lost later, such
+as ``RemoteProtocolError`` or ``ReadTimeout``, proves nothing."""
 MAYBE_BILLED_STATUSES = frozenset({408, 502, 504})
 """Errors that can come after the API ran the request: a timeout, or a gateway that lost the reply."""
 
@@ -46,14 +54,18 @@ class AnthropicModelClient:
     async def create(
         self, request: Mapping[str, Any], *, time_left: float, events: ModelEvents | None = None
     ) -> ModelReply:
-        """``time_left`` bounds each connection and read of this request, as ``TIMEOUT_SECONDS``
-        does, but never past the message's deadline. The SDK's timeout bounds each phase, not
-        the whole stream: ``conversation`` cancels the call when the deadline passes. With
-        ``events``, each text block, text delta, and tool call is reported as it arrives."""
+        """``time_left`` bounds each read of this request, as ``TIMEOUT_SECONDS`` does, but never
+        past the message's deadline. Connecting gets ``CONNECT_SECONDS``, or a third of what's
+        left if that's less: TCP and TLS each get that long, and both must end first. The SDK's
+        timeout bounds each phase, not the whole stream: ``conversation`` cancels the call when
+        the deadline passes. With ``events``, each text block, text delta, and tool call is
+        reported as it arrives."""
         opened = False
         try:
             limit = max(0.0, min(time_left, TIMEOUT_SECONDS))
-            async with self._client.beta.messages.stream(**request, timeout=limit) as stream:
+            connect = min(CONNECT_SECONDS, limit / 3)
+            timeout = httpx2.Timeout(limit, connect=connect, pool=connect)
+            async with self._client.beta.messages.stream(**request, timeout=timeout) as stream:
                 opened = True  # from here the request is running, and may bill
                 if events is not None:
                     hearing: ModelEvents | None = events
@@ -70,8 +82,15 @@ class AnthropicModelClient:
                 detail=error_detail(exc.body),
             ) from None
         except anthropic.APIError as exc:
-            # A timeout, a dropped connection, or a reply the SDK couldn't read: it may have run.
-            raise ModelCallFailed(maybe_billed=True, error_type=type(exc).__name__) from None
+            # A timeout, a dropped connection, or a reply the SDK couldn't read: it may have run,
+            # unless the connection never opened. The SDK keeps httpx2's error as the cause.
+            sent = opened or not isinstance(exc.__cause__, NEVER_SENT)
+            raise ModelCallFailed(maybe_billed=sent, error_type=type(exc).__name__) from None
+        if message.stop_reason is None:
+            # The stream ended early without an error, so its usage is only what it began with.
+            raise ModelCallFailed(
+                maybe_billed=True, error_type="cut-off reply", request_id=getattr(message, "_request_id", None)
+            )
         try:
             return to_reply(message, requested=str(request.get("model", "")))
         except Exception:
