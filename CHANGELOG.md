@@ -14,6 +14,9 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **Startup errors about the data folder say what's wrong** (#516). When Dinnerbell can't open or migrate its database, it logs one message with the path, the free space, and the UID it runs as, instead of a traceback. When it can't read the database, it says to check for a full disk and the folder's owner before you restore a backup.
 - **The install bundle's `INSTALL.md` links to the docs of its own release** (#516), not to the newest ones.
 - **A call that finds nothing says why** (#517). The web app said that nothing worked for everyone, even when nobody had offered to cook, pick up, or order. It now says "nobody who was in could cook, pick up, or order anything that fit". When the catalog is empty, the Slack message and the push say so, and **Today** shows members a card with links to add to it.
+- A network outage no longer uses up the assistant's monthly budget (#518). When Dinnerbell can't connect to Anthropic, the try costs nothing. Before, about eight tries could pause the assistant for the whole household until the next month.
+- An assistant reply that's cut off partway counts toward the monthly cap at the most it could have cost, not at almost nothing (#518).
+- With **Memory** on, the assistant is told never to keep a rating you give a meal, or what you say went wrong, as a note (#518). Everyone's assistant reads the notes.
 
 ### Upgrade notes
 

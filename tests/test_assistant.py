@@ -12,7 +12,9 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+import httpx2
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from dinnerbell.config import Settings
@@ -39,6 +41,7 @@ from dinnerbell.domain.preferences import Stance, TargetType
 from dinnerbell.services import feedback, meals, scrub
 from dinnerbell.services import schedule as schedule_service
 from dinnerbell.services.assistant import admin, conversation, memory, retention, tools
+from dinnerbell.services.assistant.anthropic_client import AnthropicModelClient
 from dinnerbell.services.assistant.client import ModelCallFailed
 from dinnerbell.services.assistant.conversation import (
     AT_CAP,
@@ -441,6 +444,31 @@ class TestAssistantOn:
                 DEFAULT_MODEL, payload_bytes=request_bytes(request), max_tokens=6_000
             )
         assert await conversations(house) == []
+
+    async def test_a_network_outage_spends_nothing(
+        self, house: House, helper: Assistant, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A connection to Anthropic that hangs gives up before the message's deadline does, so
+        it's known that nothing was sent, and no try uses up the budget (#518)."""
+        await switch(house, helper)
+        monkeypatch.setattr(conversation, "MESSAGE_SECONDS", 2.0)  # how long this test takes to fail
+        tries = 0
+
+        async def hangs(request: httpx2.Request) -> httpx2.Response:
+            nonlocal tries
+            tries += 1
+            limits = request.extensions["timeout"]
+            if 2 * limits["connect"] >= limits["read"]:  # TCP, then TLS: the message's deadline comes first
+                await asyncio.Event().wait()
+            raise httpx2.ConnectTimeout("no route", request=request)
+
+        client = AnthropicModelClient(
+            SecretStr(KEY), http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(hangs))
+        )
+        for _ in range(3):
+            assert await ask(house, replace(helper, client=client), "Sam", "Hello") == Reply(FAILED)
+        await client.close()
+        assert tries == 3 and await usage_rows(house) == []
 
     async def test_more_billed_attempts_than_reserved_are_recorded_logged_and_stop_the_message(
         self, house: House, helper: Assistant, model: FakeModel, caplog: pytest.LogCaptureFixture

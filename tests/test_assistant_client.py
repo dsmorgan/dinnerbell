@@ -19,6 +19,7 @@ from pydantic import SecretStr
 
 from dinnerbell.domain.assistant import TokenUsage
 from dinnerbell.services.assistant.anthropic_client import (
+    CONNECT_SECONDS,
     TIMEOUT_SECONDS,
     AnthropicModelClient,
     echoed_content,
@@ -113,7 +114,8 @@ async def test_it_streams_the_request_once_with_the_fallback_beta() -> None:
     await client.close()
     [sent] = seen
     assert sent.url.path == "/v1/messages"
-    assert sent.extensions["timeout"]["read"] == 42.0  # the message's deadline, left for this call
+    # What's left for this call, and less to connect, so a connection that hangs fails first (#518).
+    assert sent.extensions["timeout"] == {"connect": 14.0, "read": 42.0, "write": 42.0, "pool": 14.0}
     assert KEY in sent.headers.get("x-api-key", "") + sent.headers.get("authorization", "")
     assert "server-side-fallback-2026-07-01" in sent.headers["anthropic-beta"]
     body = json.loads(sent.content)
@@ -292,13 +294,49 @@ async def test_an_error_mid_stream_may_have_been_billed() -> None:
     assert failed.value.maybe_billed is True
 
 
-async def test_a_dropped_connection_may_have_been_billed() -> None:
+@pytest.mark.parametrize(
+    ("error", "billed", "kind"),
+    [
+        (httpx2.ConnectError, False, "APIConnectionError"),
+        (httpx2.ConnectTimeout, False, "APITimeoutError"),
+        (httpx2.PoolTimeout, False, "APITimeoutError"),
+        (httpx2.RemoteProtocolError, True, "APIConnectionError"),
+        (httpx2.ReadError, True, "APIConnectionError"),
+        (httpx2.WriteError, True, "APIConnectionError"),
+        (httpx2.ReadTimeout, True, "APITimeoutError"),
+        (httpx2.WriteTimeout, True, "APITimeoutError"),
+    ],
+)
+async def test_a_lost_connection_is_billed_unless_it_never_opened(
+    error: type[httpx2.TransportError], billed: bool, kind: str
+) -> None:
+    """Only a connection that never opened proves nothing was sent (#518), and only because the
+    request is never retried: an earlier try could have been sent."""
+    calls: list[int] = []
+
     def handler(request: httpx2.Request) -> httpx2.Response:
-        raise httpx2.ConnectError("gone", request=request)
+        calls.append(1)
+        raise error("gone", request=request)
 
     with pytest.raises(ModelCallFailed) as failed:
         await client_for(handler).create(REQUEST, time_left=TIMEOUT_SECONDS)
-    assert failed.value.maybe_billed is True and failed.value.error_type == "APIConnectionError"
+    assert failed.value.maybe_billed is billed and failed.value.error_type == kind
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("ends_before", ["event: content_block_stop", "event: message_delta"])
+async def test_a_reply_that_stops_early_without_an_error_may_have_been_billed(ends_before: str) -> None:
+    """The stream ends cleanly before the model said why it stopped, so its usage is only what
+    the message began with (#518)."""
+    usage = {"input_tokens": 7, "output_tokens": 1}
+    whole = sse([{"type": "text", "text": "Try the"}], start_usage=usage, end_usage={"output_tokens": 900})
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return streamed(whole.split(ends_before)[0])
+
+    with pytest.raises(ModelCallFailed) as failed:
+        await client_for(handler).create(REQUEST, time_left=TIMEOUT_SECONDS)
+    assert failed.value.maybe_billed is True and failed.value.error_type == "cut-off reply"
 
 
 async def test_a_reply_that_cant_be_read_may_have_been_billed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -329,6 +367,7 @@ async def test_a_calls_timeout_never_passes_the_clients_own() -> None:
     await client.create(REQUEST, time_left=TIMEOUT_SECONDS * 10)
     await client.close()
     assert [r.extensions["timeout"]["read"] for r in seen] == [TIMEOUT_SECONDS]
+    assert [r.extensions["timeout"]["connect"] for r in seen] == [CONNECT_SECONDS]
 
 
 # Events, for a reply streamed into Slack (#266) ---------------------------------------------------
