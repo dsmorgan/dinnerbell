@@ -68,6 +68,7 @@ from dinnerbell.domain.notifications import (
     PermanentDeliveryError,
     ProposalsReady,
     ResponseReminder,
+    RolesToChoose,
     ScheduleChanged,
     from_payload,
 )
@@ -105,6 +106,9 @@ member has a newer one for the call."""
 TOLD_ONCE = (GoingOutNominated, MealTimeChanged)
 """Direct messages that only the newest one to a member about a call is worth sending: one about
 going out (#57), and a meal time changed again before the earlier message went (#439)."""
+COORDINATORS_OWN = (CoordinatorPicked, RolesToChoose, GoingOutToChoose)
+"""Direct messages about what's the coordinator's to do: each closes unsent once its member
+doesn't coordinate any more (#179, #515)."""
 AS_LAST_HEARD = "superseded: the meal time is back to what they last heard"
 """Why a drainer closes a ``MealTimeChanged`` whose new time is the one its member last heard,
 such as after a change and its undoing before either went (#439)."""
@@ -397,11 +401,10 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
 
     A row in ``CALL_OFF_SUPERSEDES`` is overtaken when its call was called off or has started a
     newer run since it was queued; a row in ``STEP_BOUND``, also when the call has left the states
-    its step is in. A ``CoordinatorPicked`` row, or a ``GoingOutToChoose`` that says they were
-    picked, also when its member no longer coordinates, and a ``MealTimeChanged`` also when the
-    time it names isn't the call's any more (#514). A guest's invitation goes only while answers
-    are open on its run (``push.invitation_stale``), and it and a guest's reminder only while
-    they're still invited. A ``BadgesEarned`` row is overtaken once a
+    its step is in. A row in ``COORDINATORS_OWN`` also when its member no longer coordinates, and a
+    ``MealTimeChanged`` also when the time it names isn't the call's any more (#514). A guest's
+    invitation goes only while answers are open on its run (``push.invitation_stale``), and it and
+    a guest's reminder only while they're still invited. A ``BadgesEarned`` row is overtaken once a
     correction took back every badge of every member it names (``announcements.take_back``), as
     revision 0028 deletes one: members counted in ``more_people`` alone aren't a post.
 
@@ -429,11 +432,8 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
     steps = STEP_BOUND.get(notification.kind)
     if steps is not None and event.state not in steps:
         return SUPERSEDED_BY_CALL_OFF if event.state is EventState.CANCELLED else SUPERSEDED_BY_PROGRESS
-    picked = isinstance(notification, CoordinatorPicked) or (
-        isinstance(notification, GoingOutToChoose) and notification.picked
-    )
-    if picked and event.coordinator_id != notification.recipient_id:
-        return SUPERSEDED_BY_PROGRESS  # they handed it off, said out, or were deactivated since (#179)
+    if isinstance(notification, COORDINATORS_OWN) and event.coordinator_id != notification.recipient_id:
+        return SUPERSEDED_BY_PROGRESS  # they handed it off, said out, or were deactivated since (#179, #515)
     if isinstance(notification, MealTimeChanged) and event.meal_time != notification.decision.meal_time:
         return TIME_MOVED_ON
     if isinstance(notification, ResponseReminder) and notification.guest:

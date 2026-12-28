@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -799,9 +799,9 @@ def roles_to_choose() -> n.RolesToChoose:
 async def test_roles_to_choose_goes_only_while_the_call_is_decided(
     database: Database, clock: FakeClock, state: str, sent: bool
 ) -> None:
-    await enqueue(database, roles_to_choose())
-    async with database.sessionmaker() as db:
-        await db.execute(text("UPDATE event SET state = :state WHERE id = 1"), {"state": state})
+    await enqueue(database, replace(roles_to_choose(), member=n.PersonInfo(1, "Alex")))
+    async with database.sessionmaker() as db:  # it goes only to the coordinator (#515)
+        await db.execute(text("UPDATE event SET state = :state, coordinator_id = 1 WHERE id = 1"), {"state": state})
         await db.commit()
     channel = RecordingChannel()
     await outbox.drain(database.sessionmaker, channel, clock)

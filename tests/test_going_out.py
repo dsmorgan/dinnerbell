@@ -41,14 +41,15 @@ from dinnerbell.domain.going_out import (
     WAIT_RAN_OUT,
 )
 from dinnerbell.domain.meals import Slot
+from dinnerbell.domain.notifications import GoingOutToChoose, from_payload
 from dinnerbell.domain.preferences import Stance, TargetType
-from dinnerbell.services import call_admin, calls, coordinator, event_views, going_out, guests, offers
+from dinnerbell.services import call_admin, calls, coordinator, event_views, going_out, guests, members, offers
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import NotFound
 from dinnerbell.services.lifecycle import DOESNT_FIT, misfit
 from dinnerbell.services.offers import OfferInput
 from dinnerbell.services.preferences import group_preferences, set_my_preference
-from tests.support.calls import OPENS, RESPOND_BY, VOTE_BY, House, dinner_id, furnish, make_house
+from tests.support.calls import OPENS, RESPOND_BY, VOTE_BY, House, RecordingChannel, dinner_id, furnish, make_house
 from tests.support.clock import FakeClock
 
 pytestmark = pytest.mark.anyio
@@ -233,6 +234,31 @@ async def test_withdraw_only_your_own_and_a_nominator_who_leaves_takes_theirs(ho
     assert (await house.context(event_id)).nominations == []
 
 
+async def test_a_deactivated_nominator_takes_theirs_too(house: House) -> None:
+    """Sam nominated the only place and Kim would go; an admin deactivates Sam (#515). It works as
+    when Sam answers Out: Kim is in at home and hears it, and another place later doesn't count
+    Kim as going out."""
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await act(house, calls.offer_going_out, house["Kim"], event_id, True)
+    await act(house, members.set_member_active, house["Alex"], house["Sam"].id, False)
+    told = [e.payload["member"]["id"] for e in await house.outbox() if e.kind == "going_out_at_home"]
+    assert told == [house["Kim"].id]
+    await nominate(house, "Alex", event_id, item_id=house.items["Taco Place"].id)
+    kims = (await house.context(event_id)).response_of(house["Kim"].id)
+    assert kims is not None and kims.is_in and not kims.going_out
+
+
+async def test_deactivating_one_of_two_nominators_leaves_the_other_place(house: House) -> None:
+    event_id = await open_dinner(house)
+    await nominate(house, "Sam", event_id, item_id=house.items["Noodle Bar"].id)
+    await nominate(house, "Kim", event_id, item_id=house.items["Taco Place"].id)
+    await act(house, members.set_member_active, house["Alex"], house["Sam"].id, False)
+    assert "going_out_at_home" not in await house.kinds()
+    kims = (await house.context(event_id)).response_of(house["Kim"].id)
+    assert kims is not None and kims.going_out
+
+
 # The count when answers close -------------------------------------------------------------------
 
 
@@ -354,6 +380,24 @@ async def test_a_tie_waits_for_a_choice_and_refuses_votes(house: House) -> None:
     with pytest.raises(EventRuleViolation) as member:
         await act(house, going_out.choose, house[not_coordinating], event_id, out=True)
     assert member.value.code == "not_coordinator"
+
+
+async def test_a_new_coordinator_hears_the_tie_is_theirs_to_choose(house: House) -> None:
+    """An admin gives the call to someone who's in while the tie waits (#515): they're asked to
+    choose, by the same time, and the message still waiting for the old coordinator never goes.
+    Kim, deactivated since, doesn't change what the tie was."""
+    event_id = await tied(house)
+    await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house["Kim"].id)
+    await act(house, members.set_member_active, house["Alex"], house["Kim"].id, False)
+    await act(house, call_admin.assign_coordinator, house["Alex"], event_id, house["Lee"].id)
+    event = await house.event(event_id)
+    asked = [from_payload(e.kind, e.payload) for e in await house.outbox() if e.kind == "going_out_to_choose"]
+    lees = next(m for m in asked if m.recipient_id == house["Lee"].id)
+    assert isinstance(lees, GoingOutToChoose)
+    assert (lees.due_at, lees.each_way) == (event.going_out_settles_at, 2)
+    channel = RecordingChannel()
+    await house.drain(channel)
+    assert [s.recipient for s in channel.sent if s.kind == "going_out_to_choose"] == [house["Lee"].id]
 
 
 async def test_choosing_stay_in_drops_the_places(house: House) -> None:
