@@ -15,7 +15,7 @@ from dinnerbell.db.models import EventRow, ResponseRow
 from tests.conftest import invite, page, sign_in
 from tests.support.fake_oidc import FakeProvider
 from tests.support.web import add_item, htmx, submit
-from tests.test_auth_flow import rows
+from tests.test_auth_flow import member, rows
 from tests.test_events_web import sign_in_as
 
 
@@ -118,3 +118,36 @@ def test_an_offer_for_an_open_call_goes_to_the_call(admin: TestClient, migrated:
     assert response.headers["location"] == f"/events/{call_id}"
     assert "Siam Garden" in page(admin.get(f"/events/{call_id}"))
     assert [e.kind for e in rows(migrated, EventRow)] == ["call"]
+
+
+def test_deactivate_says_a_members_open_offers_stay_open(
+    admin: TestClient, provider: FakeProvider, migrated: Settings
+) -> None:
+    """#519: deactivating someone leaves their offers open, so the confirmation says so first."""
+    invite(admin, "kim@example.com", "Kim")
+    kim = member(migrated, "kim@example.com").id
+
+    def confirmation() -> str:
+        [asks] = re.findall(r'hx-confirm="(Deactivate Kim[^"]*)"', page(admin.get("/admin/members")))
+        return str(asks)
+
+    plain = "Deactivate Kim? They'll be signed out everywhere and taken out of calls still ahead of them."
+    assert confirmation() == plain
+    make(admin)  # the admin's own says nothing about Kim's
+    sign_in_as(admin, provider, "kim@example.com")
+    first = make(admin)
+    admin.cookies.clear()
+    sign_in(admin, provider)
+    assert confirmation() == f"{plain} Their open offer stays open, and an admin can call it off."
+    sign_in_as(admin, provider, "kim@example.com")
+    make(admin, slot="lunch", day="2026-10-23", at="12:00")
+    admin.cookies.clear()
+    sign_in(admin, provider)
+    assert confirmation() == f"{plain} Their 2 open offers stay open, and an admin can call them off."
+
+    assert htmx(admin, f"/admin/members/{kim}/deactivate", {}).status_code == 200
+    assert {row.state for row in rows(migrated, EventRow)} == {"collecting"}
+    back = htmx(admin, f"/admin/members/{kim}/reactivate", {})
+    assert "Their 2 open offers stay open" in page(back)
+    assert submit(admin, f"/events/{first}/cancel", {"run": "1"}).status_code == 303
+    assert confirmation() == f"{plain} Their open offer stays open, and an admin can call it off."

@@ -1371,3 +1371,10 @@ async def test_opus_with_memory_at_two_dollars_warns_and_refuses_only_a_long_con
     assert not await warned()
     model.script = [*lookups, answer("OK")]
     assert (await say(house, helper, "Kim", long)).text == "OK"
+
+
+def test_pages_say_who_reads_what_while_memory_is_on(remembering: TestClient) -> None:
+    """#519: everyone's assistant reads the notes, and housemates' Preferences in private."""
+    assert "Only you see this. Everyone's assistant reads your Memory notes." in page(remembering.get("/assistant"))
+    shown = page(remembering.get("/preferences"))
+    assert "With the assistant's Memory on, everyone's assistant can use your scores, vetoes, dietary needs" in shown

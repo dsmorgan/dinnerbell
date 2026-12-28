@@ -72,6 +72,13 @@ async def list_members(db: AsyncSession, actor: Member) -> list[Member]:
     return await MemberRepository(db).list(actor.household_id)
 
 
+async def open_offers(db: AsyncSession, actor: Member) -> dict[int, int]:
+    """How many open offers each member has posted, by member ID, for those with any. Deactivating
+    a member leaves them open (#331), so Admin > Members says so first (#519)."""
+    require_admin(actor, MANAGE_MEMBERS)
+    return await EventRepository(db).open_offers(actor.household_id)
+
+
 async def get_member(db: AsyncSession, actor: Member, member_id: int) -> Member:
     require_admin(actor, MANAGE_MEMBERS)
     member = await MemberRepository(db).get(actor.household_id, member_id)

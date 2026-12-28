@@ -11,7 +11,7 @@
 {% if report.status == "ok" and not backup_stale %}
 <p class="alert ok" role="status" id="health-status">Everything is working.</p>
 {% elif report.status == "error" %}
-<p class="alert error" role="status" id="health-status">Dinnerbell is in trouble: <code>/healthz</code> answers 503, so the container restarts if it stays this way. Look for the warnings below.</p>
+<p class="alert error" role="status" id="health-status">Dinnerbell is in trouble: <code>/healthz</code> answers 503, so restart the container if it stays this way. Look for the warnings below.</p>
 {% else %}
 <p class="alert error" role="status" id="health-status">Something needs attention. Look for the warnings below.</p>
 {% endif %}

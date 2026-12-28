@@ -108,6 +108,7 @@ async def _members_page(
         "linkable": await guest_service.unlinked_members(db, principal.member),
         # Sign-in codes, only while the web app is on; Sign out everywhere shows either way (spec 6.15).
         "codes_on": await web_app.web_app_enabled(db, principal.member.household_id),
+        "open_offers": await member_service.open_offers(db, principal.member),
     }
     return await render(request, "admin_members.html", page | extra, status_code=status_code)
 
@@ -220,16 +221,15 @@ async def _set_active(
     except MemberRuleViolation as exc:
         target = await member_service.get_member(db, principal.member, member_id)
         if is_htmx(request):
-            return await render(
-                request,
-                "_member_row.html",
-                {"m": target, "me": principal.member, "row_error": str(exc)},
-                status_code=409,
-            )
+            open_offers = await member_service.open_offers(db, principal.member)
+            row = {"m": target, "me": principal.member, "open_offers": open_offers, "row_error": str(exc)}
+            return await render(request, "_member_row.html", row, status_code=409)
         return await _members_page(request, principal, context, db, status_code=409, error=str(exc))
     if is_htmx(request):
         codes_on = await web_app.web_app_enabled(db, principal.member.household_id)
-        return await render(request, "_member_row.html", {"m": member, "me": principal.member, "codes_on": codes_on})
+        open_offers = await member_service.open_offers(db, principal.member)
+        row = {"m": member, "me": principal.member, "codes_on": codes_on, "open_offers": open_offers}
+        return await render(request, "_member_row.html", row)
     return RedirectResponse(f"/admin/members?notice={'reactivated' if active else 'deactivated'}", status_code=303)
 
 

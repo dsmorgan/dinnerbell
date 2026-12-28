@@ -41,6 +41,7 @@ from dinnerbell.domain.preferences import LEVEL_LABELS, LEVELS, NEUTRAL, Invalid
 from dinnerbell.services import activity, away, devices, guests, sign_in_codes, web_app
 from dinnerbell.services import preferences as preference_service
 from dinnerbell.services.appearance import set_member_color_mode
+from dinnerbell.services.assistant.runtime import AssistantConfig, memory_on
 from dinnerbell.services.errors import NotFound
 from dinnerbell.services.fun import set_member_fun_mode
 from dinnerbell.services.variety import household_today
@@ -221,6 +222,7 @@ async def _page(
         "issued": issued,
         "error": error,
         "dietary_tags": await guests.dietary_tags(db, principal.member),
+        "memory_on": await memory_on(db, AssistantConfig.from_settings(context.settings), principal.household.id),
         "today": today,
         "away": window,
         "away_line": labels.away_status(window, today) if window else None,

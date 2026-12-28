@@ -39,6 +39,8 @@ The hint replaces FR-49's loved count on the catalog and is the first reason on 
 
 **Preferences** shows each member, and only them, what their ratings make their score, to half a point: "From your ratings: about +1", or "With your ratings: about +0.5" beside a stated score. It shows nothing at Feedback 0.
 
+Amended 2026-12-27 ([#519](https://github.com/dsmorgan/dinnerbell/issues/519), owner's decision), replacing "and only them" above: an admin sees it too, on that member's Preferences (#181). Nobody else sees the ratings themselves or what went wrong, and pages and messages no longer promise "only you".
+
 ## Reasoning
 
 - **Partway toward each rating.** The simulation compared editing the saved score, averaging ratings, pooling everyone's ratings, and moving partway. Partway keeps the most variety for nearly the same gain. Pooling gained most (+0.21 enjoyment against +0.16) but cut variety to 12.6 different meals every four weeks and lets one person's rating overrule another's taste.

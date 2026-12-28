@@ -10,7 +10,8 @@ built from everyone's ratings and issues (FR-55, ``domain.ratings``).
 
 Privacy (FR-49): a member's rating, issues, and "Other" note are shown only to them. Everyone
 else sees only the item's hint, such as "Mixed reviews · recently late", which names nobody and
-never includes the "Other" text. A cook sees their thank-yous and notes; other members see only
+never includes the "Other" text. An admin can also see the score a member's ratings add up to, on
+that member's Preferences (#181, #519). A cook sees their thank-yous and notes; other members see only
 how many thank-yous there were.
 """
 

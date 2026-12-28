@@ -35,8 +35,8 @@
   <input type="hidden" name="{{ p }}_seen" value="{{ values[p ~ '_seen'] }}">
   <fieldset class="card">
     <legend><h2>{{ p|capitalize }}</h2></legend>
-    {% if saved == slot %}<p class="alert ok" role="status">{{ p|capitalize }} schedule saved and posted in the channel. It applies from the next call.</p>{% endif %}
-    {% if unchanged == slot %}<p class="alert ok" role="status">Nothing changed, so nothing was posted.</p>{% endif %}
+    {% if saved == slot %}<p class="alert ok" role="status">{{ p|capitalize }} schedule saved{% if uses_slack %} and posted in the channel{% endif %}. It applies from the next call.</p>{% endif %}
+    {% if unchanged == slot %}<p class="alert ok" role="status">Nothing changed{% if uses_slack %}, so nothing was posted{% endif %}.</p>{% endif %}
     {% if errors and errors.get(slot) %}<p class="alert error" role="alert">{{ errors[slot] }}</p>{% endif %}
     <label class="check"><input type="checkbox" name="{{ p }}_enabled"{% if values[p ~ "_enabled"] %} checked{% endif %}> Post a {{ p }} call every day</label>
     <div class="pair">
@@ -56,7 +56,7 @@
       </div>
       <p class="small muted" id="{{ p }}-modes-help">{{ labels.USUAL_WAYS_HINT }}</p>
     </fieldset>
-    <p class="small muted">Times are in the household's time zone. Saving posts the change in the channel with your name, and it applies from the next call.</p>
+    <p class="small muted">Times are in the household's time zone. {% if uses_slack %}Saving posts the change in the channel with your name, and it applies{% else %}A change applies{% endif %} from the next call.</p>
     <button type="submit" class="button primary block">Save {{ p }} schedule</button>
   </fieldset>
 </form>

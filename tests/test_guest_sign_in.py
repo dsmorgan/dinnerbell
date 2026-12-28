@@ -214,6 +214,7 @@ def test_a_guests_page_offers_notifications_and_lists_their_devices(admin: TestC
     phone = redeem(device(admin), admin_code(admin, jo))
     laptop = redeem(device(admin, MAC_CHROME), admin_code(admin, jo))
     html = page(phone.get("/me"))
+    assert "a change of place or meal time" in html  # #519
     assert 'id="notifications"' in html and 'id="push-on"' in html and 'name="dinnerbell-push-key"' in html
     assert "iPhone · Safari" in html and "Mac · Chrome" in html and "This device" in html
     assert "/preferences" not in re.sub(r'<p class="small" id="push-slack".*?</p>', "", html, flags=re.S)

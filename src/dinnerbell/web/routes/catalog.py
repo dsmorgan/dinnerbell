@@ -57,6 +57,7 @@ DRAFT_LINK_LIFETIME = IMPORT_LINK_LIFETIME
 """How long the link a Slack Confirm gives to a catalog draft's import works: it sits in Slack.
 Confirm keeps the draft as long (``drafts.IMPORT_LINK_LIFETIME``)."""
 MAX_DRAFT_LINK = 1000
+FORMAT_DOCS = "https://github.com/dsmorgan/dinnerbell/blob/main/docs/catalog-format.md"
 NOTICES = {
     "created": "Saved to the catalog.",
     "updated": "Changes saved.",
@@ -591,6 +592,7 @@ async def _import_page(
             "sorted_modes": sorted_modes,
             "max_megabytes": MAX_FILE_BYTES // 1_000_000,
             "max_file_bytes": MAX_FILE_BYTES,
+            "format_docs": FORMAT_DOCS,
             "nav_path": "/catalog",  # also when a draft's Confirm renders it from /assistant
         },
         status_code=status_code,

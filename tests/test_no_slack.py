@@ -22,6 +22,7 @@ from dinnerbell.db.meals import household_settings
 from dinnerbell.db.models import AuditRow, SignInCodeRow
 from dinnerbell.db.push import WEB_APP_SETTING
 from dinnerbell.db.repositories import MemberRepository
+from dinnerbell.domain.meals import Slot
 from dinnerbell.domain.members import InvalidMemberInput, Member, MemberRuleViolation, NotifyVia, notify_choices
 from dinnerbell.services import outbox, push, sign_in_codes, web_app
 from dinnerbell.services.database import Database, open_database
@@ -35,6 +36,7 @@ from tests.support.web import submit
 from tests.test_auth_flow import SESSION_COOKIE, member, rows
 from tests.test_coordinator import add_guest, open_dinner
 from tests.test_push import device, queued, switch
+from tests.test_schedule_web import slot_form
 from tests.test_sign_in_codes import admin_code, redeem
 from tests.test_sign_in_codes import device as browser
 from tests.test_web_app_delivery import a_call, remind
@@ -335,3 +337,15 @@ def test_the_command_prints_a_code_and_logs_none(
     assert cli.main(["admin", "code", "nope"]) == 2
     assert cli.main(["admin", "add", "riley@example.com"]) == 0
     assert "get a code with this email: dinnerbell admin code EMAIL" in capsys.readouterr().out
+
+
+@codes_only
+def test_the_schedule_mentions_no_channel(admin: TestClient) -> None:
+    plain = page(admin.get("/schedule"))
+    assert "Times are in the household's time zone. A change applies from the next call." in plain
+    saved = page(admin.get("/schedule?saved=dinner"))
+    assert "Dinner schedule saved. It applies from the next call." in saved
+    unchanged = page(submit(admin, "/schedule/dinner", slot_form(Slot.DINNER)))
+    assert "Nothing changed." in unchanged
+    for shown in (plain, saved, unchanged):
+        assert "channel" not in shown and "posted" not in shown

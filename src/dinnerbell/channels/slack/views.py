@@ -922,10 +922,6 @@ def parse_decision_time(values: Any) -> int:
 
 # Feedback (FR-45 to FR-49) -------------------------------------------------------------------------
 
-PRIVATE = (
-    "Only you see your rating and what went wrong. The household sees a summary of everyone's, such as "
-    '"Well liked" or "Recently late," never who said what. Your rating can also move your own score for it.'
-)
 THANKS = "thanks"
 NO_ANSWER_LABEL = labels.NO_ANSWER
 NO_ANSWER = option(NO_ANSWER_LABEL, NONE)
@@ -978,7 +974,7 @@ def feedback_modal(form: FeedbackForm, origin: ids.ViewOrigin) -> dict[str, Any]
         if mine.cook_note:
             note["initial_value"] = mine.cook_note
         blocks.append(_input("cook_note", f"A note for {cook}", note, hint=f"Only {cook} sees it."))
-    blocks.append(context(f"{PRIVATE} You can change it until {day_label(form.closes_on)}."))
+    blocks.append(context(f"{labels.FEEDBACK_SEEN} You can change your feedback until {day_label(form.closes_on)}."))
     return _modal("How was it?", ids.FEEDBACK_VIEW, origin, blocks, "Save")
 
 
@@ -1489,7 +1485,7 @@ def _awaiting(awaiting: Sequence[Awaiting], links: HomeLinks) -> list[Block]:
     ``MAX_AWAITING``, one block each, so Home stays far under Slack's 100 blocks."""
     if not awaiting:
         return []
-    blocks: list[Block] = [section("*How was it?* Meals you ate in the last week. Only you see your feedback.")]
+    blocks: list[Block] = [section(f"*How was it?* Meals you ate in the last week. {labels.FEEDBACK_SEEN_SHORT}")]
     for meal in awaiting[:MAX_AWAITING]:
         what = f"*{meal.slot.value.capitalize()} · {day_label(meal.day)}*: {escape(meal.item_name)}"
         row = section(f"{what}\nOpen until {day_label(meal.closes_on)}", block_id=f"feedback-{meal.meal_id}")

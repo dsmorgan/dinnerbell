@@ -13,7 +13,7 @@
 <p class="save-rule small">Each change saves as you make it, except away days, which have their own button.</p>
 {% else %}
 <h1>Preferences</h1>
-<p class="muted">Only you and the household's admins can see these. Proposals respect them without saying who vetoed what.</p>
+<p class="muted">Only you and the household's admins can open this page. Proposals respect it without saying who vetoed what.{% if memory_on %} With the assistant's Memory on, everyone's assistant can use your scores, vetoes, dietary needs, and <strong>I can usually</strong>.{% endif %}</p>
 <p class="save-rule small">Each change saves as you make it, except away days, which have their own button.</p>
 {% endif %}
 {% if notice %}<p class="alert ok" role="status">{{ notice }}</p>{% endif %}
@@ -73,7 +73,7 @@
 
 <section class="card stack" id="away" aria-labelledby="away-heading">
   <h2 id="away-heading">Away</h2>
-  <p class="small muted">Calls on these days answer you Out, so nobody waits on you, and you get no reminders. You can still say In to any of them.</p>
+  <p class="small muted">Calls on these days answer you Out, so nobody waits on you, and you get no reminders. Calls show the day you're back. You can still say In to any of them.</p>
   {% if away %}
   <form method="post" action="{{ prefs_base }}/away/clear" class="away-status small">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

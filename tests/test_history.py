@@ -399,7 +399,7 @@ def test_the_feedback_notice_shows_in_the_meal_you_land_on(
     assert saved.headers["location"] == f"/history?{query}notice=feedback&meal={meal}#meal-{meal}"
     landed = page(client.get(saved.headers["location"]))
     assert ("Page 2 of 2" in landed) == (page_number == 2)
-    assert notices(landed) == ([], {meal: ["Thanks for the feedback! Only you see it."]})
+    assert notices(landed) == ([], {meal: ["Thanks for the feedback!"]})
     # Taking the feedback back lands the same way.
     taken_back = submit(client, f"/history/meals/{meal}/feedback", {"rating": ""})
     assert notices(page(client.get(taken_back.headers["location"]))) == (
@@ -432,9 +432,9 @@ def test_a_notice_without_its_meal_on_the_page_shows_at_the_top(
     assert notices(page(client.get("/history?notice=deleted"))) == (["Meal deleted."], {})
     for meal in (str(on_page_2), "999999", "abc", "", "-1", "9" * 20):
         landed = page(client.get(f"/history?notice=feedback&meal={meal}"))
-        assert notices(landed) == (["Thanks for the feedback! Only you see it."], {}), meal
+        assert notices(landed) == (["Thanks for the feedback!"], {}), meal
     assert notices(page(client.get(f"/history?page=2&notice=feedback&meal={on_page_2}")))[1] == {
-        on_page_2: ["Thanks for the feedback! Only you see it."]
+        on_page_2: ["Thanks for the feedback!"]
     }
     # A meal with no notice, or an unknown notice, shows nothing.
     assert notices(page(client.get(f"/history?page=2&meal={on_page_2}"))) == ([], {})

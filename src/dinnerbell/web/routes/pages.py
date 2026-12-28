@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 from starlette.responses import Response
 
 from dinnerbell.config import is_test_instance
+from dinnerbell.domain import labels
 from dinnerbell.domain.fun import fit_step
 from dinnerbell.services import catalog, event_views, feedback, fun, offers, push
 from dinnerbell.services.event_views import EventView, TodayView
@@ -23,7 +24,7 @@ router = APIRouter()
 
 
 FEEDBACK_NOTICES = {
-    "feedback": "Thanks for the feedback! Only you see it.",
+    "feedback": labels.FEEDBACK_THANKS,
     "no_feedback": "Got it: no feedback from you on that meal.",
 }
 """What saving **How was it?** says on the page it returns to: History, the call's page, or Today

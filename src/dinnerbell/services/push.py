@@ -57,7 +57,7 @@ PER_DEVICE = 3
 within ``SEND_DEADLINE``, so without a cap one device with many due, behind a push service
 that hangs, holds the pass for minutes while other devices' pushes wait outside it."""
 LEASE = timedelta(minutes=2)
-"""How long a claim lasts. A send times out within 10 seconds, so a batch fits easily."""
+"""How long a claim lasts. A send ends within ``SEND_DEADLINE``, 15 seconds, so a batch fits easily."""
 MAX_ATTEMPTS = 8
 MAX_AGE = timedelta(hours=24)
 """A push older than this closes unsent: a day-old "Are you in?" does more harm than good."""

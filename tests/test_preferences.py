@@ -48,7 +48,9 @@ def test_page_lists_tags_and_items(client: TestClient, provider: FakeProvider, m
     add_item(client, "Tacos", kind="home", cuisines="Mexican")
     response = client.get("/preferences")
     text = page(response)
-    assert "Only you and the household's admins can see these." in text
+    assert "Only you and the household's admins can open this page." in text
+    assert "Calls show the day you're back." in text  # the one thing here everyone sees (#519)
+    assert "Memory" not in text  # off, so nobody's assistant reads any of it
     for heading in ("Cuisine", "Other", "Restaurants", "Home meals"):
         assert f"<h2>{heading}</h2>" in text
     assert checked_level(response.text, f"tag:{thai(migrated)}") == "0"
