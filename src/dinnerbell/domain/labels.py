@@ -60,6 +60,13 @@ OFFER_VERBS = {
     Mode.DINE_IN: "is going out to",
 }
 """What an offer's offerer is doing, before the item's name (FR-4)."""
+OFFER_DID = {
+    Mode.COOK: "made",
+    Mode.PICKUP: "picked up",
+    Mode.DELIVERY: "ordered",
+    Mode.DINE_IN: "went out to",
+}
+"""``OFFER_VERBS`` once the offer is done (#512)."""
 OFFER_WAYS = {Mode.PICKUP: "Pickup", Mode.DELIVERY: "Delivery", Mode.COOK: "Cook", Mode.DINE_IN: "Go out"}
 """**How** on the offer form."""
 PLAN_WAYS = {

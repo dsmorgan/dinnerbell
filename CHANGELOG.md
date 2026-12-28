@@ -6,6 +6,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Fixed
+
+- App Home describes a finished meal in the past tense, such as "You had Sam's Tacos at 6:45 PM. You cooked." (#512). It used to show your answer, what you offered, and "The plan" under **Done**. A call that was called off no longer shows your answer either, and in the web app, a finished call says "Dinner was at 6:45 PM", not "Eating at".
+
 ## [0.30.0] - 2026-12-27
 
 ### Added
