@@ -14,7 +14,7 @@ When nobody coordinates, tap **I'll coordinate** while answers are open or durin
 | The call message | While voting |
 | The call on the web (Today or its own page), beside **Will you coordinate?** | While answers are open, and while voting |
 
-**Coordinating puts you in.** If you said Out or Maybe, or hadn't answered, coordinating changes your answer to In. The same applies when someone hands it to you or an admin assigns it to you, and you get a message if that changes your answer. If you were in already, and there's a choice waiting for the coordinator, such as who does what or **Go out** or **Stay in** after a tie, you get a message asking you to make it, and by when. During the vote, you [join late](spec.md#63-proposals-ranking-and-voting): any guests or eat window on an earlier answer are cleared, and, unlike other late joiners, your vote counts. After the decision, only someone who's already in can take over. A late joiner who's been switched off can't take it on.
+**Coordinating puts you in.** If you said Out or Maybe, or hadn't answered, coordinating changes your answer to In. The same applies when someone hands it to you or an admin assigns it to you, and you get a message if that changes your answer. If there's a choice waiting for the coordinator, such as who does what or **Go out** or **Stay in** after a tie, you also get a message asking you to make it, and by when. During the vote, you [join late](spec.md#63-proposals-ranking-and-voting): any guests or eat window on an earlier answer are cleared, and, unlike other late joiners, your vote counts. After the decision, only someone who's already in can take over. A late joiner who's been switched off can't take it on.
 
 ### If nobody claims it
 

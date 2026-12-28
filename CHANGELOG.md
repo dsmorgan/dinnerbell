@@ -28,9 +28,9 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **Settings** tells a guest that they hear about a change of meal time (#519).
 - Without Slack, **Schedule** no longer mentions the channel (#519). **Import a catalog file** links to the file format.
 - **You hear about a meal time that's changed back after your own change** (#514), in Slack and on your devices. A message about a time that's changed again since never arrives.
-- **A guest taken off a call no longer gets its invitation or reminder in Slack** (#514), and an invitation never arrives after answers close. When you start that call again or re-run it, it no longer lists or mentions them.
+- **A guest taken off a call no longer gets its invitation or reminder in Slack** (#514), and an invitation never arrives after answers close. A guest you remove gets no more messages about the call either. When you start that call again or re-run it, it no longer lists or mentions them.
 - **"Pick someone else" for an open role never arrives after the call is called off or re-run** (#514).
-- **A new coordinator hears what's theirs to choose** (#515). If you hand off a call, or an admin assigns it, while the roles or a tie on going out wait for a choice, the new coordinator is asked to choose, and by when. A question that hasn't reached the old coordinator yet no longer goes to them.
+- **A new coordinator hears what's theirs to choose** (#515). If you hand off a call, or an admin assigns it, while the roles or a tie on going out wait for a choice, the new coordinator is asked to choose, and by when. A question that hasn't gone yet no longer reaches the old coordinator, or anyone once the choice is made.
 - **Deactivating the only person who nominated a place to go out to turns off "I'll go out" for everyone** (#515), and tells whoever had it on, as when that person answers Out.
 
 ### Upgrade notes

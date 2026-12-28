@@ -177,6 +177,13 @@ class MemberRepository:
         )
         return None if row is None else to_member(row)
 
+    async def guest_ids(self, household_id: int) -> frozenset[int]:
+        """Every guest's ID, active or not."""
+        found = await self._session.scalars(
+            select(MemberRow.id).where(MemberRow.household_id == household_id, MemberRow.role == "guest")
+        )
+        return frozenset(found)
+
     async def guest_by_slack_email(self, household_id: int, email: str) -> Member | None:
         """An active guest who joined with ``email`` as their Slack email (#38)."""
         row = await self._session.scalar(

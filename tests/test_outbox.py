@@ -801,7 +801,10 @@ async def test_roles_to_choose_goes_only_while_the_call_is_decided(
 ) -> None:
     await enqueue(database, replace(roles_to_choose(), member=n.PersonInfo(1, "Alex")))
     async with database.sessionmaker() as db:  # it goes only to the coordinator (#515)
-        await db.execute(text("UPDATE event SET state = :state, coordinator_id = 1 WHERE id = 1"), {"state": state})
+        await db.execute(
+            text("UPDATE event SET state = :state, coordinator_id = 1, roles_due_at = :due WHERE id = 1"),
+            {"state": state, "due": "2026-10-23 00:00:00"},
+        )
         await db.commit()
     channel = RecordingChannel()
     await outbox.drain(database.sessionmaker, channel, clock)

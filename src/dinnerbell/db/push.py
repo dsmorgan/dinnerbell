@@ -406,19 +406,26 @@ class PushRepository:
 
     async def earlier_on_device(self, queued: QueuedPush) -> list[tuple[dict[str, Any], bool]]:
         """Each earlier push of ``queued``'s kind, about its call, to its member's device, oldest
-        first: its outbox row's payload, and whether it was sent (#439)."""
+        first: its outbox row's payload, and whether it was sent (#439). Those about a change the
+        member made themselves are in it too, to anyone, as sent: they know what they changed
+        (#514)."""
+        theirs = OutboxRow.payload[("by", "id")].as_integer() == queued.member_id
         found = await self._session.execute(
-            select(OutboxRow.payload, PushRow.sent_at.is_not(None))
-            .join(OutboxRow, OutboxRow.id == PushRow.outbox_id)
+            select(OutboxRow.payload, theirs | PushRow.sent_at.is_not(None))
+            .outerjoin(
+                PushRow,
+                (PushRow.outbox_id == OutboxRow.id)
+                & (PushRow.subscription_id == queued.target.subscription_id)
+                & (PushRow.member_id == queued.member_id),
+            )
             .where(
-                PushRow.household_id == queued.household_id,
-                PushRow.subscription_id == queued.target.subscription_id,
-                PushRow.member_id == queued.member_id,
-                PushRow.id < queued.id,
+                OutboxRow.household_id == queued.household_id,
                 OutboxRow.event_id == queued.event_id,
                 OutboxRow.kind == queued.kind,
+                OutboxRow.id < select(PushRow.outbox_id).where(PushRow.id == queued.id).scalar_subquery(),
+                theirs | PushRow.id.is_not(None),
             )
-            .order_by(PushRow.id)
+            .order_by(OutboxRow.id)
         )
         return [(payload, bool(sent)) for payload, sent in found]
 

@@ -1542,7 +1542,9 @@ def coordinating_given_message(notification: note.CoordinatingGiven, ctx: Render
     event, by = notification.event, escape(notification.by.name)
     slot, day = _slot(event), day_label(event.day)
     lines = [f"*You're coordinating {slot} on {day}.*", f"{by} gave it to you, so you're in."]
-    if notification.late:
+    if notification.late and event.going_out is GoingOut.TIED:
+        lines.append("Answers have closed, so you joined late.")  # nobody votes until the tie is settled
+    elif notification.late:
         lines.append("The vote has started, so you joined late, and your vote counts.")
     lines += [f"If it doesn't work for you, tell {by}.", "", "Thanks for steering!"]
     blocks = [section(join_lines(lines)), actions(_web_button(ctx, event), block_id="more")]

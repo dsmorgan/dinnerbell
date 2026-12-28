@@ -680,6 +680,15 @@ async def test_a_new_coordinator_hears_the_roles_are_theirs_to_choose(house: Hou
     assert [s.recipient for s in channel.sent if s.kind == "roles_to_choose"] == [house["Lee"].id]
 
 
+async def test_the_question_never_arrives_once_the_roles_are_chosen(house: House) -> None:
+    """Sam chooses on the web before the message goes: there's nothing left to ask (#515)."""
+    event_id = await two_pickups_decided(house, coordinator_name="Sam")
+    await act(house, coordinator.choose_roles, house["Sam"], event_id, member_id=house["Alex"].id, run=1)
+    channel = RecordingChannel()
+    await house.drain(channel)
+    assert "roles_to_choose" not in channel.kinds
+
+
 async def test_handing_the_call_back_asks_nobody_again(house: House) -> None:
     event_id = await two_pickups_decided(house, coordinator_name="Sam")
     await house.drain(RecordingChannel())

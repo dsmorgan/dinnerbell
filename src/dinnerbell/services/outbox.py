@@ -67,12 +67,11 @@ from dinnerbell.domain.notifications import (
     PayloadError,
     PermanentDeliveryError,
     ProposalsReady,
-    ResponseReminder,
     RolesToChoose,
     ScheduleChanged,
     from_payload,
 )
-from dinnerbell.domain.push import invitation_stale
+from dinnerbell.domain.push import call_of, invitation_stale
 from dinnerbell.services import call_context as cc
 from dinnerbell.services import web_app
 from dinnerbell.services.call_context import CallContext
@@ -116,7 +115,7 @@ TIME_MOVED_ON = "superseded: the meal time changed again"
 """Why a drainer closes a ``MealTimeChanged`` whose new time isn't the call's any more (#514).
 Whoever changed it since gets no message of their own, so there may be no newer one to them."""
 INVITATION_GONE = "superseded: they're not invited any more"
-"""Why a drainer closes a guest's invitation or reminder once they're taken off the call (#514)."""
+"""Why a drainer closes a direct message to a guest once they're taken off its call, or removed (#514)."""
 TAKEN_BACK = "superseded: every badge in it was taken back"
 SKIPPED_WEB_APP = "skipped: the member gets the web app, not Slack"
 KEEP_FOR = timedelta(days=90)
@@ -227,6 +226,7 @@ async def drain(
         repo = OutboxRepository(db)
         blocked: set[int] = set()
         switched_off: set[int] = set()  # households whose web app switch this pass found off
+        guests: dict[int, frozenset[int]] = {}  # each household's guests, read once a pass
         for entry in await repo.due(limit, clock()):
             if not await _may_send(repo, entry, blocked, clock()):
                 continue
@@ -238,7 +238,9 @@ async def drain(
             # attempt; a correction may still trim a badge post, which a retry reads anew.
             current = await repo.get(entry.id) if claimed else None
             await db.commit()
-            settled = current is not None and await _deliver(db, channel, current, token, clock, result, switched_off)
+            settled = current is not None and await _deliver(
+                db, channel, current, token, clock, result, switched_off, guests
+            )
             if result.stopped:
                 break
             if not settled and entry.creates_message and entry.event_id is not None:
@@ -268,6 +270,7 @@ async def _deliver(
     clock: Clock,
     result: DrainResult,
     switched_off: set[int],
+    guests: dict[int, frozenset[int]],
 ) -> bool:
     """Deliver one claimed row. True once it's settled: delivered, superseded, skipped, or given up."""
     repo = OutboxRepository(db)
@@ -288,7 +291,11 @@ async def _deliver(
     if isinstance(current, TOLD_ONCE) and await repo.newer_to_member(entry, current.member.id):
         current = TOLD_AGAIN  # one message about going out (#57), or the latest meal time (#439)
     if isinstance(current, MealTimeChanged):
-        current = as_last_heard(current, await repo.earlier_to_member(entry, current.member.id))
+        current = as_last_heard(
+            current, await repo.earlier_to_member(entry, current.member.id, knows=current.recipient_id)
+        )
+    if not isinstance(current, str) and await _uninvited(db, entry, current, guests):
+        current = INVITATION_GONE
     if isinstance(current, str):
         # Called off (or started again) since this row was queued, perhaps while a drainer held
         # it and the channel failed or held it: "You're cooking" must not follow "It's off".
@@ -363,6 +370,23 @@ def _about(entry: OutboxEntry, **more: object) -> dict[str, object]:
     return {key: value for key, value in fields.items() if value is not None}
 
 
+async def _uninvited(
+    db: AsyncSession, entry: OutboxEntry, notification: Notification, guests: dict[int, frozenset[int]]
+) -> bool:
+    """Whether ``notification`` is a direct message to a guest about a call they're not on any more:
+    taken off it, or removed by an admin (#514). They hear nothing more about it, as with pushes
+    (#437). ``guests`` keeps each household's guests for the pass, so a member's message reads
+    nothing about them. A message to a member about their guest goes by the member."""
+    recipient = notification.recipient_id
+    if recipient is None or notification.is_update or call_of(notification) is None:
+        return False
+    if entry.household_id not in guests:
+        guests[entry.household_id] = await MemberRepository(db).guest_ids(entry.household_id)
+    if recipient not in guests[entry.household_id]:
+        return False
+    return not await invited(db, entry.household_id, recipient, notification)
+
+
 async def _skipped(
     db: AsyncSession, entry: OutboxEntry, notification: Notification, switched_off: set[int]
 ) -> Member | None:
@@ -401,10 +425,11 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
 
     A row in ``CALL_OFF_SUPERSEDES`` is overtaken when its call was called off or has started a
     newer run since it was queued; a row in ``STEP_BOUND``, also when the call has left the states
-    its step is in. A row in ``COORDINATORS_OWN`` also when its member no longer coordinates, and a
-    ``MealTimeChanged`` also when the time it names isn't the call's any more (#514). A guest's
-    invitation goes only while answers are open on its run (``push.invitation_stale``), and it and
-    a guest's reminder only while they're still invited. A ``BadgesEarned`` row is overtaken once a
+    its step is in. A row in ``COORDINATORS_OWN`` also when its member no longer coordinates, or
+    when what it asks them to choose is settled (#515), and a ``MealTimeChanged`` also when the time
+    it names isn't the call's any more (#514). A guest's invitation goes only while answers are open
+    on its run (``push.invitation_stale``). Whether a guest is still invited is each drainer's own
+    check (``_uninvited`` here). A ``BadgesEarned`` row is overtaken once a
     correction took back every badge of every member it names (``announcements.take_back``), as
     revision 0028 deletes one: members counted in ``more_people`` alone aren't a post.
 
@@ -436,9 +461,10 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
         return SUPERSEDED_BY_PROGRESS  # they handed it off, said out, or were deactivated since (#179, #515)
     if isinstance(notification, MealTimeChanged) and event.meal_time != notification.decision.meal_time:
         return TIME_MOVED_ON
-    if isinstance(notification, ResponseReminder) and notification.guest:
-        still = await invited(db, event.household_id, notification.member.id, notification)
-        return notification if still else INVITATION_GONE
+    if isinstance(notification, RolesToChoose) and event.roles_due_at is None:
+        return SUPERSEDED_BY_PROGRESS  # the roles are chosen (#515)
+    if isinstance(notification, GoingOutToChoose) and not event.choosing_going_out:
+        return SUPERSEDED_BY_PROGRESS  # the tie is settled (#515)
     if isinstance(notification, GoingOutNominated):
         return _nominated(await cc.load(db, event), notification) or SUPERSEDED_BY_PROGRESS
     if isinstance(notification, AssignmentMade) and notification.roles:
@@ -449,29 +475,29 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
 
 async def _invitation(db: AsyncSession, notification: GuestInvited) -> GuestInvited | str:
     """``notification``, or why it's no longer worth sending: answers closed, the call was called
-    off or started again, or the guest was taken off it since (#437, #514)."""
+    off, or it started again (#437, #514)."""
     info = notification.event
     event = await EventRepository(db).get(info.household_id, info.id)
     stale = invitation_stale(info, event.state if event else None, event.run if event else None)
-    if stale is not None:
-        return stale
-    still = await invited(db, info.household_id, notification.member.id, notification)
-    return notification if still else INVITATION_GONE
+    return notification if stale is None else stale
 
 
 def as_last_heard(
     notification: MealTimeChanged, earlier: Iterable[tuple[dict[str, Any], bool]]
 ) -> MealTimeChanged | str:
     """``notification`` saying the time its member last heard as ``was`` (#439), or why it's no
-    longer worth sending. ``earlier`` is each earlier message of its kind to them about its call,
-    oldest first, with whether it reached them: on one path, Slack or a device, so each path says
-    what that path told them. They start out knowing the oldest one's ``was``, and then each one
-    that reached them names the time they know. One whose ``was`` isn't the time the message before
-    it named follows a change they got no message about, because they made it: they knew that
-    ``was`` (#514). Messages about another run don't count. When the time they know is the one this
-    message names, nothing changed for them: it closes unsent, so a change and its undoing before
-    either went tell nobody. It assumes one instance (the supported setup): a message another
-    process is still sending doesn't count yet."""
+    longer worth sending. ``earlier`` is each earlier message of its kind about its call, oldest
+    first, that was to them, with whether it reached them: on one path, Slack or a device, so each
+    path says what that path told them. It also has the ones to others about a change they made
+    themselves, which count as reaching them: they know the time they set (#514).
+
+    They start out knowing the oldest one's ``was``, and then each one that reached them names the
+    time they know. One whose ``was`` isn't the time the message before it named follows a change
+    nobody was messaged about, because they made it: they knew that ``was``. Messages about another
+    run don't count. When the time they know is the one this message names, nothing changed for
+    them: it closes unsent, so a change and its undoing before either went tell nobody. It assumes
+    one instance (the supported setup): a message another process is still sending doesn't count
+    yet."""
     told: list[tuple[MealTimeChanged, bool]] = []
     for payload, reached in earlier:
         try:
