@@ -4,7 +4,7 @@ This guide installs Dinnerbell from a release bundle, without cloning the reposi
 
 You need:
 
-- A Linux host with podman and podman-compose 1.0.6 or later, or Docker with the compose plugin. Run every command as the same user.
+- A Linux host with podman and podman-compose 1.0.6 or later, or Docker with the compose plugin. Run every command as the same user. The image runs only on 64-bit x86 (`linux/amd64`), not on ARM, such as a Raspberry Pi.
 - A public HTTPS hostname that a reverse proxy or tunnel, such as Pangolin, forwards to the host.
 - Optional: a Slack workspace, and an account in it whose email address becomes the admin email. Without Slack, your household uses Dinnerbell's [web app](https://github.com/dsmorgan/dinnerbell/blob/main/docs/members.md#the-web-app) and signs in with one-time codes. You can [add Slack later](https://github.com/dsmorgan/dinnerbell/blob/main/docs/setup.md#add-slack-later).
 
@@ -34,7 +34,7 @@ You need:
 
 4. Only if you use Slack: create the Slack app. In your household's Slack workspace, create a channel such as `#dinnerbell-channel`, named apart from the bot. At [api.slack.com/apps](https://api.slack.com/apps), select **Create New App** > **From a manifest**, paste `deploy/slack-app-manifest.yaml`, and replace `dinnerbell.example.com` with your hostname. Create an app-level token with the `connections:write` scope, install the app, and invite it to the channel with `/invite @Dinnerbell`. [Sections 1 to 7 of the setup guide](https://github.com/dsmorgan/dinnerbell/blob/main/docs/setup.md#1-create-the-slack-workspace-and-channel) show each screen.
 
-5. Write `.env` with `dinnerbell init`. It asks for your hostname, whether you use Slack, your admin email, time zone, and household name, and, with Slack, the Slack app's values. Without Slack, answer `no`; the admin email can then be any address of yours, and Dinnerbell sends nothing to it. Type your own time zone: Enter keeps the suggested `America/New_York`, and you can't change it after the first start. `init` hides secrets as you type, generates the secret key, writes `.env` with mode 600, and checks it. To skip a Slack value, press Enter and fill it in `.env` before you start.
+5. Write `.env` with `dinnerbell init`. It asks for your hostname, whether you use Slack, your admin email, time zone, and household name, and, with Slack, the Slack app's values. Without Slack, answer `no`; the admin email can then be any address of yours, and Dinnerbell sends nothing to it. Type your own time zone: Enter keeps the suggested `America/New_York`. After the first start, [`set-timezone`](https://github.com/dsmorgan/dinnerbell/blob/main/docs/configuration.md#change-the-name-or-time-zone) changes it, not `.env`. `init` hides secrets as you type, generates the secret key, writes `.env` with mode 600, and checks it. To skip a Slack value, press Enter and fill it in `.env` before you start.
 
    ```sh
    podman run --rm -it --userns keep-id --user "$(id -u):$(id -g)" -v "$PWD:/out:z" \
@@ -69,7 +69,7 @@ You need:
 
 ## Upgrade
 
-1. Read the **Upgrade notes** of every release between yours and the new one. They say when `.env` needs a new setting.
+1. Go through each minor release in turn, as [Upgrade one minor release at a time](https://github.com/dsmorgan/dinnerbell/blob/main/docs/backup-and-upgrade.md#upgrade-one-minor-release-at-a-time) explains, and read each one's **Upgrade notes**. They say when `.env` needs a new setting.
 2. [Back up now](https://github.com/dsmorgan/dinnerbell/blob/main/docs/backup-and-upgrade.md#back-up-now).
 3. In the directory that holds `dinnerbell`, download and check the new bundle as in steps 1 and 2, then extract it over the old one. That replaces the bundle's files, including `compose.yaml`, which names the new image, and leaves `.env`, `.env.test`, `secrets/`, `secrets-test/`, and `compose.override.yaml` alone. Keep your own changes in `compose.override.yaml`, never in the bundle's files.
 4. Pull the new image and recreate the service. If you pinned a digest in `compose.override.yaml`, update or remove the pin first, or you keep the old image.

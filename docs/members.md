@@ -198,7 +198,7 @@ The app stays signed in for 90 days after you last use it. Signing in with a cod
 
 With Slack, a member who has signed in only with a code shows as **Active, not linked to Slack** on **Admin** > **Members**; before that, as **Invited**. A code never links a Slack account, so their email stays editable, and a Slack account with that verified email can still claim them by signing in with Slack. After that they show as **Active**, and their email is locked.
 
-Changing `DINNERBELL_SECRET_KEY` ends every unused code. If more than 200 wrong codes arrive in an hour, **Admin** > **Web app** says someone may be guessing. Nobody is locked out: each address can try only 20 sign-ins a minute, too few to guess a code before it expires.
+Changing `DINNERBELL_SECRET_KEY` ends every unused code. If more than 200 wrong codes arrive in an hour, **Admin** > **Web app** says someone may be guessing. Nobody is locked out: each address can try only 20 sign-ins a minute, too few to guess a code before it expires. Behind a proxy, everyone may share one address and its 20 tries, so after many wrong codes, wait a minute.
 
 ### Devices
 

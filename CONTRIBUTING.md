@@ -74,11 +74,12 @@ From 1.0, minor and patch releases keep these working as they are; only a major 
 - **Compose files and the install bundle:** `compose.yaml`, `compose.build.yaml`, `compose.secrets.yaml`, and the bundle in [docs/install.md](docs/install.md), with the service name, data volume, port, and secret file names.
 - **The data volume:** the database at `/data/dinnerbell.db`, backups in `/data/backups/`, the backup file names in [Back up](docs/backup-and-upgrade.md#back-up), and UID 10001 as their owner.
 - **Backups:** a backup restores into the release that wrote it, which then upgrades like any other install.
+- **Sign-ins:** with the same secret key, sessions, devices' notifications, and unused sign-in codes survive a minor upgrade.
 - **Commands:** the `dinnerbell` commands and options in these docs, except `slack preview` and the ones only for a test instance. A command exits with 0 when it succeeds, and with another status when it doesn't. What it prints, and the questions `init` asks, can change; `catalog export` writes a catalog file.
 - **Files in `deploy/`:** `dinnerbell-test`, `check-secrets`, and the systemd units keep their names, options, and documented variables. A Slack app set up from one of the manifests keeps working.
 - **The catalog file format** in [docs/catalog-format.md](docs/catalog-format.md): a file that imports today still imports.
 - **The documented `/healthz` keys** in [Check /healthz](docs/troubleshooting.md#check-healthz), with their names and meanings, and its HTTP status: 200, or 503 on `error`.
-- **Addresses that other things point to:** `/healthz`, the sign-in redirect `/auth/callback`, and a call's page, `/events/ID`, which messages and notifications link to.
+- **Addresses that other things point to:** `/`, `/healthz`, the sign-in pages `/auth/callback` and `/auth/code`, a call's page, `/events/ID`, and the installed app's `/manifest.webmanifest` and `/sw.js`. Other pages that messages and notifications link to can move, but their old links keep working or redirect.
 - **Images:** `ghcr.io/dsmorgan/dinnerbell`, for `linux/amd64`, with the tags `X.Y.Z`, `X.Y`, and `latest`. The image behind `X.Y.Z` never changes.
 
 A minor release after 1.0 can, with **Upgrade notes** that say what to do:
@@ -90,7 +91,9 @@ A minor release after 1.0 can, with **Upgrade notes** that say what to do:
 
 Log lines, the database schema, the Python modules, and the page addresses not listed here aren't promised; they can change in any release.
 
-You can upgrade straight to a newer release from any release since 0.2.0. CI runs every migration on a database full of data, and for 0.30.0, a new database from each release since 0.2.0 migrated to it. An older release can't open a newer release's database, so to go back, restore the backup taken before the upgrade ([Roll back](docs/backup-and-upgrade.md#roll-back)).
+**Upgrades go one minor release at a time.** Each release upgrades an install that runs the minor release before it, or an earlier patch of the same one: 1.2 upgrades any 1.1. Skipping a minor release isn't tested or promised to work. Everyone goes through 1.0: it upgrades any release since 0.2.0, and 1.1 and later upgrade only installs that already run 1.0 or later. A patch release adds no migrations.
+
+An older release can't open a newer release's database. To go back, restore the backup taken before the upgrade ([Roll back](docs/backup-and-upgrade.md#roll-back)).
 
 ## Release
 
