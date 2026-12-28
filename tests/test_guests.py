@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dinnerbell.config import Settings
-from dinnerbell.db.models import MemberRow, PreferenceRow, SessionRow
+from dinnerbell.db.models import MemberRow, OutboxRow, PreferenceRow, SessionRow
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.catalog import Mode, TagKind
 from dinnerbell.domain.events import (
@@ -41,7 +41,9 @@ from dinnerbell.domain.guests import (
 from dinnerbell.domain.identity import Allow, IdentityClaims, Refusal, Refuse, decide_sign_in
 from dinnerbell.domain.meals import MealInput, Slot
 from dinnerbell.domain.members import Capabilities, InvalidMemberInput, Member, Role
+from dinnerbell.domain.notifications import SUPERSEDED_BY_CALL_OFF, CallOpened, from_payload
 from dinnerbell.domain.preferences import Stance, TargetType
+from dinnerbell.domain.push import MOVED_ON, STARTED_AGAIN
 from dinnerbell.domain.schedule import DEFAULT_SLOTS, slot_fingerprint
 from dinnerbell.services import call_admin, calls, event_views, feedback, guests, meals, offers, scrub
 from dinnerbell.services import catalog as catalog_service
@@ -49,9 +51,10 @@ from dinnerbell.services import schedule as schedule_service
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.errors import Forbidden, NotFound
 from dinnerbell.services.offers import OfferInput
+from dinnerbell.services.outbox import INVITATION_GONE
 from dinnerbell.services.preferences import set_my_preference
 from dinnerbell.services.taps import TapResult
-from tests.support.calls import OPENS, RESPOND_BY, VOTE_BY, House, dinner_id, furnish, make_house
+from tests.support.calls import OPENS, RESPOND_BY, VOTE_BY, House, RecordingChannel, dinner_id, furnish, make_house
 from tests.support.clock import FakeClock
 from tests.support.households import other_household
 
@@ -1155,6 +1158,102 @@ async def test_invited_registered_guests_get_the_reminder(house: House) -> None:
     pat = [r for r in reminders if r.recipient_id == house["Pat"].id]
     assert len(pat) == 1 and pat[0].guest  # type: ignore[union-attr]
     assert house["Jo"].id not in {r.recipient_id for r in reminders}
+
+
+async def taken_off(house: House, event_id: int) -> None:
+    await act(house, guests.uninvite, house["Kim"], event_id, house["Pat"].id)
+
+
+async def removed(house: House, event_id: int) -> None:
+    await act(house, guests.remove, house["Alex"], house["Pat"].id)
+
+
+async def called_off(house: House, event_id: int) -> None:
+    await act(house, calls.cancel_call, house["Alex"], event_id)
+
+
+async def started_again(house: House, event_id: int) -> None:
+    await called_off(house, event_id)
+    await act(house, calls.restart_call, house["Alex"], event_id)
+
+
+async def answers_closed(house: House, event_id: int) -> None:
+    house.clock.now = RESPOND_BY
+    await house.tick()
+    assert (await house.event(event_id)).state is EventState.VOTING
+
+
+@pytest.mark.parametrize(
+    ("then", "note"),
+    [
+        (taken_off, INVITATION_GONE),
+        (removed, INVITATION_GONE),
+        (called_off, SUPERSEDED_BY_CALL_OFF),
+        (started_again, STARTED_AGAIN),
+        (answers_closed, MOVED_ON),
+    ],
+)
+async def test_an_invitation_that_is_out_of_date_never_goes(
+    house: House, then: Callable[[House, int], Awaitable[None]], note: str
+) -> None:
+    """The channel's drainer reads the call and the invitation again, as the push drainer does
+    (#437, #514)."""
+    event_id = await open_dinner(house)
+    for name in ("Alex", "Sam"):
+        await act(house, calls.respond, house[name], event_id, Status.IN)
+    await act(house, calls.offer_role, house["Alex"], event_id, RoleOffer.PICKUP, True)
+    await invite(house, "Kim", "Pat", event_id)
+    await then(house, event_id)
+    channel = RecordingChannel()
+    await house.drain(channel)
+    first = f"event:{event_id}:run1:guest_invited:"
+    assert not [s for s in channel.sent if s.key.startswith(first)]
+    async with house.sessionmaker() as db:
+        found = await db.scalars(select(OutboxRow.last_error).where(OutboxRow.idempotency_key.startswith(first)))
+        assert found.all() == [note]
+    if then is started_again:  # the new run's own invitation still goes
+        assert [s.key for s in channel.sent if s.kind == "guest_invited"] == [
+            f"event:{event_id}:run2:guest_invited:member{house['Pat'].id}"
+        ]
+
+
+@pytest.mark.parametrize("off", [True, False])
+async def test_a_guests_reminder_goes_only_while_they_are_invited(house: House, off: bool) -> None:
+    from tests.support.calls import REMIND
+
+    event_id = await open_dinner(house)
+    await invite(house, "Kim", "Pat", event_id)
+    await house.drain(RecordingChannel())
+    house.clock.now = REMIND
+    await house.tick()
+    if off:
+        await taken_off(house, event_id)
+    channel = RecordingChannel()
+    await house.drain(channel)
+    reminded = {s.recipient for s in channel.sent if s.kind == "response_reminder"}
+    assert (house["Pat"].id in reminded) is not off
+    assert house["Lee"].id in reminded  # a member's still goes
+
+
+@pytest.mark.parametrize("off", [taken_off, removed])
+@pytest.mark.parametrize("again", [calls.restart_call, call_admin.rerun])
+async def test_a_guest_taken_off_is_not_on_the_next_runs_roster(
+    house: House, off: Callable[[House, int], Awaitable[None]], again: Callable[..., Awaitable[Any]]
+) -> None:
+    """On the run they left, they stay Out (#238). Started again or re-run, the call says nothing
+    about them (#514), and a guest who's still invited keeps their answer."""
+    event_id = await open_dinner(house)
+    await act(house, calls.respond, house["Sam"], event_id, Status.IN)
+    for guest in ("Pat", "Jo"):
+        await invite(house, "Kim", guest, event_id)
+    await act(house, calls.respond, house["Pat"], event_id, Status.IN)
+    await off(house, event_id)
+    assert (await house.context(event_id)).response_of(house["Pat"].id) is not None
+    await called_off(house, event_id)
+    await act(house, again, house["Alex"], event_id)
+    opened = [from_payload(e.kind, e.payload) for e in await house.outbox() if e.kind == "call_opened"][-1]
+    assert isinstance(opened, CallOpened) and opened.event.run == 2
+    assert {entry.member.name for entry in opened.roster} == {"Sam", "Jo"}
 
 
 async def test_removing_a_guest_from_a_decided_call_clears_their_role(house: House) -> None:

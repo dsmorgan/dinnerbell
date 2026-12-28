@@ -26,7 +26,7 @@ from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import AssignmentRole, EventState, RoleOffer, Status
 from dinnerbell.services import calls, coordinator, guests, push
 from dinnerbell.services.database import Database, open_database
-from dinnerbell.services.outbox import AS_LAST_HEARD, TOLD_AGAIN
+from dinnerbell.services.outbox import AS_LAST_HEARD, TIME_MOVED_ON
 from tests.conftest import BASE_URL
 from tests.support.calls import RESPOND_BY, House, furnish, make_house
 from tests.support.clock import FakeClock
@@ -361,7 +361,7 @@ async def test_a_later_meal_time_replaces_a_push_not_sent_yet(house: House) -> N
                 "WHERE o.kind = 'meal_time_changed' AND p.sent_at IS NULL"
             )
         )
-        assert {error for (error,) in closed} == {TOLD_AGAIN}
+        assert {error for (error,) in closed} == {TIME_MOVED_ON}
 
 
 async def test_a_meal_time_changed_back_before_its_push_went_pushes_nothing(house: House) -> None:
@@ -383,7 +383,7 @@ async def test_a_meal_time_changed_back_before_its_push_went_pushes_nothing(hous
             ),
             {"m": house["Pat"].id},
         )
-        assert [error for (error,) in closed] == [TOLD_AGAIN, AS_LAST_HEARD]
+        assert [error for (error,) in closed] == [TIME_MOVED_ON, AS_LAST_HEARD]
 
 
 async def test_when_the_inviter_changes_the_time_their_guest_hears_by_push(house: House) -> None:

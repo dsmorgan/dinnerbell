@@ -27,6 +27,9 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **Admin** > **Health** tells you to restart the container when Dinnerbell is in trouble (#519). It used to say that the container restarts by itself.
 - **Settings** tells a guest that they hear about a change of meal time (#519).
 - Without Slack, **Schedule** no longer mentions the channel (#519). **Import a catalog file** links to the file format.
+- **You hear about a meal time that's changed back after your own change** (#514), in Slack and on your devices. A message about a time that's changed again since never arrives.
+- **A guest taken off a call no longer gets its invitation or reminder in Slack** (#514), and an invitation never arrives after answers close. When you start that call again or re-run it, it no longer lists or mentions them.
+- **"Pick someone else" for an open role never arrives after the call is called off or re-run** (#514).
 
 ### Upgrade notes
 

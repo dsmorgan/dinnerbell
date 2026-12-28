@@ -1302,6 +1302,7 @@ CALL_OFF_SUPERSEDES = frozenset(
         GoingOutToChoose.kind,
         GoingOutNoPlace.kind,
         GoingOutAtHome.kind,
+        RoleVacated.kind,
     }
 )
 """Direct messages a call-off makes wrong: "You're cooking" or "Are you in?" must never arrive

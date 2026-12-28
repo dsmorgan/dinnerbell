@@ -24,7 +24,7 @@ from dinnerbell.domain.notifications import DeliveryResult, MealTimeChanged, Mes
 from dinnerbell.services import call_context as cc
 from dinnerbell.services import calls, coordinator, guests, web_app
 from dinnerbell.services.coordinator import Adjustment
-from dinnerbell.services.outbox import AS_LAST_HEARD, TOLD_AGAIN
+from dinnerbell.services.outbox import AS_LAST_HEARD, TIME_MOVED_ON, TOLD_AGAIN
 from tests.conftest import invite
 from tests.support.calls import RESPOND_BY, House, RecordingChannel
 from tests.support.clock import FakeClock
@@ -149,7 +149,7 @@ async def test_a_later_change_replaces_a_message_not_sent_yet(house: House) -> N
         message = from_payload(row.kind, row.payload)
         assert isinstance(message, MealTimeChanged)
         latest = message.decision.meal_time.astimezone(ZoneInfo(message.event.timezone)).time() == time(19, 30)
-        assert (row.last_error is None) is latest and (row.last_error == TOLD_AGAIN) is not latest
+        assert (row.last_error is None) is latest and (row.last_error == TIME_MOVED_ON) is not latest
 
 
 async def test_adjust_in_slack_tells_everyone_too(house: House) -> None:
@@ -195,7 +195,7 @@ async def test_a_change_undone_before_its_message_went_tells_nobody(house: House
     channel = Keeping()
     await house.drain(channel)
     assert channel.went == []
-    assert await closed_notes(house) == [TOLD_AGAIN, TOLD_AGAIN, AS_LAST_HEARD, AS_LAST_HEARD]
+    assert await closed_notes(house) == [TIME_MOVED_ON, TIME_MOVED_ON, AS_LAST_HEARD, AS_LAST_HEARD]
 
 
 async def test_two_changes_before_the_message_went_say_the_time_they_last_heard(house: House) -> None:
@@ -249,9 +249,63 @@ async def test_on_both_slack_and_the_device_each_say_what_they_told(house: House
     assert (local(lees.decision.meal_time, lees), local(lees.was, lees)) == (time(18, 30), time(19, 0))
     assert sender.sent == []
     assert await queued(house) == [  # (whose, device, note, sent, closed)
-        ("Lee", phone, TOLD_AGAIN, False, True),
+        ("Lee", phone, TIME_MOVED_ON, False, True),
         ("Lee", phone, AS_LAST_HEARD, False, True),
     ]
+
+
+async def test_a_time_put_back_after_your_own_change_is_news_to_you(house: House) -> None:
+    """Sam moves dinner to 8:30 PM, Alex moves it to 7:15 PM, and Sam puts it back (#514). Nobody
+    messages Alex about their own change, so 8:30 PM is news to Alex, in Slack and on the phone."""
+    event_id = await decided(house)
+    await switch(house, True)
+    await link(house, "Alex", SLACK_IDS["Alex"])
+    async with house.sessionmaker() as db:
+        await web_app.set_my_notify_via(db, house["Alex"], NotifyVia.BOTH, now=house.clock())
+    await device(house, "Alex")
+    heard: list[list[tuple[time, time]]] = []
+    pushed: list[list[str]] = []
+    for who, at in (("Sam", time(20, 30)), ("Alex", time(19, 15)), ("Sam", time(20, 30))):
+        house.clock.now += timedelta(minutes=1)
+        await move(house, who, event_id, at)
+        channel, sender = Keeping(), FakeSender()
+        await house.drain(channel)
+        while (await drain(house, sender)).sent:
+            pass
+        alexs = [m for m in channel.went if m.recipient_id == house["Alex"].id]
+        heard.append([(local(m.decision.meal_time, m), local(m.was, m)) for m in alexs])
+        titles = [json.loads(body)["notification"]["title"] for _, body, *_ in sender.sent]
+        pushed.append([title for title in titles if "moved to" in title])
+    assert heard == [[(time(20, 30), time(18, 30))], [], [(time(20, 30), time(19, 15))]]
+    assert pushed == [["Dinner moved to 8:30 PM"], [], ["Dinner moved to 8:30 PM"]]
+
+
+async def test_someone_who_changes_the_time_before_a_message_went_never_hears_the_old_one(house: House) -> None:
+    """Sam moves dinner to 8:30 PM, and Alex moves it to 7:15 PM before Alex's message goes: it
+    closes unsent, since 8:30 PM isn't right any more (#514). Lee hears only 7:15 PM."""
+    event_id = await decided(house)
+    await move(house, "Sam", event_id, time(20, 30))
+    house.clock.now += timedelta(minutes=1)
+    await move(house, "Alex", event_id, time(19, 15))
+    channel = Keeping()
+    await house.drain(channel)
+    assert {m.recipient_id for m in channel.went} == {house["Sam"].id, house["Lee"].id}
+    assert {local(m.decision.meal_time, m) for m in channel.went} == {time(19, 15)}
+    assert (await closed_notes(house)).count(TIME_MOVED_ON) == 2  # Alex's and Lee's about 8:30 PM
+
+
+async def test_a_time_put_back_before_any_message_went_is_told_once(house: House) -> None:
+    """8:30 PM, 7:15 PM by Alex, and 8:30 PM again, all before the drainer ran: both of Alex's
+    messages name the right time, so only the newer one goes."""
+    event_id = await decided(house)
+    for who, at in (("Sam", time(20, 30)), ("Alex", time(19, 15)), ("Sam", time(20, 30))):
+        house.clock.now += timedelta(minutes=1)
+        await move(house, who, event_id, at)
+    channel = Keeping()
+    await house.drain(channel)
+    (alexs,) = [m for m in channel.went if m.recipient_id == house["Alex"].id]
+    assert (local(alexs.decision.meal_time, alexs), local(alexs.was, alexs)) == (time(20, 30), time(19, 15))
+    assert TOLD_AGAIN in await closed_notes(house)
 
 
 # Who hears, more ----------------------------------------------------------------------------------

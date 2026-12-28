@@ -184,6 +184,22 @@ async def test_a_deactivated_member_leaves_their_role_on_a_decided_call(house: H
     assert {"call_updated", "decision_updated"} <= {x.kind for x in sent}
 
 
+@pytest.mark.parametrize("again", [False, True])
+async def test_an_open_role_is_not_news_once_the_call_is_off_or_run_again(house: House, again: bool) -> None:
+    """Sam's "pick someone else" waits for the channel while the call is called off or re-run: it's
+    about a plan that's gone, so it closes unsent (#514)."""
+    event_id = await decided(house)
+    await house.drain(RecordingChannel())
+    await deactivate(house, "Lee")
+    await act(house, call_admin.rerun if again else calls.cancel_call, house["Alex"], event_id)
+    channel = RecordingChannel()
+    await house.drain(channel)
+    assert "role_vacated" not in channel.kinds
+    async with house.sessionmaker() as db:
+        closed = (await db.scalars(select(OutboxRow.last_error).where(OutboxRow.kind == "role_vacated"))).one()
+    assert closed == (n.SUPERSEDED_BY_RERUN if again else n.SUPERSEDED_BY_CALL_OFF)
+
+
 async def test_reactivating_a_member_puts_nothing_back(house: House) -> None:
     """They answer again, as anyone out can: nothing guesses what they'd have said."""
     event_id = await open_dinner(house)

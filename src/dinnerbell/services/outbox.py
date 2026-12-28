@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from dinnerbell.db.engine import write_transaction
 from dinnerbell.db.events import AssignmentRepository, EventRepository
 from dinnerbell.db.outbox import OutboxEntry, OutboxRepository
+from dinnerbell.db.push import invited
 from dinnerbell.db.repositories import MemberRepository
 from dinnerbell.domain.events import AssignmentRole, EventState
 from dinnerbell.domain.members import Member
@@ -55,6 +56,7 @@ from dinnerbell.domain.notifications import (
     EventInfo,
     GoingOutNominated,
     GoingOutToChoose,
+    GuestInvited,
     GuestJoined,
     HeldDelivery,
     LinkNeeded,
@@ -65,9 +67,11 @@ from dinnerbell.domain.notifications import (
     PayloadError,
     PermanentDeliveryError,
     ProposalsReady,
+    ResponseReminder,
     ScheduleChanged,
     from_payload,
 )
+from dinnerbell.domain.push import invitation_stale
 from dinnerbell.services import call_context as cc
 from dinnerbell.services import web_app
 from dinnerbell.services.call_context import CallContext
@@ -104,6 +108,11 @@ going out (#57), and a meal time changed again before the earlier message went (
 AS_LAST_HEARD = "superseded: the meal time is back to what they last heard"
 """Why a drainer closes a ``MealTimeChanged`` whose new time is the one its member last heard,
 such as after a change and its undoing before either went (#439)."""
+TIME_MOVED_ON = "superseded: the meal time changed again"
+"""Why a drainer closes a ``MealTimeChanged`` whose new time isn't the call's any more (#514).
+Whoever changed it since gets no message of their own, so there may be no newer one to them."""
+INVITATION_GONE = "superseded: they're not invited any more"
+"""Why a drainer closes a guest's invitation or reminder once they're taken off the call (#514)."""
 TAKEN_BACK = "superseded: every badge in it was taken back"
 SKIPPED_WEB_APP = "skipped: the member gets the web app, not Slack"
 KEEP_FOR = timedelta(days=90)
@@ -389,7 +398,10 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
     A row in ``CALL_OFF_SUPERSEDES`` is overtaken when its call was called off or has started a
     newer run since it was queued; a row in ``STEP_BOUND``, also when the call has left the states
     its step is in. A ``CoordinatorPicked`` row, or a ``GoingOutToChoose`` that says they were
-    picked, also when its member no longer coordinates. A ``BadgesEarned`` row is overtaken once a
+    picked, also when its member no longer coordinates, and a ``MealTimeChanged`` also when the
+    time it names isn't the call's any more (#514). A guest's invitation goes only while answers
+    are open on its run (``push.invitation_stale``), and it and a guest's reminder only while
+    they're still invited. A ``BadgesEarned`` row is overtaken once a
     correction took back every badge of every member it names (``announcements.take_back``), as
     revision 0028 deletes one: members counted in ``more_people`` alone aren't a post.
 
@@ -401,6 +413,8 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
     a direct message."""
     if isinstance(notification, BadgesEarned):
         return notification if notification.news else TAKEN_BACK
+    if isinstance(notification, GuestInvited):
+        return await _invitation(db, notification)
     if notification.kind not in CALL_OFF_SUPERSEDES and notification.kind not in STEP_BOUND:
         return notification
     if isinstance(
@@ -420,6 +434,11 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
     )
     if picked and event.coordinator_id != notification.recipient_id:
         return SUPERSEDED_BY_PROGRESS  # they handed it off, said out, or were deactivated since (#179)
+    if isinstance(notification, MealTimeChanged) and event.meal_time != notification.decision.meal_time:
+        return TIME_MOVED_ON
+    if isinstance(notification, ResponseReminder) and notification.guest:
+        still = await invited(db, event.household_id, notification.member.id, notification)
+        return notification if still else INVITATION_GONE
     if isinstance(notification, GoingOutNominated):
         return _nominated(await cc.load(db, event), notification) or SUPERSEDED_BY_PROGRESS
     if isinstance(notification, AssignmentMade) and notification.roles:
@@ -428,17 +447,31 @@ async def as_it_stands(db: AsyncSession, notification: Notification) -> Notifica
     return notification
 
 
+async def _invitation(db: AsyncSession, notification: GuestInvited) -> GuestInvited | str:
+    """``notification``, or why it's no longer worth sending: answers closed, the call was called
+    off or started again, or the guest was taken off it since (#437, #514)."""
+    info = notification.event
+    event = await EventRepository(db).get(info.household_id, info.id)
+    stale = invitation_stale(info, event.state if event else None, event.run if event else None)
+    if stale is not None:
+        return stale
+    still = await invited(db, info.household_id, notification.member.id, notification)
+    return notification if still else INVITATION_GONE
+
+
 def as_last_heard(
     notification: MealTimeChanged, earlier: Iterable[tuple[dict[str, Any], bool]]
 ) -> MealTimeChanged | str:
     """``notification`` saying the time its member last heard as ``was`` (#439), or why it's no
     longer worth sending. ``earlier`` is each earlier message of its kind to them about its call,
     oldest first, with whether it reached them: on one path, Slack or a device, so each path says
-    what that path told them. The newest that reached them names the time they last heard; with
-    none, the oldest one's ``was``, the time they knew before any message. Messages about another
-    run don't count. When that's the time this one names, nothing changed for them: it closes
-    unsent, so a change and its undoing before either went tell nobody. It assumes one instance
-    (the supported setup): a message another process is still sending doesn't count yet."""
+    what that path told them. They start out knowing the oldest one's ``was``, and then each one
+    that reached them names the time they know. One whose ``was`` isn't the time the message before
+    it named follows a change they got no message about, because they made it: they knew that
+    ``was`` (#514). Messages about another run don't count. When the time they know is the one this
+    message names, nothing changed for them: it closes unsent, so a change and its undoing before
+    either went tell nobody. It assumes one instance (the supported setup): a message another
+    process is still sending doesn't count yet."""
     told: list[tuple[MealTimeChanged, bool]] = []
     for payload, reached in earlier:
         try:
@@ -447,10 +480,14 @@ def as_last_heard(
             continue
         if isinstance(found, MealTimeChanged) and found.event.run == notification.event.run:
             told.append((found, reached))
-    if not told:
-        return notification
-    heard = [found for found, reached in told if reached]
-    last = heard[-1].decision.meal_time if heard else told[0][0].was
+    told.append((notification, False))
+    last = before = told[0][0].was
+    for found, reached in told:
+        if found.was != before:
+            last = found.was
+        before = found.decision.meal_time
+        if reached:
+            last = before
     if last == notification.decision.meal_time:
         return AS_LAST_HEARD
     return replace(notification, was=last)
