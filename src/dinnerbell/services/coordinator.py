@@ -308,6 +308,8 @@ async def set_way(
             "switched_from": proposal.mode.value,
         }
         await audit(db, actor.household_id, actor, "event.way_set", _target(event.id), payload, now)
+        picked: dict[str, Any] = activity.pick(ctx.items, proposal)
+        picked["mode"] = mode if mode is not None else proposal.mode
         activity.action(
             db,
             "set_way",
@@ -315,7 +317,7 @@ async def set_way(
             actor,
             switched=mode is not None and mode is not proposal.mode,
             cleared=mode is None,
-            **(activity.pick(ctx.items, proposal) | {"mode": mode if mode is not None else proposal.mode}),
+            **picked,
         )
 
 
