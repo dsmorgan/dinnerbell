@@ -112,7 +112,7 @@ Dinnerbell opens every outside connection: to Slack and your sign-in provider, i
 
 | Piece | Why | Alternatives |
 |---|---|---|
-| A Linux host that runs containers, always on | Runs one container and its data volume | podman with podman-compose 1.0.6 or later, or Docker with the compose plugin |
+| A Linux host (64-bit x86) that runs containers, always on | Runs one container and its data volume | podman with podman-compose 1.0.6 or later, or Docker with the compose plugin |
 | Optional: a Slack workspace where you can create apps | Dinnerbell posts calls in a Slack channel, and signs people in with Slack | A new workspace for the household, on the free plan, or [no Slack](docs/setup.md#set-up-without-slack) and the web app alone |
 | An HTTPS hostname that phones can reach | The website, and the web app's push notifications, need HTTPS, as does the redirect back from Sign in with Slack | Any reverse proxy or tunnel with TLS: Pangolin, Cloudflare Tunnel, Tailscale Funnel, or Caddy or Traefik on a public IP |
 | A phone or computer for each adult | Members answer calls and get reminders | The [web app](docs/members.md#the-web-app) with push notifications, Slack, or both. People sign in with a one-time code, with Slack, or with [another OpenID Connect provider](docs/setup.md#use-a-different-sign-in-provider), such as Google |

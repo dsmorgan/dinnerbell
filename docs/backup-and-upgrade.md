@@ -71,9 +71,9 @@ The command copies the database to `/data/backups/pre-upgrade-VERSION-TIME.db`, 
 
 Production runs a release tag, never `latest` or `main`, and your clone stays checked out at that release so that `compose.yaml` matches the image. If you run a test instance, follow [Promote a release](test-instance.md#promote-a-release) instead, which rehearses on a copy of your data first.
 
-1. Read the **Upgrade notes** in [CHANGELOG.md](../CHANGELOG.md) for every release between yours and the new one.
+1. Choose the next release, [one minor release at a time](#upgrade-one-minor-release-at-a-time), and read its **Upgrade notes** in [CHANGELOG.md](../CHANGELOG.md).
 2. [Back up now](#back-up-now), and copy the backup off the host.
-3. Check out the new release, replacing `vX.Y.Z`.
+3. Check out the new release, replacing `vX.Y.Z`. If you installed from the bundle, extract the new bundle over the old one instead, as in step 3 of the [bundle upgrade](install.md#upgrade).
 
    ```sh
    git fetch --tags
@@ -100,6 +100,12 @@ Migrations only move forward: an older version refuses to open the upgraded data
 
 If you use Slack and the upgrade notes say its manifest changed, paste the new manifest under **App Manifest** in the app settings, set your hostname in it again, then select **Install App** > **Reinstall to Workspace**. The bot token stays the same. Until you reinstall, Dinnerbell keeps working without the new feature.
 
+### Upgrade one minor release at a time
+
+Upgrade through each minor release in turn, to its newest patch: from 1.0 to 1.1, then to 1.2. Start each one, and check it, before you go on to the next. Skipping a minor release isn't tested, and might not work.
+
+Every install goes through 1.0. You can upgrade to 1.0 straight from any release since 0.2.0. Release 1.1 and later upgrade only installs that already run 1.0 or later.
+
 ## Roll back
 
 To roll back, run the previous release on the backup you took before the upgrade. Anything recorded since that backup is lost, so roll back soon after a bad upgrade.
@@ -110,7 +116,7 @@ To roll back, run the previous release on the backup you took before the upgrade
    podman-compose down
    ```
 
-2. Check out the release you ran before, replacing `vX.Y.Z`.
+2. Check out the release you ran before, replacing `vX.Y.Z`. If you installed from the bundle, download that release's bundle and extract it over this one instead, as in steps 1 to 3 of the [quick install](install.md#install).
 
    ```sh
    git checkout vX.Y.Z
@@ -144,7 +150,7 @@ When a fixed release ships, [upgrade](#upgrade) to it as usual.
 To move Dinnerbell to a new host, or rebuild it after losing one, restore a database copy and the files from [What else to back up](#what-else-to-back-up). Anything recorded after the copy is lost.
 
 1. Stop Dinnerbell on the old host if it still runs. Two instances of one household both call, remind, and notify people.
-2. On the new host, [clone the repository](setup.md#0-clone-the-repository), or extract the release bundle as in the [quick install](install.md). Keep the directory name `dinnerbell`. Check out the release that wrote the copy, replacing `vX.Y.Z`: the version in a `pre-upgrade-*` or `pre-reset-*` name, the release before the upgrade for a `pre-migrate-*` copy, or the release the old host ran for a nightly copy.
+2. On the new host, [clone the repository](setup.md#0-clone-the-repository), or extract the release bundle as in the [quick install](install.md). Keep the directory name `dinnerbell`. Check out the release that wrote the copy, replacing `vX.Y.Z`: the version in a `pre-upgrade-*` or `pre-reset-*` name, the release before the upgrade for a `pre-migrate-*` copy, or the release the old host ran for a nightly copy. If you use the bundle, extract that release's bundle, and skip this command.
 
    ```sh
    git checkout vX.Y.Z
