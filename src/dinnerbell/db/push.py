@@ -13,7 +13,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dinnerbell.db.meals import household_settings
-from dinnerbell.db.models import InvitationRow, OutboxRow, PushRow, PushSubscriptionRow
+from dinnerbell.db.models import InvitationRow, MemberRow, OutboxRow, PushRow, PushSubscriptionRow
 from dinnerbell.db.repositories import HouseholdRepository, MemberRepository
 from dinnerbell.domain import push
 from dinnerbell.domain.notifications import Notification
@@ -128,16 +128,20 @@ async def queue_pushes(
 
 async def invited(session: AsyncSession, household_id: int, guest_id: int, notification: Notification) -> bool:
     """Whether ``guest_id`` is invited, now, to the call ``notification`` is about (#437). False
-    for a notification about no call. ``domain.push.wants_push`` sends a guest nothing without
+    for a notification about no call, or once an admin removed them, though their invitation
+    stays (#514). ``domain.push.wants_push`` sends a guest nothing without
     this, so a guest never gets a push about a call they aren't invited to."""
     event_id = push.call_of(notification)
     if event_id is None:
         return False
     found = await session.scalar(
-        select(InvitationRow.id).where(
+        select(InvitationRow.id)
+        .join(MemberRow, MemberRow.id == InvitationRow.guest_id)
+        .where(
             InvitationRow.household_id == household_id,
             InvitationRow.event_id == event_id,
             InvitationRow.guest_id == guest_id,
+            MemberRow.active.is_(True),
         )
     )
     return found is not None

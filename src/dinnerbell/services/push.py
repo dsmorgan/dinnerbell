@@ -37,7 +37,6 @@ from dinnerbell.domain import push
 from dinnerbell.domain.members import Member, NotifyVia
 from dinnerbell.domain.notifications import (
     DecisionMade,
-    GuestInvited,
     MealTimeChanged,
     Notification,
     PayloadError,
@@ -393,11 +392,6 @@ async def _checked(db: AsyncSession, queued: QueuedPush, now: datetime) -> Notif
             current = outbox.as_last_heard(current, await PushRepository(db).earlier_on_device(queued))
             if isinstance(current, str):
                 return current
-        if isinstance(current, GuestInvited):  # only while answers are open (#437)
-            event = await EventRepository(db).get(current.event.household_id, current.event.id)
-            stale = push.invitation_stale(current.event, event.state if event else None, event.run if event else None)
-            if stale is not None:
-                return stale
         notification = current
     else:
         event_info = getattr(notification, "event", None)

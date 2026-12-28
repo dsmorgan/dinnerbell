@@ -305,12 +305,17 @@ async def reopen(
     member starting a called-off call again), becomes the starter, and the coordinator is
     cleared: whoever coordinated the call that was called off may not be around for this one.
     An admin re-run keeps both, except a guest who coordinated before guests stopped (#227): a
-    call that ended then still names them. The run number goes up, so the channel posts a new call
-    message and the reminder can go out once more.
+    call that ended then still names them. A guest taken off the call has no answer in the new run
+    (#514), so nothing lists or mentions them; on the run they left, they stay Out. The run
+    number goes up, so the channel posts a new call message and the reminder can go out once more.
     """
     event, household_id = ctx.event, ctx.event.household_id
     await ProposalRepository(db).clear(household_id, event.id)
     await AssignmentRepository(db).clear(household_id, event.id)
+    invited = {guest.id for guest in ctx.guests}  # active ones: a removed guest keeps their invitation
+    for answer in ctx.responses:
+        if ctx.is_guest(answer.member_id) and answer.member_id not in invited:
+            await ResponseRepository(db).delete(household_id, event.id, answer.member_id)
     await ResponseRepository(db).restore_maybes(household_id, event.id, now)
     schedule = ctx.schedule
     due = schedule.opens_at(event.day, ctx.zone) if event.day > today else now
