@@ -204,6 +204,12 @@ def test_method_not_allowed(client: TestClient) -> None:
     assert client.get("/auth/logout").status_code == 405
 
 
+def test_every_page_asks_search_engines_not_to_index_it(client: TestClient) -> None:
+    for path in ("/auth/login-page-that-isnt-there", "/healthz", "/"):  # signed out, as a crawler is
+        response = client.get(path, follow_redirects=False)
+        assert response.headers["x-robots-tag"] == "noindex, nofollow", path
+
+
 def test_unhandled_error_page_keeps_security_headers(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
     """Regression: the 500 page was rendered outside the middleware and lost every header."""
 

@@ -63,7 +63,7 @@ A link you set or clear by hand stays as you left it. To hand a member back to a
 
 ## A member's preferences
 
-An admin can see and change any member's preferences. On **Admin** > **Members**, select **Preferences** on the member's row. You get the member's own **Preferences** page, with a banner that says whose it is, and every control on it.
+An admin can see and change any member's preferences. On **Admin** > **Members**, select **Preferences** on the member's row. You get the member's own **Preferences** page, with a banner that says whose it is, and every control on it. That includes the score their ratings make, such as "From your ratings: about −1.5", but not the ratings themselves.
 
 - Each change saves as you make it, as on your own page. Only away days have a button.
 - A change is saved as the member's, as if they had made it. The member isn't messaged, and their sign-in, sessions, and Slack link don't change.

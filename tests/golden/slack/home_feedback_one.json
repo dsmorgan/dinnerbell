@@ -103,7 +103,7 @@
     },
     {
       "text": {
-        "text": "*How was it?* Meals you ate in the last week. Only you see your feedback.",
+        "text": "*How was it?* Meals you ate in the last week. Other members don't see your rating or what went wrong, but admins can see a score based on your ratings.",
         "type": "mrkdwn"
       },
       "type": "section"

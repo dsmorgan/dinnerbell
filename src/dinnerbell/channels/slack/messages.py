@@ -1085,7 +1085,7 @@ def feedback_reminder_message(notification: note.FeedbackReminder, ctx: RenderCo
     closes = day_label(notification.closes)
     text = (
         f"Hi {escape(notification.member.name)}! How was {when}: *{escape(notification.item)}*? "
-        f"Only you see your feedback, and you can change it until *{closes}*."
+        f"{labels.FEEDBACK_SEEN_SHORT} You can change your feedback until *{closes}*."
     )
     blocks = [
         section(text),

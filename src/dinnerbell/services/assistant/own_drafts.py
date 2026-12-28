@@ -14,7 +14,7 @@ never through the ``member_`` ones an admin uses on Admin > Members (#181). So n
 reads another member's rows: no one else's levels, ratings, notes, needs, or capabilities, not
 who else ate a meal or who cooked it, and not the household's hints, which go out only through
 meal history (#264). A level's ``from_your_ratings`` is what the member's own ratings did to
-their own score, as Preferences shows only them.
+their own score, as Preferences shows them (and admins, #519).
 
 Each draft records what it changes as it was. **Confirm** refuses when that changed since, under
 the write lock, before it runs the use case, which checks everything again: a level set on
@@ -384,7 +384,7 @@ async def _confirm_feedback(
     link = (f"/history/meals/{meal_id}/feedback", "Open your feedback")
     if saved is None:
         return ActionConfirmed(None, f"Confirmed. Your feedback on {item} is taken back.", link=link)
-    return ActionConfirmed(None, f"Confirmed. Thanks for the feedback on {item}! Only you see it.", link=link)
+    return ActionConfirmed(None, f"Confirmed. Thanks for the feedback on {item}!", link=link)
 
 
 # Away days (FR-63) -------------------------------------------------------------------------------

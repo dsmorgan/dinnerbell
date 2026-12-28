@@ -299,6 +299,20 @@ class EventRepository:
         )
         return list(rows)
 
+    async def open_offers(self, household_id: int) -> dict[int, int]:
+        """How many open offers each member posted, by member ID, for those with any."""
+        rows = await self._session.execute(
+            select(EventRow.created_by, func.count())
+            .where(
+                EventRow.household_id == household_id,
+                EventRow.kind == EventKind.OFFER.value,
+                EventRow.state.in_([s.value for s in OPEN_STATES]),
+                EventRow.created_by.is_not(None),
+            )
+            .group_by(EventRow.created_by)
+        )
+        return {member_id: count for member_id, count in rows if member_id is not None}
+
     async def done(self, household_id: int, *, uncounted: bool = False) -> list[Event]:
         """Every done event that still has its meal, oldest meal first, for counting contributions
         from history. A call whose meal an admin deleted from History counts for nothing, so it's

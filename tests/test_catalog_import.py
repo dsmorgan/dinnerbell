@@ -53,6 +53,7 @@ def test_import_page(client: TestClient, provider: FakeProvider) -> None:
     text = page(client.get("/catalog/import"))
     assert "Import a catalog file" in text and 'enctype="multipart/form-data"' in text
     assert "Apply" not in text
+    assert 'href="https://github.com/dsmorgan/dinnerbell/blob/main/docs/catalog-format.md"' in text  # #519
 
 
 def test_preview_saves_nothing_then_apply_imports(

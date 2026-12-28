@@ -107,7 +107,7 @@ class MemberRow(Base):
     feedback_reminder: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     dietary_needs: Mapped[list[int]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
-    """A guest's dietary tag IDs (#38). Empty for members, whose stances are preferences."""
+    """A guest's or member's own dietary tag IDs (#38). Members set theirs on Preferences."""
     join_refused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     """An admin removed this guest, so joining from the channel is refused (#38)."""
     slack_guest_account: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

@@ -2,11 +2,11 @@
 """The optional web app (FR-53, ADR 0010, spec 6.15): Admin's switch and each member's choice of
 Slack, the web app, or both.
 
-The switch is a household setting, off by default for every household, new or old. While it's
-off, the manifest, the service worker, and the **Get the app** page answer 404, Preferences
-hides the choice, and the outbox sends Slack direct messages exactly as before. While it's on,
-the outbox closes a direct message to a member on **Web app** as skipped, not failed
-(``slack_skips``).
+The switch is a household setting. A new household without Slack starts with it on; every other
+household, new or old, starts with it off. While it's off, the manifest, the service worker, and
+the **Get the app** page answer 404, Preferences hides the choice, and the outbox sends Slack
+direct messages exactly as before. While it's on, the outbox closes a direct message to a member
+on **Web app** as skipped, not failed (``slack_skips``).
 
 Turning the switch on or off is audited (SEC-9). A member's own choice isn't, as their light or
 dark isn't (``services.appearance``); an admin's choice for another member (#181) is.

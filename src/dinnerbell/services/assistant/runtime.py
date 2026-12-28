@@ -36,6 +36,12 @@ class AssistantConfig:
         )
 
 
+async def memory_on(db: AsyncSession, config: AssistantConfig, household_id: int) -> bool:
+    """Whether **Memory** works now, so members' assistants can read each other's Preferences
+    (ADR 0012): the key, Admin's switch, and **Memory** itself."""
+    return config.configured and assistant.assistant_settings(await household_settings(db, household_id)).remembers
+
+
 async def available(db: AsyncSession, config: AssistantConfig, member: Member) -> bool:
     """Whether the assistant answers ``member``: the key, Admin's switch, and an active member
     or admin who isn't a guest. Everyone else gets no reply (spec 6.14, **Who**)."""

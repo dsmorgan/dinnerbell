@@ -2762,7 +2762,7 @@ async def test_an_admin_who_isnt_the_coordinator_gets_exactly_what_a_member_gets
     assert "Your level for Banned Burger is Veto now." in done
     assert "Undone. Your level for Banned Burger is 0 now." in undone
     assert any(text.startswith("You're away") for text in done)
-    assert "Confirmed. Thanks for the feedback on Pho Corner! Only you see it." in confirmed  # a first feedback drafts
+    assert "Confirmed. Thanks for the feedback on Pho Corner!" in confirmed  # a first feedback drafts
     assert 'On Preferences, "I can usually" is Cook now.' in done  # #278
     # Both are in the voting call, so set_my_needs' own rule refuses the draft, the same for each.
     assert ToolResult(VOTING_NEEDS, is_error=True) in as_admin

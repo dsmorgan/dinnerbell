@@ -50,6 +50,9 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
+    # A household's pages don't belong in a search engine. No robots.txt: a crawler that may not
+    # fetch a page never sees this, and could still list the address (#519).
+    "X-Robots-Tag": "noindex, nofollow",
 }
 QUIET_PATHS = frozenset({"/healthz"})
 

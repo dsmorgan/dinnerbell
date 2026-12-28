@@ -95,9 +95,7 @@ OWN_TOOLS = {
     "draft_dietary_needs",
     "draft_can_usually",
 }
-PRIVACY = (
-    "Only you see your rating and what went wrong. The household sees a summary of everyone's, never who said what."
-)
+PRIVACY = "Other members don't see your rating or what went wrong, only a summary of everyone's, never who said what."
 """The feedback form's own privacy line, on every feedback card."""
 NO_FEEDBACK = {"rating": "", "went_wrong": [], "what_went_wrong": "", "thank_cook": False, "cook_note": ""}
 SAMPLES: dict[str, dict[str, Any]] = {
@@ -266,7 +264,7 @@ async def test_rate_last_nights_dinner_drafts_feedback_and_confirm_saves_it_thro
     assert card.confirm_lines == (
         "It saves your feedback on Siam Garden (dinner, yesterday): Hated it; went wrong: cold.",
         PRIVACY,
-        "Your rating can also move your own score for it.",
+        "Your rating can also move your own score for it, which admins can see in your Preferences.",
     )
     assert await mine(house, "Kim", meal_id) is None  # nothing until Confirm
 
@@ -281,7 +279,7 @@ async def test_rate_last_nights_dinner_drafts_feedback_and_confirm_saves_it_thro
     done = await confirm(house, "Kim", card.id)
     assert done == ActionConfirmed(
         None,
-        "Confirmed. Thanks for the feedback on Siam Garden! Only you see it.",
+        "Confirmed. Thanks for the feedback on Siam Garden!",
         link=(f"/history/meals/{meal_id}/feedback", "Open your feedback"),
     )
     assert gave == [kim.id]
@@ -587,7 +585,7 @@ async def test_feedback_that_replaces_or_takes_back_says_so(house: House) -> Non
         "It replaces what you said before: Liked it.",
         "The cook sees your thank-you and your note.",
         PRIVACY,
-        "Your rating can also move your own score for it.",
+        "Your rating can also move your own score for it, which admins can see in your Preferences.",
     ]
     back = await tool(house, "draft_feedback", NO_FEEDBACK | {"meal": home})
     row = await draft(house, draft_id(back))

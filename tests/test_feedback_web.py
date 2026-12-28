@@ -273,7 +273,7 @@ def test_the_event_page_takes_feedback_and_only_the_cook_sees_notes(
     assert "hated" not in exported and "Thanks for trying" not in exported and "feedback" not in exported
 
 
-THANKS = "Thanks for the feedback! Only you see it."
+THANKS = "Thanks for the feedback!"
 NOTHING = "Got it: no feedback from you on that meal."
 
 
@@ -366,7 +366,8 @@ def pref_row(html: str, item_id: int) -> str:
 def test_preferences_show_what_your_own_ratings_make_your_score(
     client: TestClient, provider: FakeProvider, household: dict[str, int], migrated: Settings, clock: FakeClock
 ) -> None:
-    """FR-55: the member sees the score their ratings imply, and only they do. A score they set
+    """FR-55: the member sees the score their ratings imply, and so does an admin on that
+    member's Preferences, as the form says (#519). Nobody else does. A score they set
     afterward replaces their earlier ratings; a rating after that counts again."""
     log(client, household["siam"], [household["admin"], household["kim"]])
     siam = meal_id(migrated, household["siam"])
@@ -377,8 +378,14 @@ def test_preferences_show_what_your_own_ratings_make_your_score(
     client.cookies.clear()
     sign_in(client, provider)  # the admin ate it too, but hasn't rated it
     assert "rating-note" not in page(client.get("/preferences"))
+    theirs = page(client.get(f"/admin/members/{household['kim']}/preferences"))
+    assert "From your ratings: about +1" in pref_row(theirs, household["siam"]) and "Loved it" not in theirs
 
     sign_in_as(client, provider, KIM)
+    form = page(client.get(f"/history/meals/{siam}/feedback"))
+    assert "Other members don't see your rating or what went wrong" in form
+    assert "your own score for it, which admins can see in your Preferences" in form
+    assert "Only you see your rating" not in form
     clock.advance(timedelta(minutes=1))
     saved = htmx(client, "/preferences/stance", {"target": f"item:{household['siam']}", "level": "2"})
     assert saved.status_code == 200 and "rating-note" not in saved.text

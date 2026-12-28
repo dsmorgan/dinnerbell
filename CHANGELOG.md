@@ -6,6 +6,11 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+### Changed
+
+- **Deactivate** tells you first when a member has open offers (#519). Those stay open, as before, and an admin can call them off.
+- Every page asks search engines not to list it, with an `X-Robots-Tag` header (#519).
+
 ### Fixed
 
 - App Home describes a finished meal in the past tense, such as "You had Sam's Tacos at 6:45 PM. You cooked." (#512). It used to show your answer, what you offered, and "The plan" under **Done**. A call that was called off no longer shows your answer either, and in the web app, a finished call says "Dinner was at 6:45 PM", not "Eating at". Offers that have ended are in the past tense everywhere, such as "Alex picked up Siam Garden".
@@ -17,6 +22,11 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - A network outage no longer uses up the assistant's monthly budget (#518). When Dinnerbell can't connect to Anthropic, the try costs nothing. Before, about eight tries could pause the assistant for the whole household until the next month.
 - An assistant reply that's cut off partway counts toward the monthly cap at the most it could have cost, not at almost nothing (#518).
 - With **Memory** on, the assistant is told never to keep a rating you give a meal, or what you say went wrong, as a note (#518). Everyone's assistant reads the notes.
+- **How was it?** no longer promises that only you see your feedback (#519). Other members don't see your rating or what went wrong, but an admin can see a score based on your ratings in your **Preferences**, as before. The pages, Slack, and the assistant now say so.
+- **Preferences** says who can open it, that calls show the day you're back from being away, and, with **Memory** on, what everyone's assistant can use (#519). **Assistant** says that everyone's assistant reads your Memory notes.
+- **Admin** > **Health** tells you to restart the container when Dinnerbell is in trouble (#519). It used to say that the container restarts by itself.
+- **Settings** tells a guest that they hear about a change of meal time (#519).
+- Without Slack, **Schedule** no longer mentions the channel (#519). **Import a catalog file** links to the file format.
 
 ### Upgrade notes
 

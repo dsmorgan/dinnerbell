@@ -84,7 +84,7 @@
     {
       "elements": [
         {
-          "text": "Only you see your rating and what went wrong. The household sees a summary of everyone's, such as \"Well liked\" or \"Recently late,\" never who said what. Your rating can also move your own score for it. You can change it until Thursday, Oct 29.",
+          "text": "Other members don't see your rating or what went wrong, only a summary of everyone's, such as \"Well liked\" or \"Recently late,\" never who said what. Your rating can also move your own score for it, which admins can see in your Preferences. You can change your feedback until Thursday, Oct 29.",
           "type": "mrkdwn"
         }
       ],

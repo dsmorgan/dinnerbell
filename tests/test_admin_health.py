@@ -424,7 +424,7 @@ def test_an_error_says_why(admin: TestClient, monkeypatch: pytest.MonkeyPatch) -
 
         monkeypatch.setattr(health_routes, "check_health", checked)
         html = page(admin.get("/admin/health"))
-        assert "answers 503" in html
+        assert "answers 503, so restart the container if it stays this way" in html  # nothing else does (#519)
         assert cause in re.findall(r'id="warn-([a-z-]+)"', html)
 
 

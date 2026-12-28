@@ -109,10 +109,10 @@ def feedback_lines(
             "The cook sees your thank-you and your note." if answers.cook_note else "The cook sees your thank-you."
         )
     lines.append(
-        "Only you see your rating and what went wrong. The household sees a summary of everyone's, never who said what."
+        "Other members don't see your rating or what went wrong, only a summary of everyone's, never who said what."
     )
     if answers.rating is not None:
-        lines.append("Your rating can also move your own score for it.")
+        lines.append("Your rating can also move your own score for it, which admins can see in your Preferences.")
     return tuple(lines)
 
 

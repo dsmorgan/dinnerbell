@@ -16,6 +16,19 @@ from dinnerbell.domain.catalog import Status as ItemStatus
 from dinnerbell.domain.events import AssignmentRole, Event, EventState, GoingOut, RoleOffer, Status, Window
 from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL, GoingOutCount
 
+FEEDBACK_SEEN = (
+    "Other members don't see your rating or what went wrong, only a summary of everyone's, such as "
+    '"Well liked" or "Recently late," never who said what. Your rating can also move your own score for it, '
+    "which admins can see in your Preferences."
+)
+"""Who sees feedback (FR-49, #519), on the form. An admin never sees the rating itself."""
+FEEDBACK_SEEN_SHORT = (
+    "Other members don't see your rating or what went wrong, but admins can see a score based on your ratings."
+)
+"""The same before the form: the reminder, and **How was it?** on App Home."""
+FEEDBACK_THANKS = "Thanks for the feedback!"
+"""Once it's saved. It promises nothing: the form said who sees what, and the cook sees a thank-you."""
+
 ANSWER_ORDER = (Status.IN, Status.MAYBE, Status.OUT)
 """In, Maybe, Out: the one order answers are shown in, everywhere."""
 GUEST_ANSWER_ORDER = (Status.IN, Status.OUT)
