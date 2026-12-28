@@ -49,6 +49,7 @@ HOME_OR_OUT = "Home or out?"
 """The web card's badge, instead of **Voting**, while the coordinator or an admin chooses after a
 tie (#57): there's nothing to vote on yet."""
 EATING_OUT = "The household is going out to eat."
+ATE_OUT = "The household went out to eat."
 
 OFFER_LABELS = {RoleOffer.COOK: "I can cook", RoleOffer.PICKUP: "I can pick up", RoleOffer.ORDER: "I'll order"}
 """Your own role offers, on your answer buttons."""
@@ -67,6 +68,16 @@ OFFER_DID = {
     Mode.DINE_IN: "went out to",
 }
 """``OFFER_VERBS`` once the offer is done (#512)."""
+
+
+def offer_verb(mode: Mode, state: EventState) -> str:
+    """Before an offer's item: "is picking up", "picked up" once done, or "was picking up" for
+    one that ended any other way (#512)."""
+    if state is EventState.DONE:
+        return OFFER_DID[mode]
+    return OFFER_VERBS[mode] if state.is_open else OFFER_VERBS[mode].replace("is ", "was ", 1)
+
+
 OFFER_WAYS = {Mode.PICKUP: "Pickup", Mode.DELIVERY: "Delivery", Mode.COOK: "Cook", Mode.DINE_IN: "Go out"}
 """**How** on the offer form."""
 PLAN_WAYS = {

@@ -16,9 +16,11 @@ from dinnerbell.channels.slack.messages import RenderContext, render
 from dinnerbell.channels.slack.views import HomeLinks, home_view
 from dinnerbell.config import Settings
 from dinnerbell.db.outbox import OutboxRepository
+from dinnerbell.domain import labels
 from dinnerbell.domain import notifications as note
+from dinnerbell.domain.catalog import Mode
 from dinnerbell.domain.events import EventState
-from dinnerbell.domain.meals import Slot
+from dinnerbell.domain.meals import MealLog, MemberRef, Slot
 from dinnerbell.services.database import Database, open_database
 from dinnerbell.services.event_views import EventView, Permissions, TodayView
 from tests.support.calls import OPENS, RESPOND_BY, House, dinner_id, furnish, make_house
@@ -139,6 +141,27 @@ def test_homes_done_card_is_in_the_past_tense() -> None:
     assert "joined late" not in _home_text(replace(done, mine=late))
     out = replace(done, decision=preview.OUT_DECISION)
     assert "You went out to *" in _home_text(out)
+
+
+def test_homes_done_card_follows_who_the_meal_log_says_ate() -> None:
+    """An admin can correct who ate after the call is done."""
+    kim = MealLog(5, 1, preview.DAY, Slot.DINNER, 11, "Sam's Tacos", (), (MemberRef(preview.KIM.id, "Kim"),), None, 7)
+    corrected = replace(preview.DONE_VIEW, meal=kim)
+    assert "The household had" in _home_text(corrected, preview.SAM.id)
+    assert "You had" in _home_text(replace(corrected, mine=None), preview.KIM.id)
+
+
+@pytest.mark.parametrize(
+    ("state", "verb"),
+    [
+        (EventState.DECIDED, "is picking up"),
+        (EventState.DONE, "picked up"),
+        (EventState.CANCELLED, "was picking up"),
+        (EventState.ABANDONED, "was picking up"),
+    ],
+)
+def test_an_offers_verb_follows_its_state(state: EventState, verb: str) -> None:
+    assert labels.offer_verb(Mode.PICKUP, state) == verb
 
 
 def test_homes_called_off_card_says_what_the_plan_was() -> None:

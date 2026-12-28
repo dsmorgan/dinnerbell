@@ -49,7 +49,6 @@ from dinnerbell.channels.slack.messages import (
     CLOSE_LABELS,
     DROP_GUEST,
     MARKERS,
-    OFFER_VERBS,
     POST_NOW,
     STAYING_IN,
     GoingOutCard,
@@ -1273,7 +1272,7 @@ def _voting_lines(v: EventView, picks_url: str | None) -> list[str]:
 
 
 def _plan_lines(v: EventView, member_id: int | None) -> list[str]:
-    """What was decided, when, and, while it's still ahead, the member's own role (#149)."""
+    """An open call's decision: what, when, and the member's own role (#149)."""
     decision = v.decision
     if decision is None:
         return []
@@ -1303,10 +1302,13 @@ def _ended_lines(v: EventView, member_id: int | None) -> list[str]:
     decision = v.decision
     if decision is None:
         return []
-    what = f"*{escape(decision.proposal.item.name)}*"
+    what = f"*{escape(decision.proposal.item.name.translate(MARKERS))}*"
     if v.event.state is not EventState.DONE:
         return [f"The plan was {what}."]
-    who = "You" if v.mine is not None and v.mine.is_in else "The household"
+    ate_it = v.mine is not None and v.mine.is_in
+    if v.meal is not None:  # someone may have corrected who ate since
+        ate_it = any(person.id == member_id for person in v.meal.participants)
+    who = "You" if ate_it else "The household"
     ate = "went out to" if decision.proposal.mode is Mode.DINE_IN else "had"  # #57
     lines = [f"{who} {ate} {what} at {local_clock(decision.meal_time, v.info.timezone)}."]
     mine = {a.role for a in decision.assignments if a.member.id == member_id}
@@ -1434,7 +1436,7 @@ def _offer_card(v: EventView, offer: note.OfferInfo, links: HomeLinks, today: da
     event = v.event
     day = "" if event.day == today else f" · {day_label(event.day)}"
     at = local_clock(offer.at, v.info.timezone)
-    verb = (labels.OFFER_DID if event.state is EventState.DONE else OFFER_VERBS)[offer.mode]
+    verb = labels.offer_verb(offer.mode, event.state)
     what = f"{escape(offer.offerer.name)} {verb} *{escape(offer.item.name)}* at {at}"
     lines = [f"*{event.slot.value.capitalize()} offer*{day} · {what}"]
     if event.state is EventState.COLLECTING:
