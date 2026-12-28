@@ -17,11 +17,11 @@ from dinnerbell.domain.events import AssignmentRole, Event, EventState, GoingOut
 from dinnerbell.domain.going_out import DINNERBELL_PICKS_LABEL, GoingOutCount
 
 FEEDBACK_SEEN = (
-    "Other members don't see your rating or what went wrong, only a summary of everyone's, such as "
-    '"Well liked" or "Recently late," never who said what. Your rating can also move your own score for it, '
-    "which admins can see in your Preferences."
+    "Others see your rating and what went wrong only as part of a summary without names, such as "
+    '"Well liked" or "Recently late". Admins can see a score based on your ratings.'
 )
-"""Who sees feedback (FR-49, #519), on the form. An admin never sees the rating itself."""
+"""Who sees feedback (FR-49, #519), on the form. No page shows an admin the rating itself,
+but the score can give it away, so nothing promises that."""
 FEEDBACK_SEEN_SHORT = (
     "Other members don't see your rating or what went wrong, but admins can see a score based on your ratings."
 )

@@ -205,7 +205,8 @@ def test_method_not_allowed(client: TestClient) -> None:
 
 
 def test_every_page_asks_search_engines_not_to_index_it(client: TestClient) -> None:
-    for path in ("/auth/login-page-that-isnt-there", "/healthz", "/"):  # signed out, as a crawler is
+    # Signed out, as a crawler is.
+    for path in ("/auth/login-page-that-isnt-there", "/healthz", "/", "/static/htmx-2.0.11.min.js"):
         response = client.get(path, follow_redirects=False)
         assert response.headers["x-robots-tag"] == "noindex, nofollow", path
 

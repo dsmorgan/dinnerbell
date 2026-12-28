@@ -383,8 +383,8 @@ def test_preferences_show_what_your_own_ratings_make_your_score(
 
     sign_in_as(client, provider, KIM)
     form = page(client.get(f"/history/meals/{siam}/feedback"))
-    assert "Other members don't see your rating or what went wrong" in form
-    assert "your own score for it, which admins can see in your Preferences" in form
+    assert "only as part of a summary without names" in form
+    assert "Admins can see a score based on your ratings." in form
     assert "Only you see your rating" not in form
     clock.advance(timedelta(minutes=1))
     saved = htmx(client, "/preferences/stance", {"target": f"item:{household['siam']}", "level": "2"})
