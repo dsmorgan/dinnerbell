@@ -6,6 +6,8 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-28
+
 ### Changed
 
 - **Deactivate** tells you first when a member has open offers (#519). Those stay open, as before, and an admin can call them off.
@@ -32,6 +34,10 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 - **"Pick someone else" for an open role never arrives after the call is called off or re-run** (#514).
 - **A new coordinator hears what's theirs to choose** (#515). If you hand off a call, or an admin assigns it, while the roles or a tie on going out wait for a choice, the new coordinator is asked to choose, and by when. A question that hasn't gone yet no longer reaches the old coordinator, or anyone once the choice is made.
 - **Deactivating the only person who nominated a place to go out to turns off "I'll go out" for everyone** (#515), and tells whoever had it on, as when that person answers Out.
+
+### Security
+
+- **PyYAML 6.0.5** fixes CVE-2026-142207 by limiting base-60 numbers, such as `1:30:00`, to 1,000 places. An imported catalog file, which takes a signed-in member, could contain a longer one. Routine updates to nine other Python packages come with it.
 
 ### Upgrade notes
 
@@ -1105,7 +1111,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.31.0
 [0.30.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.30.0
 [0.29.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.29.0
 [0.28.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.28.0
