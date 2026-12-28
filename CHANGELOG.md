@@ -6,9 +6,11 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-27
+
 ### Added
 
-- **Slack is optional** (#503). A household can run on the web app alone, with no Slack workspace and no sign-in provider. `dinnerbell init` asks whether you use Slack. Without it, calls, votes, and reminders reach people as push notifications, everyone signs in with a one-time code, and pages don't mention Slack. See [Set up without Slack](docs/setup.md#set-up-without-slack) and [ADR 0015](docs/adr/0015-optional-slack.md).
+- **Slack is optional** (#503). A household can run on the web app alone, with no Slack workspace and no sign-in provider. `dinnerbell init` asks whether you use Slack. Without it, calls, votes, and reminders reach people as push notifications, everyone signs in with a one-time code, and no page mentions Slack except **Admin** > **Health**. See [Set up without Slack](docs/setup.md#set-up-without-slack) and [ADR 0015](docs/adr/0015-optional-slack.md).
 - **`dinnerbell admin code EMAIL` prints a sign-in code for an admin** (#503). Run it on the host. The first admin of a household without a sign-in provider signs in with it, and an admin who can't sign in gets back in with it. The web app must be on.
 - **Stats has a Recap tab** (#507) with the last six months in review, including the badges each member earned, for members who don't read the Slack channel, or have none. Past months show right away. They're built from the meals as they are now, so a month can differ from its Slack post if someone edited a meal since.
 - **The monthly recap sends a push** (#507) on the first of the month to members on **Web app** or **Both**, on each device with notifications on. It opens the **Recap** tab, and so does the link in the Slack post.
@@ -17,12 +19,15 @@ Every release lists **Upgrade notes**. Read them before you upgrade, and always 
 
 - `DINNERBELL_OIDC_ISSUER`, `DINNERBELL_OIDC_CLIENT_ID`, and `DINNERBELL_OIDC_CLIENT_SECRET` are no longer required (#503). Set all three or none. With none, the web app is always on, because a code is the only way to sign in.
 - On an install with no Slack bot token, app token, or channel, a member who is still linked to Slack is reached in the web app, whatever they chose under **Notifications** (#503). Their link and choice come back if Slack does.
+- If Dinnerbell was down on the first of the month, the monthly recap waits until 9 a.m. to post, so its push never arrives at night (#507). Before, it posted as soon as Dinnerbell was back.
 
 ### Upgrade notes
 
 - Back up first, as always. No migrations. If you use Slack, change nothing (#503).
 - To stop using Slack, follow [Stop using Slack](docs/setup.md#stop-using-slack), which has everyone turn on notifications first (#503).
 - If you script `dinnerbell init`, it asks one more question, right after the hostname: whether you use Slack (#503). Enter keeps `yes`.
+- If you script `deploy/check-secrets`, an empty client secret file is now a note, not a failure (#503).
+- If you go back to 0.29.0 after emptying the `DINNERBELL_OIDC_` settings, fill them in again first, because 0.29.0 requires them (#503).
 
 ## [0.29.0] - 2026-12-23
 
@@ -1067,7 +1072,8 @@ The source-built version, never published as an image. It covers milestones M0 t
 - **M1:** the catalog with file import, preferences and vetoes, meal history, and the members admin page.
 - **M2:** dinner calls in Slack: the scheduled call, reminders, ranked proposals and votes, the decision, assignments, the abandon path, admin overrides, App Home, and `/dinnerbell call`.
 
-[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/dsmorgan/dinnerbell/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.30.0
 [0.29.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.29.0
 [0.28.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.28.0
 [0.27.0]: https://github.com/dsmorgan/dinnerbell/releases/tag/v0.27.0
