@@ -26,6 +26,7 @@ from dinnerbell.config import (
     load_settings,
     retired_feature_names,
     retired_setting_names,
+    slack_partly_set,
     unknown_setting_names,
 )
 from dinnerbell.db.migrate import (
@@ -212,7 +213,8 @@ def _config_check(env_file: str | None, secrets_dir: str | None) -> int:
     one-off container before it starts test, with the env file on stdin, so the file is parsed by
     python-dotenv, as podman-compose 1.2.0 and later parse an ``env_file``.
 
-    It prints errors and "Configuration is valid.", nothing else: ``serve`` logs the warnings, about
+    It prints errors, a warning when Slack is only partly set (#516), because nothing is posted
+    then, and "Configuration is valid.", nothing else: ``serve`` logs the other warnings, about
     a secret in the environment, an unknown setting, or a retired flag, on every start. Logging isn't
     set up here, and a warning logged anyway would reach the terminal through Python's last-resort
     handler, so the secret warnings are collected and dropped."""
@@ -234,10 +236,12 @@ def _config_check(env_file: str | None, secrets_dir: str | None) -> int:
         values = {name: value for name, value in parsed.items() if value is not None}
     with _environment(values):
         try:
-            load_settings(Path(secrets_dir) if secrets_dir else None, warnings=[])  # serve logs them
+            settings = load_settings(Path(secrets_dir) if secrets_dir else None, warnings=[])  # serve logs them
         except ConfigError as exc:
             print(exc, file=sys.stderr)
             return 2
+    if settings.slack_missing:
+        print(f"Warning: {slack_partly_set(settings.slack_missing)}", file=sys.stderr)
     print("Configuration is valid.")
     return 0
 
@@ -262,6 +266,10 @@ whose copy of production's data comes from a backup."""
 
 
 def _migrate(settings: Settings, *, back_up: bool = False) -> bool:
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
     from dinnerbell.services.backups import MigrationBackupFailed, backup_before_migrating
     from dinnerbell.services.clock import utc_now
 
@@ -275,7 +283,44 @@ def _migrate(settings: Settings, *, back_up: bool = False) -> bool:
     except (SchemaTooNewError, IntegrityCheckFailed, MigrationLocked, UpgradeBlocked) as exc:
         log.critical(str(exc))
         return False
+    except (OSError, sqlite3.OperationalError, OperationalError) as exc:
+        message, known = _cant_migrate(settings.database_path, exc)
+        log.critical(message, exc_info=None if known else exc)
+        return False
     return True
+
+
+def _cant_migrate(database_path: Path, error: Exception) -> tuple[str, bool]:
+    """One message for a database Dinnerbell can't open or write (#516), such as in a folder it
+    doesn't own or on a full disk, and whether that's what ``error`` says. If it isn't, such as a
+    statement SQLite can't run, the message doesn't guess at a fix, and the caller logs the
+    traceback with it."""
+    import sqlite3
+
+    from dinnerbell.services.disk import free_space, space_words
+
+    folder = database_path.parent
+    cause = getattr(error, "orig", None) or error  # SQLAlchemy's text has the statement; SQLite's is short
+    reason = (cause.strerror if isinstance(cause, OSError) else str(cause)) or type(cause).__name__
+    code = getattr(cause, "sqlite_errorcode", 0) & 0xFF  # the primary code, without what SQLite adds
+    storage = {
+        sqlite3.SQLITE_PERM,
+        sqlite3.SQLITE_READONLY,
+        sqlite3.SQLITE_IOERR,
+        sqlite3.SQLITE_FULL,
+        sqlite3.SQLITE_CANTOPEN,
+    }
+    found = f"{folder} has {space_words(free_space(folder))} free"
+    if isinstance(cause, OSError) or code in storage:
+        return (
+            f"Can't open or write the database at {database_path} ({reason}). {found}. If the disk isn't full, "
+            f"check that the user Dinnerbell runs as (UID 10001 in the image) owns {folder} and the files in it, "
+            "and can write to them. The database wasn't migrated."
+        ), True
+    return (
+        f"Can't migrate the database at {database_path} ({reason}). {found}, and Dinnerbell runs as UID 10001 "
+        "in the image. The database wasn't migrated. The error's details follow."
+    ), False
 
 
 NEEDS_HOUSEHOLD = frozenset({"admin", "set-timezone", "set-household-name"})

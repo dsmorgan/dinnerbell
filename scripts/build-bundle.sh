@@ -3,8 +3,8 @@
 # Build the release bundle, dinnerbell-X.Y.Z.tar.gz, and its SHA-256 file in OUTDIR (default dist/):
 # everything an install needs without a clone. X.Y.Z is __version__, and compose.yaml must already
 # default to that image tag, as a release commit does. The bundled deploy/dinnerbell-test defaults to
-# X.Y.Z too, where the repository's defaults to main. CI runs this on every build and attests the
-# bundle on a release tag. The archive is reproducible: the same commit gives the same bytes, with
+# X.Y.Z too, where the repository's defaults to main, and INSTALL.md links to vX.Y.Z's docs. CI
+# runs this on every build and attests the bundle on a release tag. The archive is reproducible: the same commit gives the same bytes, with
 # sorted entries, one fixed time (the commit's), owner root, fixed modes, and gzip -n.
 #   scripts/build-bundle.sh [OUTDIR]
 set -eu
@@ -71,6 +71,15 @@ grep -qxF "$pinned" "$stage/dinnerbell-test" || {
     exit 1
 }
 cat "$stage/dinnerbell-test" >"$test_script" && rm "$stage/dinnerbell-test"
+
+# INSTALL.md links to the docs of the bundle's release, not to main's, which may describe a newer one.
+docs=https://github.com/dsmorgan/dinnerbell/blob
+sed "s|$docs/main/|$docs/v$version/|g" "$root/INSTALL.md" >"$stage/INSTALL.md"
+if grep -qF "/blob/main" "$stage/INSTALL.md" || ! grep -qF "$docs/v$version/docs/" "$stage/INSTALL.md"; then
+    echo "build-bundle: can't point INSTALL.md's links at v$version." >&2
+    exit 1
+fi
+cat "$stage/INSTALL.md" >"$root/INSTALL.md" && rm "$stage/INSTALL.md"
 
 mkdir -p "$outdir"
 name="dinnerbell-$version.tar.gz"

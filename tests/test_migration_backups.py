@@ -11,9 +11,11 @@ import re
 import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from alembic import command
+from sqlalchemy.exc import OperationalError
 
 from dinnerbell import __version__
 from dinnerbell import main as cli
@@ -197,7 +199,76 @@ def test_a_file_that_is_not_a_database_is_refused_cleanly(settings: Settings, ca
     (record,) = [r for r in caplog.records if r.levelno == logging.CRITICAL]
     assert record.getMessage().startswith(f"Can't read the database at {settings.database_path} (DatabaseError)")
     assert record.exc_info is None
+    assert "The disk may be full, so check that first" in record.getMessage()  # a full disk reads the same (#516)
+    assert f"{settings.database_path.parent} has 10.0 GB free" in record.getMessage()
     assert files_in(settings.backup_dir) == []
+
+
+def startup_error(settings: Settings, caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+    """The one message ``migrate`` logs before it exits 1."""
+    assert cli._command(argparse.Namespace(command="migrate"), settings) == 1
+    (record,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    return record
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+@pytest.mark.parametrize("unwritable", ["the folder", "its parent", "a folder with a database"])
+def test_an_unwritable_data_folder_is_one_message(
+    settings: Settings, caplog: pytest.LogCaptureFixture, unwritable: str
+) -> None:
+    """Regression (#516): it was a long traceback, from SQLite or from making the folder."""
+    folder = settings.database_path.parent
+    if unwritable == "the folder":
+        folder.mkdir(parents=True)
+    if unwritable == "a folder with a database":
+        assert cli._command(argparse.Namespace(command="migrate"), settings) == 0
+        caplog.clear()
+    locked = folder.parent if unwritable == "its parent" else folder
+    locked.chmod(0o500)
+    try:
+        record = startup_error(settings, caplog)
+    finally:
+        locked.chmod(0o700)
+    message = record.getMessage()
+    failed = "read" if unwritable == "a folder with a database" else "open or write"  # it looks for a migration first
+    assert message.startswith(f"Can't {failed} the database at {settings.database_path} (")
+    assert f"{folder} has 10.0 GB free" in message and "UID 10001" in message
+    assert record.exc_info is None
+
+
+@pytest.mark.parametrize("raised", ["sqlalchemy", "sqlite3"])
+def test_a_full_disk_while_migrating_is_one_message(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, raised: str
+) -> None:
+    full = sqlite3.OperationalError("database or disk is full")
+    full.sqlite_errorcode = sqlite3.SQLITE_FULL
+    error = OperationalError("INSERT INTO member VALUES (?)", ("kim",), full) if raised == "sqlalchemy" else full
+
+    def failing(*_: object) -> None:
+        raise error
+
+    monkeypatch.setattr(cli, "run_migrations", failing)
+    monkeypatch.setattr("dinnerbell.services.disk.disk_usage", lambda _: SimpleNamespace(free=0))
+    record = startup_error(settings, caplog)
+    assert "(database or disk is full)" in record.getMessage() and "has less than 1 MB free" in record.getMessage()
+    assert "INSERT" not in record.getMessage()
+    assert record.exc_info is None
+
+
+def test_an_error_that_isnt_about_the_disk_keeps_its_cause(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A migration's own bug isn't blamed on the disk, and its traceback stays in the log."""
+
+    def failing(*_: object) -> None:
+        with sqlite3.connect(":memory:") as db:
+            db.execute("SELECT * FROM nowhere")
+
+    monkeypatch.setattr(cli, "run_migrations", failing)
+    record = startup_error(settings, caplog)
+    assert record.getMessage().startswith(f"Can't migrate the database at {settings.database_path} (no such table")
+    assert "isn't full" not in record.getMessage()
+    assert record.exc_info is not None and record.exc_info[0] is sqlite3.OperationalError
 
 
 def test_a_restart_loop_keeps_only_a_few_migration_backups(behind: Settings, monkeypatch: pytest.MonkeyPatch) -> None:

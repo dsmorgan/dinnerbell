@@ -639,16 +639,29 @@ def test_healthz_degrades_but_stays_up_on_a_slack_problem(
         assert "invite" not in response.text.lower()  # the details stay in the logs
 
 
-def test_partial_slack_settings_leave_slack_off(
-    tmp_path: Any, clock: FakeClock, provider: FakeProvider, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("missing", ["slack_bot_token", "slack_app_token", "slack_channel"])
+def test_partial_slack_settings_start_but_report_a_slack_error(
+    tmp_path: Any, clock: FakeClock, provider: FakeProvider, caplog: pytest.LogCaptureFixture, missing: str
 ) -> None:
+    """Regression (#516): messages were marked delivered and went nowhere, while /healthz said
+    "ok" and "not_configured", as for a household without Slack."""
     fake = FakeSlack()
-    with slack_client(tmp_path, clock, provider, fake, slack_channel=None) as client:
-        body = wait_for_slack(client, "not_configured")
-        assert body["status"] == "ok"
+    with slack_client(tmp_path, clock, provider, fake, **{missing: None}) as client:
+        body = wait_for_slack(client, "error")
+        response = client.get("/healthz")
+        assert response.status_code == 200 and body["status"] == "degraded"
+        assert "DINNERBELL_" not in response.text  # which setting is for admins and the log
         assert client.app.state.slack is None  # type: ignore[attr-defined]
     assert fake.calls == []
-    assert any("set DINNERBELL_SLACK_BOT_TOKEN" in r.getMessage() for r in caplog.records)
+    name = f"DINNERBELL_{missing.upper()}"
+    assert any(f"Slack is only partly set: {name} is not set" in r.getMessage() for r in caplog.records)
+
+
+def test_no_slack_settings_at_all_are_fine(tmp_path: Any, clock: FakeClock, provider: FakeProvider) -> None:
+    """ADR 0015: a household without Slack has nothing to fix."""
+    none = {"slack_bot_token": None, "slack_app_token": None, "slack_channel": None}
+    with slack_client(tmp_path, clock, provider, FakeSlack(), **none) as client:
+        assert wait_for_slack(client, "not_configured")["status"] == "ok"
 
 
 async def test_a_real_tick_delivers_through_slack(house: House) -> None:

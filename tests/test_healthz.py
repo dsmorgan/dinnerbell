@@ -5,12 +5,15 @@ from __future__ import annotations
 
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from dinnerbell import __version__
+from dinnerbell.config import Settings
 from dinnerbell.db.engine import create_app_engine, create_sessionmaker
+from dinnerbell.services import disk
 from tests.conftest import sign_in
 from tests.support.clock import FakeClock
 from tests.support.fake_oidc import FakeProvider
@@ -32,7 +35,9 @@ def test_healthz_shape(client: TestClient, clock: FakeClock) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/json"
     # No "push" while the web app is off (test_the_push_queue_shows_while_the_web_app_is_on).
-    assert set(body) == {"status", "version", "database", "scheduler", "slack", "backup", "outbox", "stuck_calls"}
+    keys = {"status", "version", "database", "scheduler", "slack", "backup", "outbox", "stuck_calls", "disk"}
+    assert set(body) == keys
+    assert body["disk"] == "ok"
     assert body["stuck_calls"] == 0
     # The documented keyword monitor: the top-level status, which the scheduler's own can't match.
     assert response.text.startswith('{"status":"ok","version"')
@@ -127,6 +132,50 @@ def test_unreachable_database_returns_503(client: TestClient, tmp_path: Path) ->
     assert response.status_code == 503
     assert response.json()["status"] == "error"
     assert response.json()["database"] == "unreachable"
+
+
+def test_an_almost_full_disk_is_degraded_without_its_size_or_path(
+    client: TestClient, migrated: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (#516): writes failed on a full disk while /healthz said "ok"."""
+    wait_for_tick(client)
+    asked: list[Path] = []
+
+    def free(amount: int) -> None:
+        def usage(folder: Path) -> SimpleNamespace:
+            asked.append(folder)
+            return SimpleNamespace(free=amount)
+
+        monkeypatch.setattr(disk, "disk_usage", usage)
+
+    free(disk.LOW_SPACE)
+    assert [client.get("/healthz").json()[key] for key in ("status", "disk")] == ["ok", "ok"]
+    free(1_000_000)  # about what still shows free while writes fail
+    response = client.get("/healthz")
+    assert response.status_code == 200  # a restart frees nothing
+    assert (response.json()["status"], response.json()["disk"]) == ("degraded", "low")
+    assert "1000000" not in response.text and str(migrated.database_path.parent) not in response.text
+    assert set(asked) == {migrated.database_path.parent}
+
+    def refuse(folder: Path) -> SimpleNamespace:
+        raise PermissionError(folder)
+
+    monkeypatch.setattr(disk, "disk_usage", refuse)
+    assert [client.get("/healthz").json()[key] for key in ("status", "disk")] == ["ok", "unknown"]
+
+
+def test_free_space_of_a_folder_that_isnt_there_yet_is_its_parents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def usage(folder: Path) -> SimpleNamespace:
+        if not folder.exists():
+            raise FileNotFoundError(folder)
+        return SimpleNamespace(free=84 * disk.MB)
+
+    monkeypatch.setattr(disk, "disk_usage", usage)
+    assert disk.free_space(tmp_path / "a" / "b") == 84 * disk.MB
+    words = [disk.space_words(n) for n in (None, 5, 84 * disk.MB, 1536 * disk.MB)]
+    assert words == ["an unknown amount of space", "less than 1 MB", "84 MB", "1.5 GB"]
 
 
 def queue_row(client: TestClient, queued_at: object) -> None:

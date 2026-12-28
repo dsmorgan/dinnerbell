@@ -22,7 +22,7 @@ from dinnerbell.channels.base import Channel, NullChannel
 from dinnerbell.channels.slack.connection import BoltSocket, SlackConnection, SocketFactory
 from dinnerbell.channels.webpush.sender import WebPushSender, new_client
 from dinnerbell.channels.webpush.vapid import VapidKeys
-from dinnerbell.config import Settings, retired_assistant_model
+from dinnerbell.config import Settings, retired_assistant_model, slack_partly_set
 from dinnerbell.scheduler.runner import CANCEL_UNWIND_SECONDS, JobContext, build_scheduler, stop_scheduler
 from dinnerbell.services import catalog as catalog_service
 from dinnerbell.services import contributions, sign_in_codes, web_app
@@ -187,14 +187,13 @@ def _slack(
     socket: SocketFactory,
     assistant: Assistant | None = None,
 ) -> SlackConnection | None:
-    """The Slack connection when the bot token, app token, and channel are all set."""
+    """The Slack connection when the bot token, app token, and channel are all set. With only
+    some, ``state`` reports an error (#516): nothing is posted, but the rest runs."""
     bot, app_token, channel = settings.slack_bot_token, settings.slack_app_token, settings.slack_channel
     if not (bot and app_token and channel):
-        if bot or app_token or channel:
-            log.warning(
-                "Slack is not connected: set DINNERBELL_SLACK_BOT_TOKEN, DINNERBELL_SLACK_APP_TOKEN, "
-                "and DINNERBELL_SLACK_CHANNEL together"
-            )
+        state.missing = settings.slack_missing
+        if state.missing:
+            log.warning(slack_partly_set(state.missing))
         return None
     return SlackConnection(
         bot_token=bot.get_secret_value(),

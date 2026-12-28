@@ -22,6 +22,7 @@ from dinnerbell.domain import notifications as note
 from dinnerbell.services import admin_health, push
 from dinnerbell.services.admin_health import action_words, health_details, kind_words
 from dinnerbell.services.database import Database
+from dinnerbell.services.disk import LOW_SPACE, MB
 from dinnerbell.services.errors import Forbidden
 from dinnerbell.services.health import BACKUP_STALE_AFTER, HealthReport, OutboxHealth, PushBacklog
 from dinnerbell.web.routes import health as health_routes
@@ -351,6 +352,7 @@ DEGRADED = {
     "outbox": [{"outbox": OutboxHealth(3, 0, LATE)}],
     "push": [{"push": PushBacklog(2, LATE)}],
     "backup": [{"backup_failing": True}],
+    "disk": [{"disk_free": LOW_SPACE - 1}],
     "stuck_calls": [{"stuck_calls": 2}, {"stuck_calls": None}],
 }
 """Each cause of "degraded", and the changes that set it."""
@@ -389,6 +391,25 @@ def test_each_cause_shows_a_warning(
     assert "Something needs attention. Look for the warnings below." in html
     assert re.findall(r'id="warn-([a-z-]+)"', html) == [cause.replace("_", "-")]
     assert warning(html, cause.replace("_", "-")).strip()
+
+
+def test_the_slack_and_disk_warnings_say_what_to_do(admin: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#516: which Slack settings are missing, and how much space is left."""
+    missing = ("DINNERBELL_SLACK_APP_TOKEN", "DINNERBELL_SLACK_CHANNEL")
+    report = replace(HEALTHY, slack="error", slack_missing=missing, disk_free=84 * MB)
+
+    async def checked(*_: object) -> HealthReport:
+        return report
+
+    monkeypatch.setattr(health_routes, "check_health", checked)
+    html = page(admin.get("/admin/health"))
+    slack = warning(html, "slack")
+    assert "Slack is only partly set, so Dinnerbell posts nothing to Slack" in slack
+    assert "Set <code>DINNERBELL_SLACK_APP_TOKEN</code> and <code>DINNERBELL_SLACK_CHANNEL</code>, then" in slack
+    assert "refused a check" not in slack
+    assert "<dt>Slack</dt><dd>Only partly set</dd>" in html
+    assert "The data volume is almost full: 84 MB left." in warning(html, "disk")
+    assert "<dt>Free disk space</dt><dd>84 MB</dd>" in html
 
 
 def test_an_error_says_why(admin: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from dinnerbell.db.migrate import pending_upgrade
 from dinnerbell.domain.backups import backups_to_delete, migration_backups_to_delete
+from dinnerbell.services.disk import free_space, space_words
 
 log = logging.getLogger(__name__)
 PREFIX = "dinnerbell-"
@@ -190,10 +191,12 @@ def backup_before_migrating(database_path: Path, backup_dir: Path, *, now: datet
     try:
         pending = pending_upgrade(database_path)
     except (OSError, sqlite3.Error) as exc:
+        folder = database_path.parent
         raise MigrationBackupFailed(
-            f"Can't read the database at {database_path} ({type(exc).__name__}): it isn't a SQLite "
-            "database, or it's damaged or unreadable. Nothing was changed. Restore a backup from "
-            f"{backup_dir}, or check the file's permissions."
+            f"Can't read the database at {database_path} ({type(exc).__name__}). Nothing was changed. The disk "
+            f"may be full, so check that first: {folder} has {space_words(free_space(folder))} free. If it isn't "
+            f"full, check that the user Dinnerbell runs as (UID 10001 in the image) owns {folder} and the files in "
+            f"it. If it does, the file is damaged or isn't a SQLite database: restore a backup from {backup_dir}."
         ) from exc
     if pending is None:
         return None
