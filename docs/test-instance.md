@@ -177,12 +177,12 @@ To try a first install, such as one without Slack, start test on an empty databa
 
    ```sh
    deploy/dinnerbell-test down
-   ( umask 077 && mkdir -p secrets-test/aside &&
+   ( umask 077 && mkdir -p secrets-test && mkdir secrets-test/aside &&
      podman volume export dinnerbell-test_dinnerbell-data -o secrets-test/aside/data.tar )
    ls -l secrets-test/aside/data.tar
    ```
 
-   Go on only if the file is there and isn't empty.
+   Go on only if the commands printed no error, and the file is there and isn't empty. If `mkdir` says `File exists`, an earlier reset's data is still there: go back first. To start empty again without going back, stop test, delete `.env.test` and any new secret files, and continue from step 3.
 
 2. Move `.env.test`, and any of the four secret files, aside. The Anthropic key's file stays.
 
@@ -208,8 +208,8 @@ To go back:
 
    ```sh
    deploy/dinnerbell-test down
-   podman volume rm dinnerbell-test_dinnerbell-data
-   podman volume create dinnerbell-test_dinnerbell-data
+   podman volume rm dinnerbell-test_dinnerbell-data &&
+   podman volume create dinnerbell-test_dinnerbell-data &&
    podman volume import dinnerbell-test_dinnerbell-data secrets-test/aside/data.tar
    ```
 
@@ -218,6 +218,8 @@ To go back:
    ```sh
    podman unshare chown 10001:10001 "$(podman volume inspect dinnerbell-test_dinnerbell-data --format '{{.Mountpoint}}')"
    ```
+
+   With rootful podman, run the `chown` as root, without `podman unshare`.
 
 3. Put the files back, and start test. If you wrote new secret files for the empty instance, delete those four first.
 
