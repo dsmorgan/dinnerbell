@@ -4,6 +4,7 @@
 |---|---|
 | Status | Accepted |
 | Date | 2026-11-10 |
+| Amended by | [ADR 0012](0012-assistant-memory.md): "Minimal data" and "Every change is a draft" |
 | Builds on | [ADR 0005](0005-deterministic-ranking-first.md) (the assistant never ranks or filters), [ADR 0006](0006-test-instance.md) (flags and rehearsal) |
 | Issue | [#17](https://github.com/dsmorgan/dinnerbell/issues/17), spec FR-51 |
 

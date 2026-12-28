@@ -4,6 +4,7 @@
 |---|---|
 | Status | Accepted |
 | Date | 2026-10-21 |
+| Amended by | [ADR 0015](0015-optional-slack.md): Slack is the first channel, no longer a required one |
 
 ## Context
 

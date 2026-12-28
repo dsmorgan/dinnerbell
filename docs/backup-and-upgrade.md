@@ -26,9 +26,9 @@ Retention settings, such as the assistant's **Conversation hours** and the 30 da
 
 ### What Dinnerbell deletes
 
-Most of the database grows with the household's history: calls, meals, feedback, and the audit log, which Dinnerbell keeps for good. The notification queue would grow too, by a row for every Slack message and edit, so every night at 04:15 household time, after the backup, Dinnerbell deletes old notifications:
+Most of the database grows with the household's history: calls, meals, feedback, and the audit log, which Dinnerbell keeps for good. The notification queue would grow too, so every night at 04:15 household time, after the backup, Dinnerbell deletes old notifications:
 
-- A call's sent and failed notifications, 90 days after the call's last change once it ended: done, abandoned, or called off. The posts that made the call's channel messages, about 3 per run, stay for good, so Dinnerbell can still find and edit them. A direct message, such as a reminder, goes, so an assistant thread under it no longer knows which call it's about.
+- A call's sent and failed notifications, 90 days after the call's last change once it ended: done, abandoned, or called off. With Slack, the posts that made the call's channel messages, about 3 per run, stay for good, so Dinnerbell can still find and edit them. A direct message, such as a reminder, goes, so an assistant thread under it no longer knows which call it's about.
 - Other notifications, such as schedule changes, badge posts, and monthly recaps, 90 days after they were sent or failed. A sent message asking an admin to link a Slack account stays, so Dinnerbell doesn't ask again.
 
 `/healthz`'s `outbox.failed` count falls as old failures go. Pushes to the web app go 7 days after they're sent or closed. The log line `old notifications removed` gives the count.
@@ -92,13 +92,13 @@ Production runs a release tag, never `latest` or `main`, and your clone stays ch
    podman-compose down && podman-compose up -d
    ```
 
-6. Check that the page footer shows the new version, and that `/healthz` returns 200 with `"slack":"connected"`.
+6. Check that the page footer shows the new version, and that `/healthz` returns 200 with `"status":"ok"`. With Slack, it also shows `"slack":"connected"`.
 
 Before it migrates, Dinnerbell backs up the database to a `pre-migrate-*` copy and logs `database backed up before migrating`. If that backup fails, it logs `Can't back up the database before migrating it`, changes nothing, and exits, and the container restarts until you fix the cause, such as a full disk. Step 2 still matters: that copy stays on the host, and a release without a migration takes none.
 
 Migrations only move forward: an older version refuses to open the upgraded database. To go back, [roll back](#roll-back).
 
-If the upgrade notes say the Slack manifest changed, paste the new manifest under **App Manifest** in the app settings, set your hostname in it again, then select **Install App** > **Reinstall to Workspace**. The bot token stays the same. Until you reinstall, Dinnerbell keeps working without the new feature.
+If you use Slack and the upgrade notes say its manifest changed, paste the new manifest under **App Manifest** in the app settings, set your hostname in it again, then select **Install App** > **Reinstall to Workspace**. The bot token stays the same. Until you reinstall, Dinnerbell keeps working without the new feature.
 
 ## Roll back
 
@@ -143,7 +143,7 @@ When a fixed release ships, [upgrade](#upgrade) to it as usual.
 
 To move Dinnerbell to a new host, or rebuild it after losing one, restore a database copy and the files from [What else to back up](#what-else-to-back-up). Anything recorded after the copy is lost.
 
-1. Stop Dinnerbell on the old host if it still runs. Two instances on one Slack app both answer.
+1. Stop Dinnerbell on the old host if it still runs. Two instances of one household both call, remind, and notify people.
 2. On the new host, [clone the repository](setup.md#0-clone-the-repository), or extract the release bundle as in the [quick install](install.md). Keep the directory name `dinnerbell`. Check out the release that wrote the copy, replacing `vX.Y.Z`: the version in a `pre-upgrade-*` or `pre-reset-*` name, the release before the upgrade for a `pre-migrate-*` copy, or the release the old host ran for a nightly copy.
 
    ```sh
@@ -167,7 +167,7 @@ To move Dinnerbell to a new host, or rebuild it after losing one, restore a data
    ```
 
 6. Start the service with the compose files you used on the old host, and point your reverse proxy at the new host.
-7. Check that the footer shows the release you checked out, that `/healthz` returns 200 with `"slack":"connected"`, and that History shows the calls you expect.
+7. Check that the footer shows the release you checked out, that `/healthz` returns 200 with `"status":"ok"` and, with Slack, `"slack":"connected"`, and that History shows the calls you expect.
 
 If the restored `.env` lacks the old secret key, every member turns notifications on again on each device, and unused sign-in codes stop working. To move to a newer release too, restore first, then [upgrade](#upgrade).
 

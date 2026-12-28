@@ -70,22 +70,27 @@ To debug a single test with `breakpoint()` or `--pdb`, run it without workers: `
 
 From 1.0, minor and patch releases keep these working as they are; only a major release can break them:
 
-- **Settings:** the `DINNERBELL_*` settings in [docs/configuration.md](docs/configuration.md), with their names, meanings, and defaults. A new setting is optional, and its default keeps the old behavior.
+- **Settings:** the `DINNERBELL_*` settings in [docs/configuration.md](docs/configuration.md), with their names, meanings, and defaults. A new setting is optional, and its default keeps the old behavior. The flag names in `DINNERBELL_FEATURES` aren't promised.
 - **Compose files and the install bundle:** `compose.yaml`, `compose.build.yaml`, `compose.secrets.yaml`, and the bundle in [docs/install.md](docs/install.md), with the service name, data volume, port, and secret file names.
+- **The data volume:** the database at `/data/dinnerbell.db`, backups in `/data/backups/`, the backup file names in [Back up](docs/backup-and-upgrade.md#back-up), and UID 10001 as their owner.
+- **Backups:** a backup restores into the release that wrote it, which then upgrades like any other install.
+- **Commands:** the `dinnerbell` commands and options in these docs, except `slack preview` and the ones only for a test instance. A command exits with 0 when it succeeds, and with another status when it doesn't. What it prints, and the questions `init` asks, can change; `catalog export` writes a catalog file.
+- **Files in `deploy/`:** `dinnerbell-test`, `check-secrets`, and the systemd units keep their names, options, and documented variables. A Slack app set up from one of the manifests keeps working.
 - **The catalog file format** in [docs/catalog-format.md](docs/catalog-format.md): a file that imports today still imports.
-- **The documented `/healthz` keys** in [Check /healthz](docs/troubleshooting.md#check-healthz), with their names and meanings.
-- **The Slack app manifests** in `deploy/`: a Slack app set up from one keeps working.
+- **The documented `/healthz` keys** in [Check /healthz](docs/troubleshooting.md#check-healthz), with their names and meanings, and its HTTP status: 200, or 503 on `error`.
+- **Addresses that other things point to:** `/healthz`, the sign-in redirect `/auth/callback`, and a call's page, `/events/ID`, which messages and notifications link to.
+- **Images:** `ghcr.io/dsmorgan/dinnerbell`, for `linux/amd64`, with the tags `X.Y.Z`, `X.Y`, and `latest`. The image behind `X.Y.Z` never changes.
 
 A minor release after 1.0 can, with **Upgrade notes** that say what to do:
 
 - Add migrations, which run on their own at startup after a checked backup.
-- Add optional settings, `/healthz` keys, and catalog fields.
+- Add optional settings, commands, `/healthz` keys, and catalog fields.
 - Add Slack scopes or events, only for a new feature you can leave off.
-- Change what members see: pages, Slack messages, ranking, and badges.
+- Change what members see: pages, messages, ranking, and badges.
 
-Log lines, the database schema, and the Python modules aren't promised; they can change in any release.
+Log lines, the database schema, the Python modules, and the page addresses not listed here aren't promised; they can change in any release.
 
-You can upgrade to a newer release from any release since 0.2.0. The 1.0 review migrated every release up to the newest and back down. To go back after an upgrade, restore the backup taken before it ([Roll back](docs/backup-and-upgrade.md#roll-back)).
+You can upgrade straight to a newer release from any release since 0.2.0. CI runs every migration on a database full of data, and for 0.30.0, a new database from each release since 0.2.0 migrated to it. An older release can't open a newer release's database, so to go back, restore the backup taken before the upgrade ([Roll back](docs/backup-and-upgrade.md#roll-back)).
 
 ## Release
 
@@ -96,7 +101,7 @@ Releases follow [Semantic Versioning](https://semver.org/), and [CHANGELOG.md](C
    - `version` in `pyproject.toml`, then run `uv lock` to update the version recorded in `uv.lock`.
    - The default tag in `compose.yaml`: `${DINNERBELL_TAG:-X.Y.Z}`. Production checks out the release tag, so its `compose.yaml` always names the matching image.
    - `CHANGELOG.md`: retitle `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, check that it has **Upgrade notes**, add a new empty `[Unreleased]` section above it, add the link `[X.Y.Z]: https://github.com/dsmorgan/dinnerbell/releases/tag/vX.Y.Z` at the bottom, and point `[Unreleased]` at `https://github.com/dsmorgan/dinnerbell/compare/vX.Y.Z...HEAD`.
-2. Merge it once CI passes. If the `Containerfile` pins a Debian package from security updates, check first that it still installs: a tag builds without cache, so a version Debian has replaced fails the release.
+2. Merge it once CI passes, `compose` included: it isn't required to merge, but a tag doesn't publish without it. If the `Containerfile` pins a Debian package from security updates, check first that it still installs: a tag builds without cache, so a version Debian has replaced fails the release.
 3. Tag the release commit on `main`, and push the tag. Check that `git log -1` shows the release commit before you tag. CI builds, scans, publishes, and attests the image.
 
    ```sh
@@ -177,12 +182,13 @@ GitHub sends a scheduled workflow's failure notice to whoever last changed its `
 
 ## What CI enforces
 
-The `main` ruleset requires a pull request and these checks before a merge. An admin can bypass them only through a pull request, for emergencies.
+The `main` ruleset requires a pull request, and the checks marked **Yes**, before a merge. An admin can bypass them only through a pull request, for emergencies.
 
 | Check | Workflow | What it does | Required to merge |
 |---|---|---|---|
 | `check` | `ci.yml` | Lint, type checks, tests with at least 90% coverage, and `pip-audit`. | Yes |
-| `image` | `ci.yml` | Builds the image, runs a smoke test against `/healthz`, and scans it with Grype. | Yes |
+| `image` | `ci.yml` | Builds the image, runs a smoke test against `/healthz`, and scans it with Grype: a fixable HIGH or CRITICAL finding fails it. | Yes |
+| `compose` | `ci.yml` | Checks the compose files with podman-compose and Docker, the `deploy/` scripts and systemd units, and that the install bundle builds. | No, but nothing publishes unless it passes |
 | `dependency-review` | `dependency-review.yml` | Fails a PR that adds a dependency with a known moderate or worse vulnerability. | Yes |
 | `dco` | `dco.yml` | Fails a PR with any commit, merges included, that lacks a `Signed-off-by` for its author's email. Only Dependabot's own commits in its own PRs are exempt. See [Sign your commits](#sign-your-commits-developer-certificate-of-origin). | Yes |
 | CodeQL | Default setup | Scans Python, JavaScript, and the workflows. | Yes |

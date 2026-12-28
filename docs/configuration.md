@@ -8,7 +8,7 @@ After you change `.env`, recreate the service:
 podman-compose down && podman-compose up -d
 ```
 
-With secrets in files, add `-f compose.yaml -f compose.secrets.yaml` to each command ([Run compose with secret files](setup.md#run-compose-with-secret-files)).
+With secrets in files, add `-f compose.yaml -f compose.secrets.yaml` to each command, here and below ([Run compose with secret files](setup.md#run-compose-with-secret-files)).
 
 ## Settings
 
@@ -18,7 +18,7 @@ These settings are required:
 |---|---|
 | `DINNERBELL_BASE_URL` | The public URL people open, exactly as they type it: the same scheme and host, no explicit `:443`, and no path. It must use `https`, except `http://localhost` or `http://127.0.0.1` for local testing. Any mismatch makes every form fail with "Cross-origin request refused". The sign-in redirect URL is this value plus `/auth/callback`; if your hostname changes, change the redirect URL under **OAuth & Permissions** in the Slack app too, if you use one. |
 | `DINNERBELL_SECRET_KEY` | Signs cookies and CSRF tokens. Dinnerbell refuses a key that is shorter than 32 characters, has fewer than 8 distinct characters, or contains placeholder text such as `REPLACE-ME`. Changing it invalidates open forms, sign-in pages, import previews, the assistant's **Review the import** links, unused sign-in codes, and every device's push notifications, but not sessions. A secret. |
-| `DINNERBELL_ADMIN_EMAIL` | The first admin. On every start, if no member has this email, Dinnerbell invites it as an admin, so changing it later adds another admin. With Slack as the provider, while that admin hasn't signed in, Dinnerbell warns at start if nobody in the Slack workspace has the email. If no admin can sign in, see [Get an admin back in](troubleshooting.md#get-an-admin-back-in). |
+| `DINNERBELL_ADMIN_EMAIL` | The first admin. On every start, if no member has this email, Dinnerbell invites it as an admin, so changing it later adds another admin. With Slack for calls and sign-in, while that admin hasn't signed in, Dinnerbell warns at start if nobody in the Slack workspace has the email. If no admin can sign in, see [Get an admin back in](troubleshooting.md#get-an-admin-back-in). |
 
 These settings connect a sign-in provider. Set all three or none. With none, people sign in only with a [code](members.md#sign-in-with-a-code), and [the web app](members.md#the-web-app) is always on:
 
@@ -49,9 +49,9 @@ These settings are optional:
 | `DINNERBELL_SEED_FILE` | None | A catalog file to import on first start, while the catalog is empty. See [Load a catalog on first start](#load-a-catalog-on-first-start). |
 | `DINNERBELL_DATABASE_URL` | `sqlite:////data/dinnerbell.db` | The SQLite database. Keep it under `/data`, the container's only writable volume. Backups go to `backups/` next to the database file. |
 | `DINNERBELL_OIDC_SCOPES` | `openid email profile` | Scopes requested at sign-in. They must include `openid` and `email`. |
-| `DINNERBELL_INSTANCE_LABEL` | None | Marks every page, Slack message, App Home, `/healthz`, and the logs, such as `TEST` on a [test instance](test-instance.md). Up to 16 letters, digits, spaces, or hyphens. Leave it empty in production. |
+| `DINNERBELL_INSTANCE_LABEL` | None | Marks every page, Slack message, App Home, `/healthz`, and the logs, and allows the test-only commands, such as `TEST` on a [test instance](test-instance.md). Up to 16 letters, digits, spaces, or hyphens. Leave it empty in production. |
 | `DINNERBELL_ANTHROPIC_API_KEY` | None | The Anthropic API key for the optional assistant. Without it, the assistant stays off. A secret. See [The assistant](#the-assistant). |
-| `DINNERBELL_FEATURES` | None | Comma-separated feature flags to turn on. None exists now: 0.18.0 retired `assistant`. Dinnerbell refuses to start on an unknown name, and ignores a retired one with a warning at startup; remove it when you see one. |
+| `DINNERBELL_FEATURES` | None | Comma-separated feature flags to turn on. None exists now. Dinnerbell refuses to start on an unknown name, and ignores the retired `assistant` with a warning; remove it. |
 
 Don't add `DINNERBELL_BUILD` to `.env`: the image sets it on builds from `main`, and even an empty line replaces it. Dinnerbell warns at start about a `DINNERBELL_` variable it doesn't know, most likely a typo, naming the variable but never its value.
 
@@ -88,7 +88,7 @@ While the assistant is on, each active member has an **Assistant** link in the t
 
 ### Talk to it in Slack
 
-Members message Dinnerbell directly, or mention @Dinnerbell in the household channel, and Dinnerbell replies in that message's thread. For Slack to deliver those messages, the app needs the assistant manifest, `deploy/slack-app-manifest.assistant.yaml`, which adds a writable **Messages** tab, the `im:history`, `app_mentions:read`, and `reactions:write` scopes, and the `message.im` and `app_mention` events. Apply it before you select **Turn on the assistant**, because App Home tells members they can message Dinnerbell as soon as the switch is on.
+Without Slack, skip this section. Members message Dinnerbell directly, or mention @Dinnerbell in the household channel, and Dinnerbell replies in that message's thread. For Slack to deliver those messages, the app needs the assistant manifest, `deploy/slack-app-manifest.assistant.yaml`, which adds a writable **Messages** tab, the `im:history`, `app_mentions:read`, and `reactions:write` scopes, and the `message.im` and `app_mention` events. Apply it before you select **Turn on the assistant**, because App Home tells members they can message Dinnerbell as soon as the switch is on.
 
 1. At [api.slack.com/apps](https://api.slack.com/apps), open the Dinnerbell app and select **App Manifest**.
 2. Paste the contents of `deploy/slack-app-manifest.assistant.yaml`, set your hostname in `redirect_urls` again, and select **Save Changes**.
@@ -108,7 +108,7 @@ How it behaves in Slack:
 
 On **Admin** > **Assistant**, **Model** sets the model that answers members: `claude-sonnet-5-6` (the default), `claude-opus-5-6`, `claude-sonnet-5-5`, `claude-opus-5-5`, or `claude-haiku-5-5`. These are the models Dinnerbell has prices for, which the monthly cap needs. A household keeps the model it has when a release changes the default. A change applies from each member's next message, with no restart, and is audited with the other assistant settings. The Opus models cost twice what the Sonnet models do, so they need a higher cap: at $1, they can't answer any message. The 5.6 models cost the same as the 5.5 ones, but Dinnerbell reserves more for each call, because one more model can answer when Anthropic's safety checks decline a request. Set the cap to at least $2 for `claude-sonnet-5-6`, or for `claude-opus-5-6` $4, or $5 with **Memory** on, so that long conversations with several lookups fit. `claude-opus-5-6` also requires Anthropic to keep requests for 30 days; an Anthropic organization with zero data retention can't use it without Anthropic's approval. **Rollup model**, next to it, is [Memory's](#turn-on-memory).
 
-Earlier releases took the model from `DINNERBELL_ASSISTANT_MODEL`. Dinnerbell no longer reads that variable, except once: on the first start after the upgrade, the household keeps the model it named, or gets `claude-sonnet-5-6` when it named none that Dinnerbell has prices for, audited as `bootstrap.assistant_model_set`. While the variable is still set, each start logs a warning; remove it from `.env`.
+If you upgrade from a release that read `DINNERBELL_ASSISTANT_MODEL`, the first start keeps the model it names, if Dinnerbell has prices for it. After that, Dinnerbell ignores the variable, and warns at each start until you remove it from `.env`.
 
 ### Set the cap
 
@@ -118,10 +118,10 @@ The assistant answers while this month's spending is below the cap. Once spendin
 
 ### Turn on Memory
 
-**Turn on Memory** on **Admin** > **Assistant** lets the assistant learn members' tastes from use (#367, `docs/adr/0012-assistant-memory.md`). It's off by default, and each change is audited with the other assistant settings.
+**Turn on Memory** on **Admin** > **Assistant** lets the assistant learn members' tastes from use ([ADR 0012](adr/0012-assistant-memory.md)). It's off by default, and each change is audited with the other assistant settings.
 
 - **What it keeps.** Shortly before a conversation's oldest message reaches **Conversation hours**, and normally within about 5 minutes after a member selects **Clear** on the Assistant page, a rollup reads each member's own messages, in private conversations with the assistant's replies as context, and keeps up to 20 short notes about that member's own tastes and habits, such as "avoids dairy" or "has pizza on Friday nights". A note must quote at least three of the member's own words and use mostly words from that message, so a reply or anyone else's message can't easily supply it. Dinnerbell normalizes the text, and drops a note with hidden or mixed-script characters, a member label, a link, or a word from short lists of instruction words, such as "recommend" or "everyone", and words about others, such as "my wife". A name or nickname, or an instruction in plain taste words, is left to the rollup's prompt. Notes about how a meal went expire after 180 days; the rest stay until removed. One pass adds at most 5 notes, and a pass that keeps failing gives up after 3 tries, 10 and 20 minutes apart. Messages written while Memory is off are never rolled up.
-- **Notes members ask for.** When a member asks the assistant to remember or save something about their own tastes, it saves the note to that member's record at once, in private conversations and channel threads, through the same checks against that message (#434). It's told to save one only when the member asks, and it never writes to anyone else's record. Such a note is never pushed out to make room, but a later rollup may reword it, and a note about how a meal went still expires after 180 days. A member holds at most 20 notes they edited or asked for; past that, the assistant tells them to remove one first. A message saves at most 3 notes, and each counts toward the 5 things a message does at once. The member removes a saved note on the Assistant page.
+- **Notes members ask for.** When a member asks the assistant to remember or save something about their own tastes, it saves the note to that member's record at once, in private conversations and channel threads, through the same checks against that message. It's told to save one only when the member asks, and it never writes to anyone else's record. Such a note is never pushed out to make room, but a later rollup may reword it, and a note about how a meal went still expires after 180 days. A member holds at most 20 notes they edited or asked for; past that, the assistant tells them to remove one first. A message saves at most 3 notes, and each counts toward the 5 things a message does at once. The member removes a saved note on the Assistant page.
 - **Who it's shared with.** Every request carries every active member's notes, in private conversations and in channel threads, so the assistant can answer "what would Sam and I both like?" In private, it can also read housemates' **Preferences**: their levels, vetoes, dietary needs, and **I can usually**, which members otherwise can't see. Dietary needs can reveal health or religion. Memory never changes ranking or filters.
 - **Rollup model.** The model that writes the notes, `claude-haiku-5-5` by default and recommended. A failed try that may have been billed keeps its whole reservation, about $0.25 with `claude-opus-5-6`, and a pass gives up after 3 failed tries. Each rollup call counts toward the monthly cap under the member whose messages it reads. It waits unless the most it can cost still fits below the cap, so it never pauses members' messages. With Memory on, a message can cost more, since a request can carry up to 16,000 bytes of notes.
 - **Controls.** Each member sees, edits, and removes their own notes on the [Assistant page](members.md#what-the-assistant-remembers). **Clear memory** on **Admin** > **Assistant** deletes one member's notes or everyone's, audited. Turning Memory off stops new notes and sends none, and keeps what it has; **Delete all memory** deletes them. Deactivating a member deletes theirs, and `reset-history` and `scrub-test` delete them all. Memory needs **Conversation hours** above 0.
@@ -147,7 +147,7 @@ Your Anthropic API terms govern how long Anthropic keeps requests; `claude-opus-
 
 ### Keep the key in a file
 
-`compose.secrets.yaml` doesn't mount the key, because every file it lists must exist and the key is optional. Create `secrets/DINNERBELL_ANTHROPIC_API_KEY` as [Keep secrets in files](setup.md#keep-secrets-in-files) describes, and add a `compose.override.yaml` next to `compose.yaml`:
+`compose.secrets.yaml` doesn't mount the key, because every file it lists must exist and the key is optional. Create `secrets/DINNERBELL_ANTHROPIC_API_KEY`, owned by UID 10001 with mode 600, as [Change a secret file](setup.md#change-a-secret-file) shows for another secret, and add a `compose.override.yaml` next to `compose.yaml`:
 
 ```yaml
 services:
@@ -159,7 +159,7 @@ secrets:
     file: ./secrets/DINNERBELL_ANTHROPIC_API_KEY
 ```
 
-Then add `-f compose.override.yaml` last to every command that already names `compose.secrets.yaml`.
+Then remove the key's line from `.env`, and recreate the service. Compose reads the override on its own, unless the other secrets are in files too: then add `-f compose.override.yaml` last to every command that names `compose.secrets.yaml`.
 
 The test instance doesn't read `compose.override.yaml`; see [Secrets in files for test](test-instance.md#secrets-in-files-for-test).
 
@@ -174,7 +174,7 @@ While **Admin** > **Web app** is on, Dinnerbell sends push notifications to the 
 | `*.push.apple.com`, such as `web.push.apple.com` | Safari on iPhone, iPad, and Mac |
 | `*.notify.windows.com` | Edge on Windows |
 
-Dinnerbell posts only to these hosts, directly, as [Outbound connections](#outbound-connections) describes, and connects to none of them while the switch is off. A browser whose push service isn't listed gets "That browser's push service isn't one Dinnerbell knows.", and the log line `push subscription refused` names its host. The push key comes from `DINNERBELL_SECRET_KEY`, so changing the secret key ends every device's notifications until each member taps **Turn on notifications** again, or **Turn on** in the banner each page then shows. Apple refuses pushes unless `DINNERBELL_BASE_URL` is https, and Dinnerbell warns at startup.
+Dinnerbell posts only to these hosts, directly, as [Outbound connections](#outbound-connections) describes, and connects to none of them while the switch is off. A browser whose push service isn't listed gets "That browser's push service isn't one Dinnerbell knows.", and the log line `push subscription refused` names its host. The push key comes from `DINNERBELL_SECRET_KEY`, so changing the secret key ends every device's notifications until each member taps **Turn on notifications** again, or **Turn on** in the banner each page then shows. Apple refuses pushes unless `DINNERBELL_BASE_URL` is `https`, so Dinnerbell warns at start if it isn't.
 
 ## Local weather
 
@@ -191,7 +191,7 @@ Dinnerbell calls only these hosts, at addresses it builds itself, directly, as [
 
 Except for Slack's API calls and Socket Mode, every request Dinnerbell makes, to the sign-in provider, Anthropic, the push services, menu links, and the weather, ignores proxy and CA bundle environment variables, such as `HTTPS_PROXY` and `SSL_CERT_FILE`, and verifies TLS against Dinnerbell's bundled certificate authorities. None follows a redirect, except a menu link, which follows up to 5, checking that each address is public. The host must reach those services directly. [Allow only the outbound connections Dinnerbell needs](hardening.md#allow-only-the-outbound-connections-dinnerbell-needs) lists the hosts.
 
-Slack's connection, its API calls and Socket Mode, still follows these environment variables:
+If you use Slack, its API calls and Socket Mode still follow these environment variables:
 
 - The first of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, and `http_proxy` that is set, in that order, is the proxy for every Slack connection, so `HTTP_PROXY` applies to HTTPS too. An empty variable counts as not set. `NO_PROXY` has no effect.
 - `SSL_CERT_FILE` and `SSL_CERT_DIR` replace the system's certificate authorities that Slack's connection verifies against.
@@ -200,7 +200,7 @@ Set none of them unless the host must reach Slack through a proxy. Whoever can s
 
 ## The sign-in rate limit
 
-Dinnerbell allows 20 requests a minute to the sign-in pages under `/auth/` from each client address. A sign-in takes two requests, and a sign-out one. Past the limit, the page says "Too many sign-in attempts. Wait a minute and try again."
+Dinnerbell allows 20 requests a minute to the sign-in pages under `/auth/` from each client address. A sign-in with a provider takes two requests, one with a code three, and a sign-out one. Past the limit, the page says "Too many sign-in attempts. Wait a minute and try again."
 
 Dinnerbell takes a client's address from the connection, or from `X-Forwarded-For` when the connection comes from an address in `DINNERBELL_TRUSTED_PROXIES`. Behind a reverse proxy, every connection comes from the proxy, so without that setting all clients share one count, and one client that hits `/auth/` over and over makes everyone wait up to a minute.
 

@@ -77,9 +77,9 @@ If the proposals don't appeal, the coordinator or an admin can tap **Shuffle pro
 - **Never replaced:** proposals a member added, proposals from an offer, and places someone suggested.
 - **The same rules hold.** The new proposals pass everything in [What can never be picked](#what-can-never-be-picked).
 - **Places not shown yet come first.** A shuffle draws from places the call hasn't proposed yet. If too few of those fit, it brings back places shown before, those shown longest ago first. If nothing else fits at all, the shuffle is refused and doesn't count.
-- **One tap, one shuffle.** If someone shuffled since your message or page showed the proposals, such as after a double tap, your shuffle is refused and doesn't count. A vote or lock on a proposal a shuffle replaced says "No such proposal." instead of landing on a new one.
+- **One tap, one shuffle.** If someone shuffled since your page or Slack message showed the proposals, such as after a double tap, your shuffle is refused and doesn't count. A vote or lock on a proposal a shuffle replaced says "No such proposal." instead of landing on a new one.
 
-The proposals message says who shuffled and how many were replaced, and the call's thread gets a short note that mentions nobody.
+The call's page says who shuffled and how many were replaced. In Slack, the proposals message says so too, and the call's thread gets a short note that mentions nobody.
 
 ## A worked example
 

@@ -118,6 +118,7 @@ An entry without `meals` is for lunch and dinner, because most places don't serv
 - **Imports never delete.** An entry whose name matches an existing item of the same kind updates it: fields in the file replace the stored values, and fields left out, including `meals` and `modes`, stay; defaults apply only to new items. Items missing from the file stay. To retire an item, set `active: false`.
 - **An explicit empty value clears a field.** On an update, `notes: null`, `url: ""`, or `tags: []` removes the stored value.
 - **Imports are all or nothing.** If any entry fails validation, nothing is saved, and the preview lists every error with its location, such as `restaurants[3].modes[0]: "drive-thru" is not one of pickup, delivery, dine_in`. Positions count from 0, so `restaurants[3]` is the fourth restaurant.
+- **Text has limits.** A name holds up to 100 characters, a tag 40, `notes` 500, and a link 2,000.
 - **Plain YAML only.** Dinnerbell refuses anchors and aliases (`&name`, `*name`), repeated keys in one mapping, nesting deeper than 20 levels, more than 50,000 values, and files over 1 MB.
 - **Preferences aren't part of the file.** Each person sets their own preferences in the app.
 
@@ -154,6 +155,7 @@ A tag with a different kind in each instance, such as `vegetarian` as a protein 
 ### Command-line options
 
 - `--output FILE` writes a file instead of standard output. It refuses to replace an existing file unless you add `--force`, which replaces only a regular file or a symlink (the symlink itself, not its target). It writes a new file and renames it into place, so the directory must let you create files.
+- It exits with 0 when it writes the export, 1 when it refuses to replace a file, and 2 when it can't read the database or write the file.
 - The command needs the app's configuration to find the database. It opens the database read-only and never migrates it, so it's safe while Dinnerbell runs.
 - Run it inside the container, as the app's user, never as root on the host: SQLite can create `dinnerbell.db-wal` and `dinnerbell.db-shm` files owned by whoever ran it, which Dinnerbell then can't open.
 
@@ -172,5 +174,7 @@ From a checkout, validate a file without importing it:
 ```sh
 uv run dinnerbell catalog validate path/to/catalog.yaml
 ```
+
+It exits with 0 when the file is valid, 1 when it isn't, and 2 when it can't read the file.
 
 The schema is generated from the format's models. After you change them, regenerate it with `uv run dinnerbell catalog schema > seed/catalog.schema.json`; a test fails while it's stale.

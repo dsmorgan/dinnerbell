@@ -49,8 +49,8 @@ flowchart TB
     style row2 fill:none,stroke:none
 ```
 
-1. **Dinnerbell asks.** At 3:00 PM, it posts in your family's Slack channel, and pushes to phones with the web app: who's eating tonight?
-2. **Everyone answers,** in Slack or the app. Tap **In**, **Maybe**, or **Out**, and say whether you can cook, pick up, or order. Dinnerbell reminds anyone who forgets. Going away? Tap **Away until…**, and calls until you're back answer you Out.
+1. **Dinnerbell asks.** At 3:00 PM, it posts in your family's Slack channel, pushes to phones with the web app, or both: who's eating tonight?
+2. **Everyone answers,** in Slack or the web app. Tap **In**, **Maybe**, or **Out**, and say whether you can cook, pick up, or order. Dinnerbell reminds anyone who forgets. Going away? Tap **Away until…**, and calls until you're back answer you Out.
 3. **Dinnerbell suggests three meals** from your family's list. It skips anything someone eating can't or won't eat, favors what people like, and mixes things up from day to day.
 4. **Everyone votes, and dinner is set.** Dinnerbell posts the plan and messages whoever is cooking, picking up, or ordering.
 5. **After dinner,** someone taps **Mark done**, or Dinnerbell does it two hours later. Rate the meal if you like, and new badges are announced.
@@ -62,6 +62,8 @@ Lunch and breakfast calls work the same way. Their daily calls are off by defaul
 For the household, these guides explain the rest: [coordinating a meal](docs/coordinating.md), [how Dinnerbell picks meals](docs/ranking.md), [contributions and badges](docs/contributions.md), and [members and guests](docs/members.md).
 
 ## How it runs
+
+Without Slack, the Slack parts of this diagram go away, and everything reaches phones through your proxy and the push services.
 
 ```mermaid
 flowchart LR
@@ -104,7 +106,7 @@ flowchart LR
     style host fill:#EAF3F3,stroke:#2E6B6F,color:#2A1810
 ```
 
-Dinnerbell opens every outside connection: to Slack; to the push services while the web app is on; to Open-Meteo when you turn on local weather; and to Anthropic and the menu pages members give it when you turn on the assistant. The only inbound traffic is HTTPS from phones, through your proxy or tunnel, including the return from Sign in with Slack.
+Dinnerbell opens every outside connection: to Slack and your sign-in provider, if you use them; to the push services while the web app is on; to Open-Meteo when you turn on local weather; and to Anthropic and the menu pages members give it when you turn on the assistant. The only inbound traffic is HTTPS from phones, through your proxy or tunnel, including the return from a sign-in provider.
 
 ## What you need
 
@@ -112,14 +114,14 @@ Dinnerbell opens every outside connection: to Slack; to the push services while 
 |---|---|---|
 | A Linux host that runs containers, always on | Runs one container and its data volume | podman with podman-compose 1.0.6 or later, or Docker with the compose plugin |
 | Optional: a Slack workspace where you can create apps | Dinnerbell posts calls in a Slack channel, and signs people in with Slack | A new workspace for the household, on the free plan, or [no Slack](docs/setup.md#set-up-without-slack) and the web app alone |
-| An HTTPS hostname that phones can reach | The website and web app, and the Sign in with Slack redirect, which must land on HTTPS | Any reverse proxy or tunnel with TLS: Pangolin, Cloudflare Tunnel, Tailscale Funnel, or Caddy or Traefik on a public IP |
-| A way for each adult to answer | Members answer calls and get reminders | Slack, or the [web app](docs/members.md#the-web-app) with push notifications, signing in with a code instead of Slack; Google or another OpenID Connect provider can replace Sign in with Slack |
+| An HTTPS hostname that phones can reach | The website, and the web app's push notifications, need HTTPS, as does the redirect back from Sign in with Slack | Any reverse proxy or tunnel with TLS: Pangolin, Cloudflare Tunnel, Tailscale Funnel, or Caddy or Traefik on a public IP |
+| A phone or computer for each adult | Members answer calls and get reminders | The [web app](docs/members.md#the-web-app) with push notifications, Slack, or both. People sign in with a one-time code, with Slack, or with [another OpenID Connect provider](docs/setup.md#use-a-different-sign-in-provider), such as Google |
 
 You don't need a calendar or an email server. The [assistant](docs/configuration.md#the-assistant) is optional and needs an Anthropic API key. One install serves one household of a handful of adults. Dinnerbell backs up its database every night inside its data volume; you copy the backups off the host.
 
 ## Run it
 
-Each release is a prebuilt, attested image on GitHub Container Registry. Start with the [quick install](docs/install.md), or the [setup guide](docs/setup.md) to install from a git clone. Then see [Back up and upgrade](docs/backup-and-upgrade.md), the [configuration reference](docs/configuration.md), and [CHANGELOG.md](CHANGELOG.md).
+Each release is a prebuilt, attested image on GitHub Container Registry. Start with the [quick install](docs/install.md), or the [setup guide](docs/setup.md) to install from a git clone. Both cover installing with and without Slack. Then see [Back up and upgrade](docs/backup-and-upgrade.md), the [configuration reference](docs/configuration.md), and [CHANGELOG.md](CHANGELOG.md).
 
 <img src="src/dinnerbell/web/static/logo-test-mark.svg" width="24" height="24" alt="" align="absmiddle"> A [test instance](docs/test-instance.md) shows Dinnerbot, a half-built blueprint of Dinnerbone the hamster, so you can tell it from production at a glance.
 
@@ -129,7 +131,7 @@ Four adults, four schedules, one kitchen. The daily "what are we eating?" lands 
 
 ## Stack
 
-Python, FastAPI, HTMX, SQLite, Slack Bolt in Socket Mode, one container. See [ADR 0004](docs/adr/0004-stack.md). The [spec](docs/spec.md) and the [decision records](docs/adr/) explain the design.
+Python, FastAPI, HTMX, SQLite, optional Slack Bolt in Socket Mode, one container. See [ADR 0004](docs/adr/0004-stack.md). The [spec](docs/spec.md) and the [decision records](docs/adr/) explain the design.
 
 ## Contributing
 

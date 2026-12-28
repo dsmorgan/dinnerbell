@@ -4,6 +4,7 @@
 |---|---|
 | Status | Accepted |
 | Date | 2026-11-21 |
+| Amended by | [ADR 0015](0015-optional-slack.md): the web app isn't always optional |
 | Builds on | [ADR 0001](0001-slack-first-channel.md) (Slack stays the channel), [ADR 0002](0002-oidc-sign-in.md) (Slack sign-in stays) |
 | Issue | [#138](https://github.com/dsmorgan/dinnerbell/issues/138), spec FR-53 and [6.15](../spec.md#615-web-app-and-push) |
 

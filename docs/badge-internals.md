@@ -9,6 +9,7 @@ Each award records when it was earned and its announcement state: `pending`, `an
 - Awards are marked `announced` when the post is queued, not when it lands. If the outbox gives up on the post, or it expires after 24 hours (`notification expired`), nothing posts it again.
 - Food Critic is in `SILENT_BADGES`: the announcer marks its awards `announced` in the same transaction without queuing a post, and never adds it to a done call's post. Food Critic awards made while it was private were marked `skipped`, and stay out of the recap and the household's newest badges.
 - Badges earned by catching up (the backfills, the ladder catch-up, and a lowered count) are `skipped`, and never announced or listed as new.
+- Without Slack, the post goes nowhere (`NullChannel` logs it), and the awards are still marked `announced`.
 - `scrub-test` marks every pending badge `skipped`.
 
 ## Tier counts

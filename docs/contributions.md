@@ -16,13 +16,15 @@ A call or offer counts the moment it's done. Each person gets one count per kind
 
 Only members earn the at-the-table, answered-quickly, idea, hosting, Gambler, and feedback counts.
 
+If your household doesn't use Slack, everything here works but the posts: badges show on [Stats](#the-stats-page), and the [monthly recap](#the-monthly-recap) on **Stats** > **Recap**.
+
 A guest without Slack who has never signed in with a code earns no badges, because they can't see them. Their counts still go toward the household's totals and the monthly recap. When an admin links them to Slack or makes them a member, or they first sign in with a code, they get the badges those counts reach, without a post. After that, they earn badges like anyone, and a badge post names a guest without Slack in plain text. Signing out takes nothing away.
 
 A call counts once, even if two people tap **Mark done** together. Called-off and discarded calls, and meals logged by hand, count for nothing.
 
 ### When an admin corrects a done meal
 
-When an admin [corrects](coordinating.md#what-an-admin-can-do-beyond-that) who cooked, picked up, or ordered after the meal is done, the count moves to the person who has the role now, who earns the badges it reaches, announced as usual. The person who lost it loses each tier their counts reached before the correction and no longer reach, even one already announced, and even one first earned at a lower count before an admin raised it. A badge taken back before it was announced never is. One already announced leaves Stats, App Home, the household's newest badges, and future recaps; a post Slack already has stays. Correcting the role back moves the count and its badges back.
+When an admin [corrects](coordinating.md#what-an-admin-can-do-beyond-that) who cooked, picked up, or ordered after the meal is done, the count moves to the person who has the role now, who earns the badges it reaches, announced as usual. The person who lost it loses each tier their counts reached before the correction and no longer reach, even one already announced, and even one first earned at a lower count before an admin raised it. A badge taken back before it was announced never is. One already announced leaves Stats, App Home, the household's newest badges, and recaps; a post Slack already has stays. Correcting the role back moves the count and its badges back.
 
 When an admin corrects the place, the meal's counts follow the same way. Cooked, picked up, and ordered follow the roles the new way has, so a way without a role takes that count away. The idea counts go by the corrected place. Other meals keep their counts, even if the correction changes how new their place was, so a correction never costs someone a badge for a meal it didn't touch.
 
@@ -46,13 +48,13 @@ Each badge is a tier frame with its own icon, such as a chef hat for Chef or a c
 
 ## The Stats page
 
-**Stats** in the navigation shows each badge at your tier, with progress to the next ("Meals cooked: 63 of 100 for Gold"), the badges you earned in the last three days, and your counts. Badges you haven't earned yet show softly, with the count that earns the first tier. Members also have a **Household** tab with household totals and the newest badges, with who earned them and when. Nobody is ranked, and nobody sees another member's counts.
+**Stats** in the navigation shows each badge at your tier, with progress to the next ("Meals cooked: 63 of 100 for Gold"), the badges you earned in the last three days, and your counts. Badges you haven't earned yet show softly, with the count that earns the first tier. Members also have a **Household** tab, with household totals and the newest badges, who earned them, and when, and a **Recap** tab, with [the last months in review](#the-monthly-recap). Nobody is ranked, and nobody sees another member's counts.
 
-A guest's **Stats** has no **Household** tab, only **Your badges** and **Your counts**: the badges for cooking, picking up, and ordering, On a Roll, and Quarterback if they earned it before guests stopped coordinating.
+A guest's **Stats** has no tabs, only **Your badges** and **Your counts**: the badges for cooking, picking up, and ordering, On a Roll, and Quarterback if they earned it before guests stopped coordinating.
 
 ## App Home
 
-Each member's App Home has a short **Your badges** section with their badges at their highest tiers, and the badge closest to its next tier, such as "Next: Chef · Silver, 7 to go (43 of 50 meals cooked)". A guest's App Home has no badge section, though once a guest earns badges (linked to Slack or signed in with a code), they're announced in the channel like anyone's.
+In Slack, each member's App Home has a short **Your badges** section with their badges at their highest tiers, and the badge closest to its next tier, such as "Next: Chef · Silver, 7 to go (43 of 50 meals cooked)". A guest's App Home has no badge section, though once a guest earns badges (linked to Slack or signed in with a code), they're announced in the channel like anyone's.
 
 ## Changing the counts
 
@@ -60,7 +62,7 @@ An admin changes the tier counts on the **Badges** tab of **Admin**: five whole 
 
 ## Announcements
 
-When a meal is done, Dinnerbell announces the badges it earned in the channel, within about 30 seconds, never twice.
+If your household uses Slack, Dinnerbell announces the badges a meal earned in the channel when it's done, within about 30 seconds, never twice.
 
 - **One post for each done call,** with each member mentioned once, in name order. It never compares people. A post names at most 10 members and 6 badges each, and counts the rest. A badge earned at several tiers at once shows its highest.
 - **The rarest badges come first:** highest tier first, then by ladder (Rare, Occasional, Frequent). When a list is cut short, the badges left off are the most common ones.
@@ -71,15 +73,15 @@ When a meal is done, Dinnerbell announces the badges it earned in the channel, w
 
 ## The monthly recap
 
-On the first day of each month, from 9 a.m. household time, Dinnerbell posts the month before: how many meals you ate, the cuisines (and any new ones), new catalog items, a thank-you, and the badges earned. The thank-you lists who cooked, picked up, ordered, and coordinated, in name order and without counts, and thanks everyone who answered a call or pulled up a chair. It mentions no one, and names only active members. Badges are in the same order as in badge posts, as icons when Slack has the art and as text otherwise.
+On the first day of each month, from 9 a.m. household time, Dinnerbell sums up the month before, in a Slack post, a push, or both: how many meals you ate, the cuisines (and any new ones), new catalog items, a thank-you, and the badges earned. The thank-you lists who cooked, picked up, ordered, and coordinated, in name order and without counts, and thanks everyone who answered a call or pulled up a chair. It names only active members, and the post mentions no one. In the post, badges are in the same order as in badge posts, as icons when Slack has the art and as text otherwise.
 
 - **Stats** > **Recap** shows members the newest six months that had meals, the newest open. Each month lists each member's badges with their art, at the highest tier earned that month, except badges earned by catching up. Dinnerbell builds them from the meals as they are now, so a month can differ from its post if someone edited a meal or left the household since.
-- While the web app is on, members on **Web app** or **Both** get a push with the post, on each device with notifications on. Guests don't.
-- The recap posts once a month. If Dinnerbell was down on the first, it posts once it's back, from 9 a.m. on any day up to the seventh; after that, the month is skipped.
-- A month with no meals posts nothing.
+- While the web app is on, members on **Web app** or **Both** get a push, on each device with notifications on. Guests don't.
+- The recap goes out once a month. If Dinnerbell was down on the first, it goes out once it's back, from 9 a.m. on any day up to the seventh; after that, the month is skipped.
+- A month with no meals has no recap.
 - Like badge posts, a recap that waits more than 24 hours for Slack is lost.
 - If the household time zone isn't valid, the recap stays off, and Dinnerbell logs a warning.
-- A restored copy on the test instance stays quiet until the next month's first, when it recaps the month from production's history.
+- A restored copy on the [test instance](test-instance.md) stays quiet until the next month's first, when it recaps the month from production's history.
 
 ## Badges for meals before the upgrade
 
@@ -89,4 +91,4 @@ On the first day of each month, from 9 a.m. household time, Dinnerbell posts the
 
 ## Privacy
 
-A member sees their own counts and progress. The household sees totals and the newest badges, with names, because badges are announced in the channel. No view ranks members or orders them by a count. Nothing here holds anyone's preferences or what they said in feedback, and the log lines for counts and badges carry member IDs and display names, never emails or anything a member wrote.
+A member sees their own counts and progress. Members see the household's totals, and who earned which badges, on **Household** and **Recap** and in the Slack posts. No view ranks members or orders them by a count. Nothing here holds anyone's preferences or what they said in feedback, and the log lines for counts and badges carry member IDs and display names, never emails or anything a member wrote.
