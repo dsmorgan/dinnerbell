@@ -1,6 +1,6 @@
 # Switch install methods
 
-You can run Dinnerbell from a git clone or from the release bundle, and move between them without losing data, or build the image yourself. The commands use podman; with Docker, replace `podman-compose` with `docker compose` and `podman` with `docker`. With secrets in files, add `-f compose.yaml -f compose.secrets.yaml` to each `podman-compose` command ([Run compose with secret files](setup.md#run-compose-with-secret-files)).
+You can run Dinnerbell from a git clone or from the release bundle, move between them without losing data, or build the image yourself. The commands use podman; with Docker, replace `podman-compose` with `docker compose` and `podman` with `docker`. With secrets in files, add `-f compose.yaml -f compose.secrets.yaml` to each `podman-compose` command ([Run compose with secret files](setup.md#run-compose-with-secret-files)).
 
 Keep the install in a directory named `dinnerbell`, and run every command as the same user. Compose names the data volume after the directory (`dinnerbell_dinnerbell-data`), and rootless podman keeps each user's volumes apart, so another directory name or another user, including root, gets a new, empty volume.
 

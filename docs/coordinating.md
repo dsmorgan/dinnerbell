@@ -2,9 +2,11 @@
 
 A coordinator steers one call: they keep the vote moving, and once the meal is decided they set the time, how the food arrives, and who cooks, orders, or picks it up. Without a coordinator, the vote and the first person who offered decide everything. Only household members coordinate. The precise rules are in [spec](spec.md) sections 5.7, 6.2, and 6.3.
 
+You can do everything here on the web, on Today or the call's own page. If your household uses Slack, much of it works there too. If it doesn't, ignore the Slack columns and buttons: a "message" here is a push notification from [the web app](members.md#the-web-app), and a tap on it opens the call's page.
+
 ## Become the coordinator
 
-When nobody coordinates, tap **I'll coordinate** while answers are open or during the vote. The first person to tap it becomes the coordinator. You find the button in these places:
+When nobody coordinates, tap **I'll coordinate** while answers are open or during the vote. The first person to tap it becomes the coordinator. You find the button in these places, all but the last in Slack:
 
 | Where | When |
 |---|---|
@@ -18,11 +20,11 @@ When nobody coordinates, tap **I'll coordinate** while answers are open or durin
 
 ### If nobody claims it
 
-When voting starts with nobody coordinating, Dinnerbell picks a member who said In at random, never a guest or a maybe, and nobody when no member is in. The call message names you, and you get a direct message saying what you can do. You're a coordinator like any other, with credit for coordinating when the meal is done. If it doesn't suit you, hand it off on the call's page. A re-run, or starting a called-off call again, picks again if nobody coordinates by then.
+When voting starts with nobody coordinating, Dinnerbell picks a member who said In at random, never a guest or a maybe, and nobody when no member is in. You get a message, and the call shows you as its coordinator. You're a coordinator like any other, with credit for coordinating when the meal is done. If it doesn't suit you, hand it off on the call's page. A re-run, or starting a called-off call again, picks again if nobody coordinates by then.
 
 ## Coordinate through the assistant
 
-When the household's assistant is on, you can ask it to coordinate for you in a direct message with Dinnerbell or on the web's **Assistant** page, never in a channel thread. Nothing changes until you select **Confirm**, which runs the same checks as the buttons below. That includes choosing **Go out** or **Stay in** after a tie. An admin who isn't the coordinator can't coordinate there, and settles a tie on the call's page or in Slack. See [The Assistant page](members.md#the-assistant-page).
+When the household's assistant is on, you can ask it to coordinate for you on the web's **Assistant** page or, in Slack, in a direct message with Dinnerbell, never in a channel thread. Nothing changes until you select **Confirm**, which runs the same checks as the buttons below. That includes choosing **Go out** or **Stay in** after a tie. An admin who isn't the coordinator can't coordinate there, and settles a tie on the call's page or, with Slack, there. See [The Assistant page](members.md#the-assistant-page).
 
 ## What you can do at each stage
 
@@ -81,11 +83,11 @@ You can change any of these until the meal is marked done.
 | Mark the meal done, once it's meal time | **Mark done** on the decision | Call page |
 | Call off the meal | **Call it off** on the decision | Call page |
 
-**Adjust** is on the decision message, your App Home card, and any message that asks you to pick someone for a role. It saves only what you change. If someone changed the same thing elsewhere while you had it open, it asks you to open Adjust again instead of overwriting.
+In Slack, **Adjust** is on the decision message, your App Home card, and any message that asks you to pick someone for a role. It saves only what you change. If someone changed the same thing elsewhere while you had it open, it asks you to open it again instead of overwriting.
 
 Before the meal time, whoever you assign is told, and so is whoever loses the role; if they hadn't offered, the message says you assigned them and that they can ask you to pick someone else. From the meal time on, a change corrects the record and messages nobody, except whoever you hand off to. Contributions and badges count who did what when the meal is marked done, so a correction you make before then is what counts.
 
-When you change the meal time, everyone else who's in gets one message with the new time and the old one, so nobody shows up at the old time. This includes a push on the web app, and guests who are in. If you change it again before that message goes, they get only the newest, and it names the time they last heard; if you change it back, they get nothing, unless they'd changed it themselves in between. One **Adjust** that changes the time and also a role, the coordinator, or the place sends the message about the time on its own, as well as the message about the other change. Once both the old and the new time have passed, the change corrects the record and messages nobody.
+When you change the meal time, everyone else who's in gets one message with the new time and the old one, so nobody shows up at the old time. This includes guests who are in. If you change it again before that message goes, they get only the newest, and it names the time they last heard; if you change it back, they get nothing, unless they'd changed it themselves in between. In Slack, one **Adjust** that changes the time and also a role, the coordinator, or the place sends the message about the time on its own, as well as the message about the other change. Once both the old and the new time have passed, the change corrects the record and messages nobody.
 
 ### When you end up eating somewhere else
 
@@ -95,18 +97,18 @@ Change the place to record where you're really eating: any place in the catalog,
 
 A home meal has a cook, and delivery has someone who orders. Pickup has two roles. By default, the first person who offered to pick up picks it up, and the first other person with **I'll order** on for the call orders. If nobody else has it on, the person picking up orders too, so someone who offered to pick up is all a pickup needs. You can give one person every role, coordinating included.
 
-While voting, you or an admin can make a takeout proposal pickup or delivery when its place allows both, and the proposal then says "(chosen)". To unset it, so you're asked when it wins, pick **[Either way]** in the ⋯, or tap the chosen way again on the call page.
+While voting, you or an admin can make a takeout proposal pickup or delivery when its place allows both, and the proposal then says "(chosen)". To unset it, so you're asked when it wins, tap the chosen way again on the call page, or, in Slack, pick **[Either way]** in the ⋯.
 
 When you switch how you get it, the person ordering keeps ordering. Switching from pickup to delivery drops whoever was picking up, and they get no pickup credit. Switching from delivery to pickup gives pickup to whoever you pick in **Who picks up**, or to the first person who offered to pick up.
 
 ### When the decision asks you to choose
 
-The decision asks you right away, with a message that has **Assign roles**, when either of these is true:
+You get a message right away, asking you to use **Assign roles**, when either of these is true:
 
 - A role has no clear owner, because two people offered or nobody did. For pickup, ordering has no clear owner when more than one person besides the one picking up has **I'll order** on.
 - The winning proposal is takeout at a place that allows pickup and delivery, and nobody chose its way during the vote.
 
-In **Assign roles**, you choose how to get it and who does each role. You have 15 minutes (an admin can change this), or until the meal time if that's sooner. After that, the first people who offered do the roles. If you change only one role, with **Change the plan**, the other roles go to the first people who offered.
+In **Assign roles**, you choose how to get it and who does each role. You have 15 minutes (an admin can change this on **Admin** > **Ranking**), or until the meal time if that's sooner. After that, the first people who offered do the roles. If you change only one role, with **Change the plan**, the other roles go to the first people who offered.
 
 ## What an admin can do beyond that
 
@@ -124,11 +126,11 @@ In **Assign roles**, you choose how to get it and who does each role. You have 1
 
 **Adjust** in Slack is the coordinator's alone. An admin who taps it is told to use the web.
 
-A re-run of a voting or decided call starts it over with a new call message. The old messages say **Started again** and lose their buttons, and each person who was to cook, pick up, or order, other than you, is told their role is off.
+A re-run of a voting or decided call starts it over. In Slack, it gets a new call message, and the old messages say **Started again** and lose their buttons. Each person who was to cook, pick up, or order, other than you, is told their role is off.
 
 Correcting who did what after the meal is done moves that meal's counts, and can award or take back badges, even ones already announced. [Contributions and badges](contributions.md#when-an-admin-corrects-a-done-meal) has the rules.
 
-When the meal is already done and the household ate somewhere else, or got it another way, correct that under **Change the plan** on the call's page, as you would before it's done. To correct only the way, keep the place and choose it under **How**. You can correct a meal out to pickup, delivery, or cook, but not back to going out. Nobody gets a message; the posted messages update.
+When the meal is already done and the household ate somewhere else, or got it another way, correct that under **Change the plan** on the call's page, as you would before it's done. To correct only the way, keep the place and choose it under **How**. You can correct a meal out to pickup, delivery, or cook, but not back to going out. Nobody gets a message; in Slack, the posted messages update.
 
 - **History, stats, and ranking** use the corrected place, and the variety window counts it on the meal's date.
 - **Feedback** on the meal moves to the corrected place. Answers that don't fit the new kind stop showing and counting: what went wrong on a home meal, and a thank-you on a restaurant. Correcting back brings them back, unless the person has saved their feedback since.
@@ -138,7 +140,7 @@ When the meal is already done and the household ate somewhere else, or got it an
 
 ## What guests can't do
 
-A guest is never offered coordinating, handed it, assigned it, or picked at random, and can't use any other power on this page. A guest who taps **I'll coordinate** or **Mark done** on a channel message is told why not. Once an admin makes a guest a member, they can coordinate.
+A guest is never offered coordinating, handed it, assigned it, or picked at random, and can't use any other power on this page. A guest who taps **I'll coordinate** or **Mark done** on a Slack channel message is told why not. Once an admin makes a guest a member, they can coordinate.
 
 ## When nobody coordinates, or someone drops out
 
@@ -151,6 +153,6 @@ A guest is never offered coordinating, handed it, assigned it, or picked at rand
 | An admin deactivates the coordinator | Nobody coordinates their open calls. A decided call whose meal time has passed keeps them, with the credit for coordinating it. |
 | An admin deactivates a member who's in | Before the meal time, they're out of the call: their answer is out, their votes while voting are taken back, and any role they had is cleared, with a message to the coordinator, or each admin, as for a removed guest. After the meal time, the call keeps what they did. Offers stay as they are, and reactivating them puts nothing back. |
 | Nobody coordinates after the decision | Nobody can claim it. An admin can assign someone who's in, on the web. |
-| Someone assigned can't do it | They can't refuse in the app. They tell the coordinator, who picks someone else with **Adjust**. |
-| An admin removes a guest who had a role | Before the meal time, the role is cleared. The coordinator gets a message with **Adjust** to pick someone who's in; with nobody coordinating, each admin gets a message that links the web. After the meal time, the call keeps what they did. |
-| The call is called off | Everyone who was in or maybe, and the coordinator, is told. Anyone assigned to cook, pick up, or order gets a direct message. |
+| Someone assigned can't do it | They can't refuse in the app. They tell the coordinator, who picks someone else with **Change the plan** or, in Slack, **Adjust**. |
+| An admin removes a guest who had a role | Before the meal time, the role is cleared. The coordinator gets a message to pick someone who's in; with nobody coordinating, each admin does, and picks on the web. After the meal time, the call keeps what they did. |
+| The call is called off | Everyone who was in or maybe, and the coordinator, is told, except whoever called it off. Anyone assigned to cook, pick up, or order gets their own message. |

@@ -1,6 +1,6 @@
 # Run a test instance
 
-A test instance is an optional second Dinnerbell on the same host, with its own database, Slack app, channel, and hostname. Use it to run builds from `main`, and to rehearse each release on a copy of your data before your household sees it ([ADR 0006](adr/0006-test-instance.md)).
+A test instance is an optional second Dinnerbell on the same host, with its own database, secrets, and hostname, and, if you use Slack, its own Slack app and channel. Use it to run builds from `main`, and to rehearse each release on a copy of your data before your household sees it ([ADR 0006](adr/0006-test-instance.md)).
 
 Setup takes about half an hour, after a working production install ([setup.md](setup.md)). Stop test when you aren't using it. The commands use podman; for Docker, see [Docker](#docker).
 
@@ -16,17 +16,17 @@ Both instances run from your production clone or bundle, as the same user:
 | Image tag | The release in `compose.yaml` | `main` in a clone, the bundle's release in a bundle, or the release you're rehearsing |
 | Data volume | `dinnerbell_dinnerbell-data` | `dinnerbell-test_dinnerbell-data` |
 | Host port | 8013 | 8014 |
-| Slack app and command | Dinnerbell, `/dinnerbell` | Dinnerbell Test, `/dinnerbell-test` |
+| Slack app and command, with Slack | Dinnerbell, `/dinnerbell` | Dinnerbell Test, `/dinnerbell-test` |
 | Pangolin authentication | Off | On |
 
-The instances share `compose.yaml`, the Slack workspace, and `DINNERBELL_BIND`. Test doesn't read `compose.override.yaml`. The secret key, both Slack tokens, and the client secret must differ.
+The instances share `compose.yaml`, `DINNERBELL_BIND`, and, with Slack, the workspace. Test doesn't read `compose.override.yaml`. The secret key must differ, and so must any Slack tokens and client secret. Either instance can run without Slack, whatever the other does.
 
 ## Create the test channel and Slack app
 
-Use the same workspace as production.
+To run test without Slack, skip this section. Otherwise, use the same workspace as production.
 
 1. Create a channel named `#dinnerbell-test-channel`, which can be private, and invite only the people who test with you. Test mentions and messages only members of this channel.
-2. Create a second Slack app as in [section 2 of setup.md](setup.md#2-create-the-slack-app), but paste `deploy/slack-app-manifest.test.yaml`, and replace `dinnerbell-test.example.com` with your test hostname. For its icon, upload `deploy/slack-app-icon-test-1024.png`.
+2. Create a second Slack app as in [section 2 of setup.md](setup.md#2-create-the-slack-app), but paste `deploy/slack-app-manifest.test.yaml`, and replace `dinnerbell-test.example.com` with your test hostname. For its icon, upload [`deploy/slack-app-icon-test-1024.png`](../deploy/slack-app-icon-test-1024.png).
 3. Create its app-level token, install it, and copy its bot token, client ID, and client secret, as in sections 3 to 5.
 4. Copy the test channel's ID, as in section 6.
 5. In `#dinnerbell-test-channel`, invite the bot: `/invite @Dinnerbell Test`.
@@ -37,14 +37,14 @@ To try the assistant on test, paste `deploy/slack-app-manifest.assistant.test.ya
 
 ## Write .env.test
 
-`dinnerbell init --test` writes `.env.test` from your answers: the test hostname, the team ID, and the test app's values. It generates a new secret key, sets the `TEST` label and the `/dinnerbell-test` command, and refuses production's secrets, client ID, and URL from the `.env` next to it. From your install's directory, replacing `X.Y.Z` with the release production runs, run:
+`dinnerbell init --test` writes `.env.test` from your answers: the test hostname, whether test uses Slack, and, with Slack, the team ID and the test app's values. It generates a new secret key, sets the `TEST` label and, with Slack, the `/dinnerbell-test` command, and refuses production's secrets, client ID, and URL from the `.env` next to it. From your install's directory, replacing `X.Y.Z` with the release production runs, run:
 
 ```sh
 podman run --rm -it --userns keep-id --user "$(id -u):$(id -g)" -v "$PWD:/out:z" \
   ghcr.io/dsmorgan/dinnerbell:X.Y.Z init --test --output /out/.env.test
 ```
 
-To write it by hand instead, copy `.env.test.example` to `.env.test`, run `chmod 600 .env.test`, and fill it in. Never commit it.
+To write it by hand instead, copy `.env.test.example` to `.env.test`, run `chmod 600 .env.test`, and fill it in. Without Slack, empty its Slack and sign-in values, as the file's first comment says. Never commit it.
 
 ### Secrets in files for test
 
@@ -75,7 +75,7 @@ To go back to `.env.test`, put the line back, and delete the file.
 1. Create a public HTTP resource for the test hostname, with the target on the host's port 8014.
 2. Leave **Use Platform SSO** on, and allow only your own Pangolin user.
 
-Test runs unreleased code, so it stays behind Pangolin's login. Sign in to Pangolin first, then select **Sign in with Slack**; if Slack's redirect lands on a Pangolin login page, do both again.
+Test runs unreleased code, so it stays behind Pangolin's login. Sign in to Pangolin first, then to Dinnerbell. If Slack's redirect lands on a Pangolin login page, do both again.
 
 Pangolin protects only the hostname, so use your host firewall to allow port 8014 only from the address Newt connects from. With rootful Docker, published ports skip `ufw` rules, so add the rule to the `DOCKER-USER` chain.
 
@@ -92,9 +92,9 @@ deploy/dinnerbell-test down
 
 - To pick up a newer `main`, run `pull`, then `down` and `up -d`. The `main` tag moves with every merge and isn't attested, so give test no production data except a scrubbed copy.
 - To check test, look for the TEST banner, or `"instance":"TEST"` from `curl -s http://<DINNERBELL_BIND>:8014/healthz`. Test is usually stopped, so don't give it an always-on monitor.
-- A new test instance starts with an empty database and invites `DINNERBELL_ADMIN_EMAIL`. Add test members on **Admin** > **Members**, or [copy production's data](#copy-production-data-into-test).
+- A new test instance starts with an empty database and invites `DINNERBELL_ADMIN_EMAIL`. Without Slack, get that admin's sign-in code with `deploy/dinnerbell-test exec dinnerbell dinnerbell admin code you@example.com`. Add test members on **Admin** > **Members**, or [copy production's data](#copy-production-data-into-test).
 
-Always run test through `deploy/dinnerbell-test`, never `podman-compose` directly: running compose yourself can put test's Slack app on production's database. The script sets the project, volume, env file, tag, and port together, and refuses anything that would mix test and production, naming the reason. `deploy/dinnerbell-test --help` lists every check and variable.
+Always run test through `deploy/dinnerbell-test`, never `podman-compose` directly: running compose yourself can put test's settings on production's database. The script sets the project, volume, env file, tag, and port together, and refuses anything that would mix test and production, naming the reason. `deploy/dinnerbell-test --help` lists every check and variable.
 
 To change what the script uses, set a variable in front of a command, such as `DINNERBELL_TAG=X.Y.Z deploy/dinnerbell-test up -d`. Never `export` these variables: production's compose commands in the same shell would read them too.
 
@@ -159,15 +159,78 @@ A copy of production's data tests migrations and features against real history. 
 - Turns off every slot, ends open calls silently, and empties the outbox.
 - Marks unannounced badges and the last monthly recap as done.
 - Deletes all feedback on meals and the places calls have shown.
-- Turns the assistant off and deletes its conversations and drafts.
-- Deletes every web push device.
+- Turns the assistant off and deletes its conversations, drafts, and memory notes.
+- Deletes every web push device, so turn on notifications on test again for each device you test with.
 - Deletes Dinnerbone's local weather setting with its postal code and place. To try local weather on test, turn it on again on **Admin** > **Web app** with a code of your choosing.
 
 It keeps the meal log, catalog, and preferences. It migrates the database first, so run it with the tag you start next: an older release refuses a database that a newer one migrated.
 
 The copy keeps production's household name and time zone, whatever `.env.test` says, so test warns on each start until you set `DINNERBELL_HOUSEHOLD_NAME` and `DINNERBELL_TIMEZONE` in `.env.test` to production's values.
 
-To rehearse a call after a scrub, turn a slot on on the **Schedule** page, or run `/dinnerbell-test call`.
+To rehearse a call after a scrub, start one on **Today** or with `/dinnerbell-test call`, or turn a slot on on the **Schedule** page.
+
+## Reset test to an empty database
+
+To try a first install, such as one without Slack, start test on an empty database, and put its data back afterward. This deletes test's data only. Production's volume, `dinnerbell_dinnerbell-data`, has nearly the same name, so check each `podman volume` command before you run it. These commands need podman; `docker volume` has no export or import.
+
+1. Stop test, and export its volume. The export holds member emails, so the commands keep it owner-only, in `secrets-test/aside/`, which git ignores.
+
+   ```sh
+   deploy/dinnerbell-test down
+   ( umask 077 && mkdir -p secrets-test/aside &&
+     podman volume export dinnerbell-test_dinnerbell-data -o secrets-test/aside/data.tar )
+   ls -l secrets-test/aside/data.tar
+   ```
+
+   Go on only if the file is there and isn't empty.
+
+2. Move `.env.test`, and any of the four secret files, aside. The Anthropic key's file stays.
+
+   ```sh
+   mv .env.test secrets-test/aside/
+   for name in SECRET_KEY OIDC_CLIENT_SECRET SLACK_BOT_TOKEN SLACK_APP_TOKEN; do
+       file="DINNERBELL_$name"
+       [ ! -e "secrets-test/$file" ] || mv "secrets-test/$file" secrets-test/aside/
+   done
+   ```
+
+3. Delete test's volume.
+
+   ```sh
+   podman volume rm dinnerbell-test_dinnerbell-data
+   ```
+
+4. [Write a new `.env.test`](#write-envtest) with `init --test`, and start test with `deploy/dinnerbell-test up -d`.
+
+To go back:
+
+1. Stop test, and replace its volume with the export.
+
+   ```sh
+   deploy/dinnerbell-test down
+   podman volume rm dinnerbell-test_dinnerbell-data
+   podman volume create dinnerbell-test_dinnerbell-data
+   podman volume import dinnerbell-test_dinnerbell-data secrets-test/aside/data.tar
+   ```
+
+2. Give the volume to the container's user. After the import, its top folder belongs to root, and without this step Dinnerbell stops with `Can't read the database at /data/dinnerbell.db (OperationalError)`.
+
+   ```sh
+   podman unshare chown 10001:10001 "$(podman volume inspect dinnerbell-test_dinnerbell-data --format '{{.Mountpoint}}')"
+   ```
+
+3. Put the files back, and start test. If you wrote new secret files for the empty instance, delete those four first.
+
+   ```sh
+   mv -f secrets-test/aside/.env.test .env.test
+   for name in SECRET_KEY OIDC_CLIENT_SECRET SLACK_BOT_TOKEN SLACK_APP_TOKEN; do
+       file="DINNERBELL_$name"
+       [ ! -e "secrets-test/aside/$file" ] || mv "secrets-test/aside/$file" secrets-test/
+   done
+   deploy/dinnerbell-test up -d
+   ```
+
+4. Check that test shows its old data, then delete the export: `rm -r secrets-test/aside`.
 
 ## Discard a call and start again
 
@@ -209,7 +272,7 @@ Use this checklist for every release: it runs the exact release on a fresh copy 
    ```
 
 7. Check for the TEST banner, `X.Y.Z` in the footer, and `"status":"ok"` from `/healthz`.
-8. Rehearse a call: run `/dinnerbell-test call`, answer, vote, and let it reach a decision. Check that nobody outside the test channel was notified.
+8. Rehearse a call: start one on **Today** or with `/dinnerbell-test call`, answer, vote, and let it reach a decision. With Slack, check that nobody outside the test channel was notified.
 9. Optional: if production recorded something new during the rehearsal, such as a call or a meal, [back up now](backup-and-upgrade.md#back-up-now) again, and use that backup if you roll back.
 10. Upgrade production. Check that the digest it pulls equals the one you verified, or pin it in a `compose.override.yaml`.
 
@@ -229,7 +292,7 @@ If the rehearsal fails, stop test, and check out (or extract) the release produc
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Test doesn't mention or message someone | Test notifies only members of the test channel, and counts withheld messages in `slack_dms_dropped`. If the log mentions a missing scope, it notifies no one. | Invite the person to the test channel. For a missing scope, paste `deploy/slack-app-manifest.test.yaml` again under **App Manifest**, and reinstall the app. |
+| Test doesn't mention or message someone in Slack | Test notifies only members of the test channel, and counts withheld messages in `slack_dms_dropped`. If the log mentions a missing scope, it notifies no one. | Invite the person to the test channel. For a missing scope, paste `deploy/slack-app-manifest.test.yaml` again under **App Manifest**, and reinstall the app. |
 | Port 8014 accepts connections but never answers | Dinnerbell stops at start, usually on a setting in `.env.test`, and compose restarts it in a loop. | Read why with `deploy/dinnerbell-test logs dinnerbell`, fix `.env.test`, then run `deploy/dinnerbell-test down` and `deploy/dinnerbell-test up -d`. |
 
 ## Docker

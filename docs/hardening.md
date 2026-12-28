@@ -5,7 +5,7 @@ Dinnerbell faces the internet from your home network, so treat the host as part 
 ## Harden the host
 
 - **Run rootless podman under a dedicated user.** Create a user that owns nothing else, such as `dinnerbell`, give it subordinate UID and GID ranges in `/etc/subuid` and `/etc/subgid`, and run `loginctl enable-linger dinnerbell` so its containers keep running after you log out. Install and run Dinnerbell as that user.
-- **Lock down `.env`.** It holds the secret key and tokens. `dinnerbell init` writes it with mode 600; check that it still is.
+- **Lock down `.env`.** It holds the secret key, and any tokens. `dinnerbell init` writes it with mode 600; check that it still is.
 
   ```sh
   chown dinnerbell: .env
@@ -47,7 +47,7 @@ With a self-hosted Pangolin, which runs Traefik, follow these steps. They follow
 4. Check that the header arrives:
 
    ```sh
-   curl -sI https://<your hostname>/healthz | grep -i strict-transport-security
+   curl -sI https://dinnerbell.example.com/healthz | grep -i strict-transport-security
    ```
 
 The entry point applies the header to every resource on that Pangolin, so each must serve HTTPS. Browsers remember it for `stsSeconds`, one year here. Add `stsIncludeSubdomains` or `stsPreload` only if every subdomain of your domain serves HTTPS.
@@ -56,12 +56,12 @@ With any other reverse proxy, add `Strict-Transport-Security: max-age=31536000` 
 
 ## Allow only the outbound connections Dinnerbell needs
 
-If your firewall limits outbound connections, Dinnerbell needs HTTPS (port 443) to these hosts, each only while its feature is on. Only Slack's API and Socket Mode can go through a proxy ([Outbound connections](configuration.md#outbound-connections)).
+If your firewall limits outbound connections, allow HTTPS (port 443) to these hosts, each only while you use its feature. Without Slack, the push services are the ones you need. Only Slack's API and Socket Mode can go through a proxy ([Outbound connections](configuration.md#outbound-connections)).
 
 | Host | For | When |
 |---|---|---|
-| `slack.com`, `wss-primary.slack.com` | Slack's API and Socket Mode | Always, with Slack configured |
-| Your sign-in provider, such as `slack.com` | Sign-in (OpenID Connect) | Always |
+| `slack.com`, `wss-primary.slack.com`, `files.slack.com` | Slack's API, Socket Mode, and badge art uploads | With Slack for calls |
+| Your sign-in provider: `slack.com`, or the hosts its discovery document names | Sign-in (OpenID Connect) | With a sign-in provider |
 | `api.anthropic.com` | The assistant | With `DINNERBELL_ANTHROPIC_API_KEY` set and **Admin** > **Assistant** on ([The assistant](configuration.md#the-assistant)) |
 | Any public website | A menu link a member asks the assistant to read: public addresses only, never a private one | With the assistant on |
 | The push services | Web push | With **Admin** > **Web app** on ([Web push](configuration.md#web-push)) |
@@ -99,16 +99,19 @@ If you [keep secrets in files](setup.md#keep-secrets-in-files), you can check th
 3. In the first terminal, start test, then count the canary in a dry run's output. podman-compose 1.0.6 needs only `--dry-run`; later versions need `--verbose` too.
 
    ```sh
+   deploy/dinnerbell-test down
    deploy/dinnerbell-test up -d
    DINNERBELL_COMPOSE='podman-compose --verbose --dry-run' deploy/dinnerbell-test up -d 2>&1 | grep -c canary-0123456789
    ```
 
    The second terminal prints nothing, and the count is `0` (`grep -c` exits 1 then). Press Ctrl+C in the second terminal.
 
-4. Replace the canary with a real key.
+4. Replace the canary with a real key, and recreate test.
 
    ```sh
    rm -f secrets-test/DINNERBELL_SECRET_KEY
    ( umask 077; python3 -c "import secrets; print(secrets.token_urlsafe(48), end='')" >secrets-test/DINNERBELL_SECRET_KEY )
    podman unshare chown 10001:10001 secrets-test/DINNERBELL_SECRET_KEY
+   deploy/dinnerbell-test down
+   deploy/dinnerbell-test up -d
    ```

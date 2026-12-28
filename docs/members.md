@@ -1,12 +1,19 @@
 # Members and guests
 
-Admins manage the household on **Admin** > **Members**. This page covers guests, [going out to eat](#go-out-to-eat), joining from the channel, [linking Slack accounts](#link-slack-accounts), editing a member's preferences, [pages left open](#pages-left-open), the [web app](#the-web-app), [adding a member without Slack](#add-a-member-without-slack), [adding a guest without Slack](#add-a-guest-without-slack), [Dinnerbone's weather](#dinnerbones-weather), and the [Assistant page](#the-assistant-page).
+Admins manage the household on **Admin** > **Members**. This page covers:
+
+- **People:** [guests](#guests), [a member's preferences](#a-members-preferences), and the [controls on Members](#controls-on-members).
+- **Slack:** [joining from the channel](#join-from-the-channel), and [linking Slack accounts](#link-slack-accounts).
+- **The web app:** [adding a member](#add-a-member-without-slack) or [a guest](#add-a-guest-without-slack) without Slack, [signing in with a code](#sign-in-with-a-code), and [notifications](#turn-notifications-on-or-off).
+- **Everything else:** [going out to eat](#go-out-to-eat), [pages left open](#pages-left-open), [Dinnerbone's weather](#dinnerbones-weather), and the [Assistant page](#the-assistant-page).
+
+**If your household doesn't use Slack,** skip what this page says about Slack, the channel, and Dinnerbell's Home tab. The pages leave those controls out, everyone is reached through [the web app](#the-web-app), and a "message" here is a push notification.
 
 ## Guests
 
-A guest eats with the household when a member invites them to a call. Guests answer In or Out, offer to cook, pick up, or order, and can be assigned those roles. They don't vote, suggest, coordinate, mark a meal done, or give feedback ([spec](spec.md) sections 3 and 5.5). To let a guest do those, make them a member.
+A guest eats with the household when a member invites them to a call. Guests answer In or Out, offer to cook, pick up, or order, and can be assigned those roles. They don't answer Maybe, join a call late or an offer, vote, suggest, coordinate, mark a meal done, or give feedback ([spec](spec.md) sections 3 and 5.5). To let a guest do those, make them a member.
 
-Whoever invited a guest without Slack to a call can change the guest's dietary needs while that call's answers are open: on the call's page, open **Change Jo's dietary needs** beside a guest named Jo, check the needs, and select **Save needs**. The needs are the saved guest's, so they hold on every call the guest is in. Dinnerbell refuses the change while a call the guest is in is voting. A guest with Slack changes their own needs, so their inviter doesn't. An admin changes any guest's needs on **Admin** > **Members**.
+Whoever invited a guest without Slack to a call, or an admin, can answer for them on the call's page. The inviter can also change the guest's dietary needs while that call's answers are open: open **Change Jo's dietary needs** beside a guest named Jo, check the needs, and select **Save needs**. The needs are the saved guest's, so they hold on every call the guest is in. Dinnerbell refuses the change while a call the guest is in is voting. A guest with Slack changes their own needs, so their inviter doesn't. An admin changes any guest's needs on **Admin** > **Members**.
 
 ## Go out to eat
 
@@ -17,7 +24,7 @@ Any call can end with the household going out to eat ([spec](spec.md) FR-65, [AD
 3. When answers close, members who are in count: with **I'll go out** on, for going out; without it, for home. Guests and anyone who joins late count toward the head count only.
    - More at home: the call goes on as usual.
    - More going out: the whole household goes out. With one place, it's decided at once. With more, you vote among the places.
-   - A tie: the coordinator, or any admin, selects **Go out** or **Stay in** on the call. The call's badge on the web says **Home or out?** until then, and its card shows the count and every place nominated. If nobody does within the household's role-choice wait (**Admin** > **Ranking**), or by the decision time if that comes first, the household goes out.
+   - A tie: the coordinator, or any admin, selects **Go out** or **Stay in** on the call. The call's badge on the web says **Home or out?** until then, and its card shows the count and every place nominated. If nobody does within the household's time to choose roles, 15 minutes unless an admin changed it on **Admin** > **Ranking**, or by the decision time if that comes first, the household goes out.
    - If no nominated place fits everyone who's in any more, the household eats at home. Everyone with **I'll go out** on gets a message, and the call says why.
 
 Going out has no cook, pickup, or order roles; the coordinator owns the time, the reservation, and who drives. The decision names the coordinator, so they don't get a separate message. If nobody claimed it, Dinnerbell picks someone who's in and messages them once. History logs it as eaten out, and feedback works as for any meal.
@@ -39,7 +46,7 @@ Keep in mind:
 
 ### Offer to go out
 
-If you're going out anyway, select **Make an offer** on Today or on Dinnerbell's Home tab, or type `/dinnerbell offer`, and set **How** to **Go out**. What happens depends on that meal's call:
+If you're going out anyway, select **Make an offer** on Today, or, in Slack, on Dinnerbell's Home tab or with `/dinnerbell offer`, and set **How** to **Go out**. What happens depends on that meal's call:
 
 - **It's taking answers:** your offer becomes a nomination. You're in, with **I'll go out** on, and the household decides. The call sets the time, so your offer's time and seats don't carry over.
 - **It hasn't opened yet, and your time is after it opens:** your offer replaces that day's call, as an offer to cook does. If you call the offer off before answers would have closed, the daily call goes out after all. A call someone had scheduled stays called off, so start it again if you still want it.
@@ -49,11 +56,13 @@ If you're going out anyway, select **Make an offer** on Today or on Dinnerbell's
 
 ## Join from the channel
 
-**Join from the channel** is on by default. Anyone in the channel who isn't in Dinnerbell can join as a guest, from **Join Dinnerbell** in Slack or by signing in on the web. Dinnerbell first checks with Slack that they're a real person in your workspace and in the channel, so bots, deactivated accounts, and people from other organizations can't join. Each admin gets a direct message for each join, with **Make member** and **Remove**. Joined guests appear in every member's **Invite a guest** list.
+If you use Slack, **Join from the channel** is on by default. Anyone in the channel who isn't in Dinnerbell can join as a guest, from **Join Dinnerbell** in Slack or by signing in on the web. Dinnerbell first checks with Slack that they're a real person in your workspace and in the channel, so bots, deactivated accounts, and people from other organizations can't join. Each admin gets a direct message for each join, with **Make member** and **Remove**. Joined guests appear in every member's **Invite a guest** list. Joining needs no extra scopes for a public channel; a private one needs `groups:read`.
+
+To add only the people you choose, turn **Join from the channel** off. Someone who isn't linked then gets a private "I don't know your Slack account yet" message when they tap a button.
 
 ## Link Slack accounts
 
-Dinnerbell needs each member's Slack account to mention them, message them, and accept their button taps. **Admin** > **Members** shows who is linked. Dinnerbell links a member in any of these ways:
+If you use Slack, Dinnerbell needs each member's Slack account to mention them, message them, and accept their button taps. **Admin** > **Members** shows who is linked. Dinnerbell links a member in any of these ways:
 
 - When they sign in with Slack.
 - At start and every hour, for active members whose Dinnerbell email matches their Slack email. This links only full members of your workspace, never guests or people from other organizations.
@@ -75,16 +84,16 @@ An admin can see and change any member's preferences. On **Admin** > **Members**
 
 ## Controls on Members
 
-- To add only the people you choose, turn **Join from the channel** off. Someone who isn't linked then gets a private "I don't know your Slack account yet" message when they tap a button.
-- **Add people from the channel** lists everyone in the channel who isn't in Dinnerbell, to add as a guest or a member.
-- If someone joined as a guest without Slack sharing their email, signed in on the web, and you invite them by email afterward, their next **Sign in with Slack** signs them in as the member and folds the guest into it, as **Link to member** does. This works for an admin too, but never for a Slack guest account.
-- If someone you invited by email joins as a guest because their Slack email differs, select **Link to member** on their guest row to move their Slack account to their membership. Anyone can take any name in Slack, so check the Slack account and email shown on the row. If that email isn't the member's, or they use a Slack guest account, you type the member's name to confirm. Admins aren't listed; an admin sets their own Slack member ID.
 - **Remove** signs a guest out and stops them from joining again until you select **Add back**.
 - **Deactivate** signs a member out everywhere and takes them out of the calls they're in that are still open, or decided with the meal still ahead: their answer turns out, their votes while voting are taken back, and any role they had is cleared, with a message to the coordinator, or each admin, to pick someone else. Offers they posted or joined, and a call whose meal time has passed, stay as they are. **Reactivate** puts none of it back; they answer again.
 - Each member's row but your own has [**Sign out everywhere**](#sign-out-a-lost-device).
-- While the web app is on, each active member's row also has **Sign-in code**, which makes a [code](#sign-in-with-a-code) for them.
+- While the web app is on, each active member's and guest's row also has **Sign-in code**, which makes a [code](#sign-in-with-a-code) for them.
 
-Joining needs no extra scopes for a public channel. A private channel needs `groups:read`.
+With Slack, you also have these:
+
+- **Add people from the channel** lists everyone in the channel who isn't in Dinnerbell, to add as a guest or a member.
+- If someone joined as a guest without Slack sharing their email, signed in on the web, and you invite them by email afterward, their next **Sign in with Slack** signs them in as the member and folds the guest into it, as **Link to member** does. This works for an admin too, but never for a Slack guest account.
+- If someone you invited by email joins as a guest because their Slack email differs, select **Link to member** on their guest row to move their Slack account to their membership. Anyone can take any name in Slack, so check the Slack account and email shown on the row. If that email isn't the member's, or they use a Slack guest account, you type the member's name to confirm. Admins aren't listed; an admin sets their own Slack member ID.
 
 ### Sign out a lost device
 
@@ -103,14 +112,17 @@ While the web app is on, a member can also sign out one device on their own **Pr
 
 ## The web app
 
-**Admin** > **Web app** has one switch, **Turn on the web app**, off by default ([ADR 0010](adr/0010-optional-web-app.md), spec [6.15](spec.md#615-web-app-and-push)). While it's off, members see no change.
+**Admin** > **Web app** has the switch **Turn on the web app** ([ADR 0010](adr/0010-optional-web-app.md), spec [6.15](spec.md#615-web-app-and-push)). With Slack, it's off by default, and while it's off, members see no change. With no sign-in provider, it's always on, because a code is the only way to sign in.
 
-On an install without Slack, a new household starts with it on ([ADR 0015](adr/0015-optional-slack.md)). With no sign-in provider either, it's always on, because a code is the only way to sign in. Where this page mentions Slack, an install without it differs: every member is on **Web app**, with nothing to choose, and whoever invites a guest can always answer for them. The [monthly recap](contributions.md#the-monthly-recap) shows on **Stats** > **Recap** on every install.
+Without Slack, the web app is how Dinnerbell reaches people ([ADR 0015](adr/0015-optional-slack.md)):
+
+- A new household starts with it on. If you turn it off, Dinnerbell sends no notifications, and calls show only on its pages.
+- Every member is on **Web app**, with nothing to choose, and whoever invites a guest can always answer for them.
 
 While it's on:
 
 - Members can add Dinnerbell to their phone's Home Screen. **Get the app**, linked from the sign-in page, from **Preferences**, and from **Admin** > **Web app**, shows the steps for iPhone and Android.
-- **Preferences** has **Notifications**: **Slack**, **Web app**, or **Both**. A member linked to Slack starts on **Both**. A member without a Slack link has only **Web app**, and moves to **Both** once they're linked, unless they chose otherwise while linked before.
+- With Slack, **Preferences** has **Notifications**: **Slack**, **Web app**, or **Both**. A member linked to Slack starts on **Both**. A member without a Slack link has only **Web app**, and moves to **Both** once they're linked, unless they chose otherwise while linked before.
 - Slack skips direct messages, such as reminders, to members on **Web app**. Channel posts still go to the channel.
 - Members can [sign in with a code](#sign-in-with-a-code), and see and sign out their [devices](#devices).
 - Guests can sign in with a code you make, see only the calls they're invited to, and get [notifications about those calls](#a-guests-notifications).
@@ -121,7 +133,7 @@ Turning the switch off keeps each member's **Notifications** choice, every sessi
 
 ### Add a member without Slack
 
-A member doesn't need Slack while the web app is on. They answer calls in the app and get push notifications.
+A member doesn't need Slack while the web app is on. They answer calls in the app and get push notifications. If your household doesn't use Slack, add every member this way.
 
 1. On **Admin** > **Web app**, turn on the web app, if it's off.
 2. On **Admin** > **Members**, add the member with any email address they use. Dinnerbell sends nothing to it.
@@ -129,11 +141,11 @@ A member doesn't need Slack while the web app is on. They answer calls in the ap
 4. On their phone, they open your Dinnerbell address, select **Get the app**, follow its steps, and [sign in with the code](#sign-in-with-a-code) in the installed app.
 5. They [turn on notifications](#turn-notifications-on-or-off).
 
-Their **Notifications** choice is **Web app**. If they join Slack later with the same email, Dinnerbell links them, and they move to **Both**.
+If your household uses Slack, their **Notifications** choice is **Web app**. If they join Slack later with the same email, Dinnerbell links them, and they move to **Both**.
 
 ### Add a guest without Slack
 
-A guest without Slack can use the web app too, so they can answer and offer roles for themselves. The member who invited them still can too.
+A guest without Slack can use the web app too, so they can answer and offer roles for themselves. The member who invited them, or an admin, still can too.
 
 1. On **Admin** > **Web app**, turn on the web app, if it's off.
 2. On **Admin** > **Members**, under **Guests**, add the guest, or find them if a member already invited them.
@@ -162,7 +174,7 @@ The app on your Home Screen keeps its own sign-in, apart from the browser's, and
 First, get a code:
 
 - **If you're signed in somewhere else**, such as with Slack on a laptop: open **Preferences**, and under **Devices**, select **Get a sign-in code**.
-- **If you aren't**, or you're a guest, ask an admin. On **Admin** > **Members**, they select **Sign-in code** on your row, then give you the code in person or by text.
+- **If you aren't**, or you're a guest, ask an admin. They select **Sign-in code** on your row on **Admin** > **Members**, then give you the code in person or by text.
 - **If you're the first admin, or an admin who can't sign in,** run `dinnerbell admin code` with your email on the host. See [Get an admin back in](troubleshooting.md#get-an-admin-back-in).
 
 A code is 10 characters, such as `K7M2Q-9XRTD`. It works once, for 15 minutes, and shows only once, on the page that made it. A new code replaces any code you haven't used. Deactivated members and removed guests can't get one, and a code stops working if its holder's role changes, such as a guest made a member.
@@ -184,7 +196,7 @@ On Android:
 
 The app stays signed in for 90 days after you last use it. Signing in with a code on a device that was signed in as someone else signs that session out.
 
-A member who has signed in only with a code shows as **Active, not linked to Slack** on **Admin** > **Members**; before that, as **Invited**. A code never links a Slack account, so their email stays editable, and a Slack account with that verified email can still claim them by signing in with Slack. After that they show as **Active**, and their email is locked.
+With Slack, a member who has signed in only with a code shows as **Active, not linked to Slack** on **Admin** > **Members**; before that, as **Invited**. A code never links a Slack account, so their email stays editable, and a Slack account with that verified email can still claim them by signing in with Slack. After that they show as **Active**, and their email is locked.
 
 Changing `DINNERBELL_SECRET_KEY` ends every unused code. If more than 200 wrong codes arrive in an hour, **Admin** > **Web app** says someone may be guessing. Nobody is locked out: each address can try only 20 sign-ins a minute, too few to guess a code before it expires.
 
@@ -197,7 +209,15 @@ Changing `DINNERBELL_SECRET_KEY` ends every unused code. If more than 200 wrong 
 
 ### Turn notifications on or off
 
-If you're on **Web app** or **Both**, you get a push on each device where you turned notifications on. Pushes cover each direct message Slack would send you, such as a reminder, "You're cooking", or a new meal time; a call opening, voting opening, a shuffle (unless you shuffled), the decision, a call off, and a call that ends with everyone on their own (if you were in or maybe); and an offer posted for a meal, unless you made it or are away that day. On the first of the month, the [monthly recap](contributions.md#the-monthly-recap) pushes too. Badges and schedule changes don't. Turning off **Send me reminders** on **Preferences** stops reminder pushes too. A tap opens the call's page, the offer's, or, for the recap, **Stats** > **Recap**. Guests get fewer, and only about calls they're invited to; see [A guest's notifications](#a-guests-notifications).
+If you're on **Web app** or **Both**, you get a push on each device where you turned notifications on:
+
+- **About any call:** when it opens.
+- **About a call you're in:** voting opening, a shuffle (unless you shuffled), and the decision. If you were in or maybe, also a call off, and a call that ends with everyone on their own.
+- **To you:** reminders, a role you're given or lose, coordinating, a choice that's yours to make, a new place or meal time, and the other direct messages Slack would send you about a call.
+- **An offer** posted for a meal, unless you made it or are away that day.
+- **The [monthly recap](contributions.md#the-monthly-recap),** on the first of the month.
+
+Badges, schedule changes, and your own offer filling up don't push. To stop reminders, turn off **Send me reminders** on **Preferences**. A tap opens the call's page, the offer's, or, for the recap, **Stats** > **Recap**. Guests get fewer, and only about calls they're invited to; see [A guest's notifications](#a-guests-notifications).
 
 On an iPhone or iPad (iOS 16.4 or later), notifications work only in the app on the Home Screen, not in Safari:
 
@@ -256,7 +276,7 @@ The page works like a chat: the conversation scrolls by itself, newest at the bo
 
 ### What the assistant does at once
 
-On this page and in a direct message with Dinnerbell, these changes to your own stance happen at once, without **Confirm**:
+On the Assistant page and in a direct message with Dinnerbell in Slack, these changes to your own stance happen at once, without **Confirm**:
 
 - Your answer, a vote, a role, **I'll go out**, a suggestion, or an answer for a guest you invited.
 - Your away days, unless they'd let a call's answers close early.
@@ -266,7 +286,16 @@ On this page and in a direct message with Dinnerbell, these changes to your own 
 
 **Undo** works for 30 minutes, once, and only for you. It needs no model call, so it works even while the assistant is paused at its monthly cap. If you changed the same thing since, such as your answer on the call's page, **Undo** changes nothing and says so; change it yourself there. Your first answer to a call has no **Undo**, because Dinnerbell can't un-answer you; answer again to change it. You can also ask the assistant to undo something, such as "undo that vote." If you coordinate the call and the assistant makes you a maybe, you still stop coordinating if you're a maybe when answers close, as on the call's page.
 
-Joining late, an out that ends your coordinating, a change that brings back the only place nominated to go out to or takes away the last one (Dinnerbell messages people about it), an answer, an offer, or away days that let a call's answers close early (Dinnerbell tells the household), so late in a call, once most people have answered, most of your call actions come as drafts, lifting a veto, taking off a dietary need, a level on an item your own ratings move, your first feedback on a meal, and a thank-you to the cook stay drafts. So does everything else below, and everything in a channel thread. One message does at most 5 things at once; the rest come as drafts.
+These stay drafts:
+
+- Joining late, and an out that ends your coordinating.
+- A change that brings back the only place nominated to go out to, or takes away the last one, because Dinnerbell messages people about it.
+- An answer, an offer, or away days that let a call's answers close early, because Dinnerbell tells the household. So once most people have answered, most of your call actions come as drafts.
+- Lifting a veto, taking off a dietary need, and a level on an item your own ratings move.
+- Your first feedback on a meal, and a thank-you to the cook.
+- Everything else below, and everything in a Slack channel thread.
+
+One message does at most 5 things at once; the rest come as drafts.
 
 ### What the assistant can draft
 

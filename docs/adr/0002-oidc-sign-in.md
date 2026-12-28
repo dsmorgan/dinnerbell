@@ -4,6 +4,7 @@
 |---|---|
 | Status | Accepted |
 | Date | 2026-10-21 |
+| Amended by | [ADR 0015](0015-optional-slack.md): a sign-in provider is optional |
 
 ## Context
 
